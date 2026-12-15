@@ -252,9 +252,9 @@ function squad.onClientMessage(seat, msg)
             if type(msg.ids) == "table" then
                 for i = 1, math.min(#msg.ids, MAX_ORDER_IDS) do ids[#ids + 1] = tonumber(msg.ids[i]) end
             end
-            local menu = tonumber(msg.menu) or 0
+            local menu = math.floor(tonumber(msg.menu) or 0)
             queue[#queue + 1] = { kind = "hud", seat = seat, label = msg.label, x = x, y = y, cx = cx, cy = cy,
-                ids = ids, menu = (menu >= 0 and menu <= 8) and math.floor(menu) or 0 }
+                ids = ids, menu = squad.hudMenuOk(menu) and menu or 0 }
         end
     elseif t == "swap" then
         if tonumber(msg.a) and tonumber(msg.b) then
@@ -573,6 +573,24 @@ local function extraHud(label)
         if type(e) == "table" and type(e.pattern) == "string" and label:match(e.pattern) then return e end
     end
     return nil
+end
+
+-- A teammate's menu page (mnb2MenuDisplay) the host may replay a click on: the game's own (0-8),
+-- or one another mod lists for its own bar (1.3.1: German Side's 44-52 were turned into 0, so
+-- its job buttons were never offered and a teammate couldn't buy):
+--   mnbCoopExtensions.hudMenus = { { 44, 52 }, ... } (first and last page, inclusive)
+function squad.hudMenuOk(menu)
+    if type(menu) ~= "number" or menu ~= math.floor(menu) then return false end
+    if menu >= 0 and menu <= 8 then return true end
+    local ext = rawget(_G, "mnbCoopExtensions")
+    local list = type(ext) == "table" and ext.hudMenus
+    if type(list) ~= "table" then return false end
+    for _, r in ipairs(list) do
+        local lo = type(r) == "table" and tonumber(r[1])
+        local hi = type(r) == "table" and tonumber(r[2] or r[1])
+        if lo and hi and menu >= lo and menu <= hi then return true end
+    end
+    return false
 end
 
 -- a button that only changes what the clicking player's own HUD shows

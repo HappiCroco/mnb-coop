@@ -447,6 +447,8 @@ local hudFake = function()
   -- buttons of a menu page show only on that page, like the game's
   if mnb2MenuDisplay == 3 then buttons[#buttons + 1] = Button.new(0, 0, 40, 40, "mnb2Smoke") end
   if mnb2MenuDisplay == 5 then buttons[#buttons + 1] = Button.new(0, 0, 40, 40, "mnb2GearscopedGarand") end
+  -- another mod's bar page (German Side: 44 its groups, 45-52 a group's jobs; 47 = Luftwaffe)
+  if mnb2MenuDisplay == 47 then buttons[#buttons + 1] = Button.new(0, 0, 40, 40, "gsReinfJob_rifle") end
 end
 squad.setGameButtonEngine(hudFake)
 soundCpt, butCpt = 0.05, 0
@@ -530,6 +532,23 @@ squad.hostRunOrders()
 pm = nil
 for _, m in ipairs(toSeat) do if m.msg.t == "prompt" and m.msg.p == 28 then pm = m.msg end end
 check(pm == nil, "a button not on her screen is refused")
+-- another mod's bar (German Side, 1.3.1): her click on its page 47 is replayed on page 47.
+-- 1.3.0 turned every page above 8 into 0, so the host's HUD pass never offered the job
+-- button and a teammate could never buy from the German bar.
+mnbCoopExtensions = { hudLabels = { { pattern = "^gsReinfJob_[%w_]+$", isLocal = false } }, hudMenus = { { 44, 52 } } }
+local boughtOn
+function gsReinfJob_rifleButton() boughtOn = mnb2MenuDisplay; mnb2MenuDisplay = 0 end
+squad.onClientMessage(2, { t = "hud", label = "gsReinfJob_rifle", x = 1, y = 1, cx = 0, cy = 0, ids = {}, menu = 47 })
+squad.hostRunOrders()
+check(boughtOn == 47, "a listed mod's page: her job button runs on her page (47), as she saw it")
+check(squad.hudMenuOk(44) and squad.hudMenuOk(52) and not squad.hudMenuOk(53) and not squad.hudMenuOk(47.5),
+  "the mod's pages 44-52 are known, others and fractions are not")
+boughtOn = nil
+mnbCoopExtensions.hudMenus = nil
+squad.onClientMessage(2, { t = "hud", label = "gsReinfJob_rifle", x = 1, y = 1, cx = 0, cy = 0, ids = {}, menu = 47 })
+squad.hostRunOrders()
+check(boughtOn == nil, "a page no mod lists is not replayed")
+mnbCoopExtensions = nil
 check(squad.coord("inf") == 20000 and squad.coord(0 / 0) == nil and squad.coord(1e30) == 20000 and squad.coord(512) == 512,
   "coordinates from teammates: finite and on the map")
 squad.onClientMessage(2, { t = "cancel" })

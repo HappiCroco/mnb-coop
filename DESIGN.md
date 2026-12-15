@@ -535,6 +535,10 @@ when it needs it (so the load order doesn't matter; each mod appends, never repl
   `mnb2Reinf`); the others run on the host like the game's buttons (`squad.hudLabelOk`, offered on the teammate's
   menu page by the host's own HUD pass). So a mod keeps whatever its page depends on in `mnb2MenuDisplay`: that number
   is all the host gets. German Side's bar: 44 = groups, 45-52 = a group's jobs.
+- `mnbCoopExtensions.hudMenus = { { 44, 52 } }` (1.3.1): those menu pages. The host only replays a teammate's click
+  on a page it knows (`squad.hudMenuOk`: the game's 0-8, plus these). 1.3.0 turned every other page into 0, so the
+  host's HUD pass never offered German Side's job buttons and teammates couldn't buy (found by the owner's friend
+  in the first real game; ordertest now runs a click on page 47 end to end).
 - `mnbCoopExtensions.watchFrame = { function(dt) ... end }`: looks-only work on a teammate's window, every frame
   while watching (its own update, and every mod's behind it, doesn't run then): pictures, names.
 - `mnbCoopExtensions.sourceNames[src] = "globalName"`: a Source the mod made itself, under the global it keeps it in
