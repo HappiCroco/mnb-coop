@@ -25,6 +25,10 @@ host copied and click JOIN. No port forwarding or tunnel needed. (A local addres
 lands on the ready room: teammates press **READY**, then the host presses **START**. Each card shows where that player
 is (lobby, campaign, battle report...).
 
+In the host's battle, a teammate's **Esc** (or F10) opens their own menu. If your soldiers start jumping around or
+seem to ignore your orders, pick **Resync with the host**: your game gets the whole battle from the host again.
+**Ctrl+F8** shows the connection (ping, how far behind you are).
+
 ## Other mods: do we all need the same ones?
 Not always. The host's game runs the battle; everyone else sees it and sends orders. That decides what matters:
 

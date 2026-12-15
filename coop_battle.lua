@@ -930,9 +930,28 @@ local function updateRate(now)
     end
 end
 
--- Host: a teammate's "lag" report. Returns true if the message is ours.
+-- A teammate's resync (their menu, "Resync with the host"; 1.3.2, owner: soldiers jumping and
+-- ignoring orders while the updates pile up): the host sends them the whole battle right after
+-- its next update, the way it does for someone joining mid-battle (H.joiners), and their window
+-- rebuilds its copy from it. At most one every RESYNC_GAP seconds per teammate.
+battle.RESYNC_GAP = 5
+
+-- Host: a teammate's "lag" report or "resync" request. Returns true if the message is ours.
 function battle.onClientMessage(seat, msg)
-    if type(msg) ~= "table" or msg.t ~= "lag" then return false end
+    if type(msg) ~= "table" then return false end
+    if msg.t == "resync" then
+        if H and H.joiners then
+            local now = love.timer.getTime()
+            H.resyncAt = H.resyncAt or {}
+            if now - (H.resyncAt[seat] or -1e9) >= battle.RESYNC_GAP then
+                H.resyncAt[seat] = now
+                H.joiners[seat] = true
+                log("seat %d asked for the whole battle again", seat)
+            end
+        end
+        return true
+    end
+    if msg.t ~= "lag" then return false end
     if not H then return true end
     local n = tonumber(msg.n)
     if not n or n ~= math.floor(n) or n > H.seq or n <= H.seq - SENT_KEEP then return true end
@@ -1243,7 +1262,14 @@ local function startView(msg)
     C.viewStartAt = love.timer.getTime() -- the "WATCHING" banner fades from here (option watchBanner)
     C.hostName = type(msg.host) == "string" and msg.host or "Host"
     applySnap(msg)
-    if type(msg.cam) == "table" then
+    local again = C.resync -- (a resync this window asked for: it keeps its own camera)
+    C.resync = nil
+    if again then
+        player.screenx, player.screeny = again.cx, again.cy
+        player.masterScreenx, player.masterScreeny = again.mx, again.my
+        pcall(anounceStuff, "Resynced with the host")
+        log("resynced: the whole battle again from the host")
+    elseif type(msg.cam) == "table" then
         local x, y = tonumber(msg.cam[1]) or 0, tonumber(msg.cam[2]) or 0
         player.screenx, player.masterScreenx, player.screeny, player.masterScreeny = x, x, y, y
     end
@@ -1693,6 +1719,8 @@ battle.menuOpen = false
 local MENU_W, MENU_ROW, MENU_GAP = 360, 44, 10
 local MENU_ITEMS = {
     { id = "resume", text = "Back to the battle" },
+    { id = "resync", text = "Resync with the host",
+        tip = "Soldiers jumping or ignoring your orders? Gets the whole battle from the host again" },
     { id = "lobby", text = "Leave the battle (stay in the lobby)",
         tip = "Your soldiers stay in the host's battle; you join the next one" },
     { id = "quit", text = "Leave the co-op session", tip = "Disconnect from the host" },
@@ -1713,6 +1741,24 @@ function battle.openMenu(on)
     battle.menuOpen = on and C ~= nil or false
 end
 
+-- Client: throw this window's copy of the battle away and ask the host for the whole of it
+-- again (onClientMessage "resync" above). The updates still waiting here are dropped when it
+-- arrives (startView); the camera stays where it is. Returns true if it was asked.
+function battle.requestResync()
+    if not C or battle.inDebrief() then return false end
+    local now = love.timer.getTime()
+    if C.resyncAskedAt and now - C.resyncAskedAt < battle.RESYNC_GAP then
+        pcall(anounceStuff, "Resync already asked: wait a few seconds")
+        return false
+    end
+    C.resyncAskedAt = now
+    C.resync = { cx = player.screenx or 0, cy = player.screeny or 0,
+        mx = player.masterScreenx or player.screenx or 0, my = player.masterScreeny or player.screeny or 0 }
+    pcall(net.sendToHost, { t = "resync" })
+    log("asked the host for the whole battle again")
+    return true
+end
+
 -- a click (release) while the menu is open; returns true (the click is the menu's)
 function battle.menuClick(x, y)
     if not battle.menuOpen then return false end
@@ -1720,7 +1766,9 @@ function battle.menuClick(x, y)
         if x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h then
             pcall(function() _G["weaponInspect" .. randNbr(5)]:clone():play() end)
             battle.menuOpen = false
-            if r.it.id == "lobby" then
+            if r.it.id == "resync" then
+                battle.requestResync()
+            elseif r.it.id == "lobby" then
                 battle.stopView("you left the battle; you'll join the host's next one")
             elseif r.it.id == "quit" then
                 battle.stopView("you left")
