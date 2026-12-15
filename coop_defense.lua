@@ -1,5 +1,5 @@
 -- =============================================================================
--- CO-OP DEFENSE (owner's design, 2026-11-11): Classic, but the squad starts in the
+-- CO-OP DEFENSE: Classic, but the squad starts in the
 -- MIDDLE of the map around a radar, and the waves come from BOTH sides. A German
 -- who gets near the radar scores against the players (the game's "miss": an iron
 -- cross on the HUD, ten of them end the battle).
@@ -98,7 +98,7 @@ local function sendLeft(t, x)
     defense.placeAt(t, x)
 end
 
--- Spawn clearance (owner, 2026-11-11: "Germans spawning on the radar"): the game aims
+-- Spawn clearance (Germans spawned on the radar): the game aims
 -- waves, drops and carts at the front line, which in the defense is right by the radar.
 -- A point inside radar ± SPAWN_CLEAR moves out to the zone's edge on its own side.
 function defense.outsideClear(x, side)
@@ -110,7 +110,7 @@ function defense.outsideClear(x, side)
 end
 
 -- ---------------------------------------------------------------- the clearing
--- Owner's rule: the ground around the radar is cleared, so the defenders have an
+-- The ground around the radar is cleared, so the defenders have an
 -- open position. Map lists from createMNB2Map (mapBuild.lua:1362): trees (forest),
 -- rocks, placeables (bushes, wire, crates, sandbags...), leaves, mines (mineField),
 -- ground patches (groundType: mud, water, floors) and deco. A building that reaches
@@ -231,8 +231,8 @@ function defense.resume()
 end
 
 -- ---------------------------------------------------------------- waves
--- Each side faces the game's full wave (owner, 2026-11-11 with teammates; 2026-11-12 solo too:
--- "if the original spawns 4, co-op has 8, 4 on each side"): every German a normal wave brings
+-- Each side faces the game's full wave, with teammates and solo too (if the original spawns
+-- 4, co-op has 8, 4 on each side): every German a normal wave brings
 -- stays where the game put him (right) and gets a twin on the left, mirrored: as far left of
 -- the westmost player as the game put him right of the eastmost one. Its vehicles too (each
 -- gets a mirrored twin, twinVehicles). Special waves are not twinned: whole, one side
@@ -290,7 +290,7 @@ function defense.wrapWave(orig)
     end
 end
 
--- Special waves (owner, 2026-11-12: "should only focus on one side", "they are very strong"):
+-- Special waves (very strong, so they hit one side only):
 -- the boss waves spawnMNB2Wave rolls (mnb2.lua:738-793: Jägers, FJ, SS, Wer, Volks, Grenadier,
 -- Luft, Feld, snipers, air drop...) come whole from ONE side, never doubled. Each is rolled on
 -- its own, so one wave can bring two or three: all of a wave's specials share one side, and
@@ -377,15 +377,14 @@ function defense.wrapFjDrop(orig)
         if defense.specialSide then -- part of a special wave: its one side only
             return orig(defense.specialSide == "L" and west or east, y, ...)
         end
-        -- like the waves: the game's full drop on each side (solo too, owner 2026-11-12)
+        -- like the waves: the game's full drop on each side (solo too)
         orig(east, y, ...)
         return orig(west, y, ...)
     end
 end
 
 -- ---------------------------------------------------------------- German vehicles from both sides
--- Owner, 2026-11-12: "make the vehicles alternate left and right", then "vehicles being half is
--- weird": a normal wave's vehicles each get a mirrored twin on the left (twinVehicles), a
+-- Vehicles come from both sides, and a normal wave's aren't halved: a normal wave's vehicles each get a mirrored twin on the left (twinVehicles), a
 -- special wave's all go to its side (sortVehicles); a left one is mirrored around our soldiers
 -- (x -> lo + hi - x), facing right (an angle a -> 2pi - a: 90 = facing left, 270 = right).
 -- The game's vehicle rules that assume "the enemy is to the left":
@@ -462,8 +461,8 @@ end
 -- The game gives every vehicle its own engine/track/wheel sounds as globals named by its id
 -- (_G["bikeIdle"..id] = bikeIdle:clone(), urb_engine.lua:29923-36959) and vehicleSound plays
 -- them without checking (urb_engine.lua:21463). A twin has a new id, so it needs its own
--- copies, or the game crashes the first time it starts the twin's engine (owner's crash,
--- 2026-11-12: bikeIdle<id>, urb_engine.lua:21531).
+-- copies, or the game crashes the first time it starts the twin's engine (bikeIdle<id>,
+-- urb_engine.lua:21531).
 local VEHICLE_SOUNDS = { "jeepIdle", "opelIdle", "opelWheel", "deuceIdle", "clownIdle", "goliathIdle", "bikeIdle",
     "horseCartIdle", "horseCartTrack", "tankTurretMove", "medTankIdle", "lightTankIdle", "hvyTankIdle", "hvyTankIdle2",
     "pantherIdle", "panzerTrackSound", "stugTrackSound", "tigerTrackSound", "pantherTrackSound" }
@@ -718,8 +717,7 @@ function defense.fromVehicle(t)
 end
 
 -- ---------------------------------------------------------------- our soldiers falling back
--- Owner, 2026-11-12: "when the soldier retreats, they run to the left no matter what. They should
--- retreat to the radio, get really close to it." The game sends a shaken soldier back to the left
+-- A retreating soldier falls back to the radar, close to it, not always to the left. The game sends a shaken soldier back to the left
 -- (alliedRetreat, urb_engine.lua:19317: x - 100..600) and a panicking one a screen to the left
 -- (ai.lua:5723: x - 1280, patched in qm.toml to call panicked). In the defense "back" is the
 -- radar: he runs to a spot close around it, on his own side of it, and the panic still runs its
@@ -761,8 +759,8 @@ end
 -- are kept off the game's own miss line, and a German at the radar scores.
 function defense.update()
     defense.aliasSprites()
-    -- a Classic battle with our radar on the field is a defense, however it was reached (owner,
-    -- 2026-11-12: a carried-on co-op Classic battle ran as the plain game, soldiers coming in at
+    -- a Classic battle with our radar on the field is a defense, however it was reached
+    -- (a carried-on co-op Classic battle ran as the plain game, soldiers coming in at
     -- the left and a German scoring at the left edge). Only co-op saves have the radar.
     if not defense.on and type(player) == "table" and player.gameType == 1 and player.gameState == 0 then
         defense.resume()
@@ -786,7 +784,7 @@ function defense.update()
             end
             if t.coopSide == "L" and t.x < defense.LEFT_EDGE - 70 then t.x = defense.LEFT_EDGE - 70 end
             if counts(t) and (t.dead or 0) == 0 and (t.health or 0) > 10 then
-                -- near the radar, or past its line to the other side (owner: either counts)
+                -- near the radar, or past its line to the other side (either counts)
                 local near = (t.x - rx) ^ 2 + (t.y - ry) ^ 2 < r2
                 local through = (t.coopSide == "L" and t.x > rx + defense.RADIUS)
                     or (t.coopSide ~= "L" and t.x < rx - defense.RADIUS)

@@ -1,7 +1,7 @@
 -- =============================================================================
 -- CO-OP MOD CHECK
--- Which mods each player has, and how much a difference matters (owner, 2026-11-12:
--- "say which mod is missing on which side, and how serious it is"). The host runs
+-- Which mods each player has, and how much a difference matters: which mod is missing on
+-- which side, and how serious it is. The host runs
 -- the battle and teammates only watch and give orders, so:
 --   * a picture/sound mod (no code) only changes how things look: fine either way;
 --   * a code mod only the TEAMMATE has runs on their screen only: it can't change the

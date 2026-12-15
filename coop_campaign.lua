@@ -15,7 +15,7 @@
 -- Settings (volume, fullscreen, particles...) live in the profile too, so they're
 -- copied into the co-op profile on enter and back to the real one on exit.
 --
--- ROSTERS (owner's design, 2026-11-11; DESIGN.md "Own rosters"):
+-- ROSTERS (DESIGN.md "Own rosters"):
 -- squad slots 1..6 of a player's co-op profile ARE that player's roster. On the
 -- Squad screen it can be sorted (right-drag a card onto another). The soldiers a
 -- player brings to a mission are the top of that order: PRIORITY below, top row
@@ -270,7 +270,7 @@ end
 -- The Classic code also reads and writes "saveMNB3.lua" (leaving Classic loads
 -- the campaign profile and copies the Classic rank and ribbons into it,
 -- mnb2.lua:1142-1192). That file goes to the CO-OP CAMPAIGN profile
--- (coop/campaign/, owner 2026-11-12: one co-op career, like the real game, where
+-- (coop/campaign/: one co-op career, like the real game, where
 -- Career shows campaign and Classic together). The real campaign save is never read.
 --   enter(): keep the real `player`, redirect on, put the co-op profile in its place.
 --   exit():  save what is loaded, redirect off, real `player` back. Happens when
@@ -364,7 +364,7 @@ function classic.update()
     if menuPage == 1 or (lobbyPage and menuPage == lobbyPage) then
         classic.exit()
         -- co-op Classic was opened from the Multiplayer lobby: the game's Back (to its main
-        -- menu) goes back there instead (owner, 2026-11-12)
+        -- menu) goes back there instead
         if menuPage == 1 and lobbyPage then
             menuPage = lobbyPage
             mouseOverText = ""
@@ -769,7 +769,7 @@ function campaign.settleMission()
     print("[mnb_coop] mission settled: squad back on the rosters")
 end
 
--- Host: a player left mid-mission (owner's rule, 2026-11-11). Their soldiers go with
+-- Host: a player left mid-mission. Their soldiers go with
 -- them: they walk off the nearest edge (top or bottom) and are gone. Nothing that
 -- happens to them counts (no results go back; their roster stays as it was). Their
 -- slots are free: a player who joins during the mission brings soldiers in there.
@@ -893,7 +893,7 @@ function campaign.fillFreeSlots()
 end
 
 -- =============================================================================
--- XP DAY CAP (owner's rule, 2026-11-11): no farming the easy days. On the war's
+-- XP DAY CAP: no farming the easy days. On the war's
 -- first day (D-Day) soldiers can't get past level 2, on the second past level 4;
 -- from the third day on there is no cap. "Day" = missions won (player.gainz,
 -- which also picks the map). A soldier reaches level L at 10*(L-1) XP (giveXp,
@@ -969,7 +969,7 @@ function campaign.restoreVeterans(stash)
 end
 
 -- =============================================================================
--- RESTARTS (owner, 2026-11-12: "new war, new career, new squad, and then fresh start")
+-- RESTARTS: new war, new career, new squad, or a fresh start
 --   "war"    back to D-Day: the day, sector and map progress (a new profile), keeping the
 --            career and the six soldiers with their levels (the day 1 XP cap applies again);
 --   "career" rank, XP, skill credits, commander abilities, the career scores, ribbons and
@@ -1084,7 +1084,7 @@ function campaign.newWar(freshStart)
     return campaign.restart(freshStart and "fresh" or "war")
 end
 
--- Control follows the slot (owner's rule): whoever stands in squad slot i belongs to
+-- Control follows the slot: whoever stands in squad slot i belongs to
 -- that slot's player, including a replacement the game puts in a dead soldier's
 -- slot (a new table without our tags). Stamped every frame; cheap. A slot whose
 -- player isn't connected is commanded by the host (coop_squad.ownerOf).
@@ -1108,8 +1108,8 @@ end
 -- Also: a teammate's soldier comes with the position he had when his roster was last
 -- saved (the end of some earlier mission, or, after a game closed mid-battle, wherever he
 -- was walking), and the game's profile repair puts one with no position at x 12650, the
--- far right (urb_engine.lua:41587). Owner, 2026-11-12: "his soldiers spawned on the far
--- right". So a teammate's soldier who starts far from the host's own soldiers is put
+-- far right (urb_engine.lua:41587), where a teammate's soldiers could spawn. So a
+-- teammate's soldier who starts far from the host's own soldiers is put
 -- beside them.
 function campaign.placeExtras(dday)
     if not campaign.active then return end
@@ -1231,7 +1231,7 @@ function campaign.applyPendingResults()
 end
 
 -- ---------------------------------------------------------------- career XP
--- (owner, 2026-11-12: "the client does not get XP for campaign or classic") The game gives the
+-- (teammates got no career XP from campaign or Classic) The game gives the
 -- player's own career experience at the end of a battle, on the host's machine only:
 -- campaign postMissionAdmin (player.experience += ui_xpTotal, a promotion past nextLevel,
 -- urb_engine.lua:39332), Classic postMNB2Mission (mnb2Experience += wave*50 + kills*5, the

@@ -100,7 +100,7 @@ function squad.drawOwnerRing(soldier)
     local r, g, b = squad.seatColor(seat)
     love.graphics.push("all")
     love.graphics.setLineStyle("smooth")
-    love.graphics.setLineWidth(1) -- thin but bright (owner, 2026-11-11: the old one was too faded)
+    love.graphics.setLineWidth(1) -- thin but bright (the old one was too faded)
     love.graphics.setColor(r, g, b, seat == squad.mySeat() and 1 or 0.85)
     love.graphics.circle("line", soldier.x, soldier.y, 17, 32)
     love.graphics.pop()
@@ -552,21 +552,47 @@ squad.HUD_LOCAL = HUD_LOCAL
 -- mnb2Retreat ends the battle (ui_squadLostFade, mnb2.lua:2163), trenchRetreatz sets
 -- mnb2Miss = 10 (trench.lua:581), trenchUp/trenchRetreat move every allied soldier
 -- (trench.lua:560, 603) with no owner check.
--- (mnb2Taunt calls the next wave for everyone: the host's call too, owner 2026-11-12)
+-- (mnb2Taunt calls the next wave for everyone: the host's call too)
 local HUD_HOST_ONLY = { mnb2Retreat = true, trenchRetreatz = true, trenchUp = true, trenchRetreat = true,
     mnb2Taunt = true }
 squad.HUD_HOST_ONLY = HUD_HOST_ONLY
+
+-- Other mods' HUD buttons (2026-12-14, for German Side's reinforcement bar). A mod with
+-- battle buttons of its own lists their labels in the global extension table, which is read
+-- here when needed (so it doesn't matter which mod loads first):
+--   mnbCoopExtensions.hudLabels = { { pattern = "^gsReinfJob_[%w_]+$", isLocal = false }, ... }
+-- isLocal: the button only opens or closes that mod's own menu page, on the clicking player's
+-- window (like mnb2Reinf in HUD_LOCAL). Otherwise it runs on the host as the game's own
+-- buttons do: only if the host's HUD pass offers it with the teammate's menu page, so a mod
+-- keeps whatever its page depends on in mnb2MenuDisplay (the number the host gets).
+local function extraHud(label)
+    local ext = rawget(_G, "mnbCoopExtensions")
+    local list = type(ext) == "table" and ext.hudLabels
+    if type(list) ~= "table" or type(label) ~= "string" then return nil end
+    for _, e in ipairs(list) do
+        if type(e) == "table" and type(e.pattern) == "string" and label:match(e.pattern) then return e end
+    end
+    return nil
+end
+
+-- a button that only changes what the clicking player's own HUD shows
+local function isLocalHud(label)
+    if HUD_LOCAL[label] then return true end
+    local e = extraHud(label)
+    return e ~= nil and e.isLocal == true
+end
+squad.isLocalHud = isLocalHud
 
 function squad.isHudLabel(label)
     if type(label) ~= "string" then return false end
     return label:match("^mnb2") ~= nil or label:match("^trench") ~= nil or label:match("^playerSkill_%d+$") ~= nil
         or label:match("^directive") ~= nil or label:match("^myDirectives_%d+$") ~= nil
-        or label == "broomer" or label == "noSkillTrench" or label == "tipCuez"
+        or label == "broomer" or label == "noSkillTrench" or label == "tipCuez" or extraHud(label) ~= nil
 end
 
 -- a HUD button a teammate may have the host run
 function squad.hudLabelOk(label)
-    if type(label) ~= "string" or #label > 40 or not label:match("^[%w_]+$") or HUD_LOCAL[label] then return false end
+    if type(label) ~= "string" or #label > 40 or not label:match("^[%w_]+$") or isLocalHud(label) then return false end
     if HUD_HOST_ONLY[label] then return false end
     if not squad.isHudLabel(label) then return false end
     for _, prefix in ipairs({ "playerSkill_", "trenchAbility_", "directiveOffer_", "myDirectives_" }) do
@@ -838,7 +864,7 @@ function squad.clientMousereleased(x, y, button)
     if type(player) ~= "table" or player.gameState ~= 0 then
         -- the mission report: nothing to order, but Back (the game's button, 32,686 60x30,
         -- urb_engine.lua:8236) takes this teammate back to the lobby whenever they like
-        -- (owner, 2026-11-12: no waiting for the host to leave the report)
+        -- (no waiting for the host to leave the report)
         press = nil
         -- (inline box test: inBox is defined further down this file)
         if x > 32 and x < 92 and y > 686 and y < 716 and mnbCoop and mnbCoop.battle and mnbCoop.battle.leaveReport then
@@ -940,7 +966,7 @@ function squad.clientHudClick(x, y)
     local hits = hudHits(x, y)
     if #hits == 0 then return false end
     for _, b in ipairs(hits) do
-        if HUD_LOCAL[b.label] then
+        if isLocalHud(b.label) then
             local fn = rawget(_G, b.label .. "Button")
             local battle = mnbCoop and mnbCoop.battle
             if battle then battle.localSound = true end

@@ -151,7 +151,7 @@ net.onReset = function()
 end
 
 -- ---------------------------------------------------------------- pop-ups
--- Owner (2026-11-12): errors should show on screen, not only in the log. Two kinds:
+-- Errors should show on screen, not only in the log. Two kinds:
 --   notice: a co-op message (a refusal, "New war: ...") - 4 s
 --   error:  something of ours failed (a Lua error caught by a pcall) - 10 s, with a count
 -- Errors are caught where they're printed: every caught error of ours is printed as
@@ -246,6 +246,24 @@ end
 -- two copies on one PC: the windows share the screen (coop_window.lua)
 local window = require("includes/mods/mnb_coop/coop_window")
 
+-- Other mods' looks-only work on a teammate's window (2026-12-14, for German Side): while
+-- watching, this machine's game update (and every mod's update behind it) doesn't run, so a
+-- mod that builds pictures or names there lists a function in the global extension table:
+--   mnbCoopExtensions.watchFrame = { function(dt) ... end }
+-- called every frame while watching, after the host's updates are applied. Looks only: the
+-- battle is the host's.
+local function runWatchExtensions(dt)
+    local ext = rawget(_G, "mnbCoopExtensions")
+    local list = type(ext) == "table" and ext.watchFrame
+    if type(list) ~= "table" then return end
+    for _, fn in ipairs(list) do
+        if type(fn) == "function" then
+            local ok, err = pcall(fn, dt)
+            if not ok then print("[mnb_coop] a mod's teammate frame: " .. tostring(err)) end
+        end
+    end
+end
+
 -- ---------------------------------------------------------------- love hooks
 local coopUpdate = love.update
 function love.update(dt, ...)
@@ -266,6 +284,7 @@ function love.update(dt, ...)
         -- watching: the host runs the battle, this machine only animates the mirror
         local ok, err = pcall(battle.clientUpdate, dt)
         if not ok then print("[mnb_coop] watching: " .. tostring(err)) end
+        runWatchExtensions(dt) -- other mods' looks (their pictures, names)
         pcall(wallet.clientApply) -- my own TP in the mirror, not the host's
         if not battle.inDebrief() then
             pcall(squad.clientHud)   -- the game's HUD buttons, from this window's camera and menu page
@@ -320,7 +339,7 @@ function menu_goButton(...)
 end
 
 -- Tutorial tips (the map's tip bubbles) stay out of co-op battles unless the coopTips option
--- is on (owner, 2026-11-12). The host makes them (checkCue, urb_engine.lua:43345; the alarm
+-- is on. The host makes them (checkCue, urb_engine.lua:43345; the alarm
 -- kit's own at 49436) and they reach teammates in the battle updates, so the host's are enough.
 local function noCoopTips()
     return (campaign.active or defense.wanted or defense.on or net.role ~= "offline")
@@ -392,7 +411,7 @@ function buttonEngine(...)
 end
 
 -- Co-op Classic rules (12-soldier size control, double TP): every co-op defense battle,
--- solo too (owner, 2026-11-12: "the 6-man rule becomes 12 even if I'm solo"), and any
+-- solo too (the 6-man rule becomes 12 even alone), and any
 -- Classic battle the host plays with teammates connected.
 local function coopClassicRules()
     if type(player) ~= "table" or player.gameType ~= 1 then return false end
@@ -402,7 +421,7 @@ mnbCoop.coopClassicRules = coopClassicRules
 
 -- Classic's big-squad punishment (size control, urb_engine.lua:6022) starts above this
 -- many soldiers (qm.toml patch). The game's 6 is one player's; co-op Classic allows 12
--- for the whole team (owner, 2026-11-11). Campaign: its squad size.
+-- for the whole team. Campaign: its squad size.
 function coopSizeLimit()
     if coopClassicRules() then return 12 end
     return coopSquadMax and coopSquadMax() or 6
@@ -410,7 +429,7 @@ end
 
 -- TP income in co-op Classic. With teammates connected, every player has their own wallet and
 -- giveTp's full amount goes into each one (coop_wallet.lua), not doubled. Alone (a solo
--- defense) it is the old rule: one pool, double (owner, 2026-11-11). The cap (20 + ribbons,
+-- defense) it is the old rule: one pool, double. The cap (20 + ribbons,
 -- giveTp at mnb2.lua:894) is not raised. giveTp is the game's one income path (waves, taunts,
 -- loot, special waves); the sitrep bonus (ai.lua:6157), directive TP Surge and withdrawal
 -- refunds add to player.tp directly: whichever wallet sits in it then (see coop_wallet.lua).
@@ -441,7 +460,7 @@ giveXp = campaign.wrapGiveXp(giveXp)
 
 -- weaponFiring (urb_engine.lua:9607) measures the shot only when targetPointer > 0, then
 -- compares the distance anyway: a soldier aiming at a troop whose id is 0 or below crashed
--- the host (owner, 2026-11-12, urb_engine.lua:9865 "compare number with nil"). Such a shot
+-- the host (urb_engine.lua:9865 "compare number with nil"). Such a shot
 -- is skipped (the soldier picks a new target) and logged once, to find who has that id.
 local coopWeaponFiring = weaponFiring
 local loggedBadTarget = false
@@ -465,7 +484,7 @@ function weaponFiring(idz, ...)
     end
     -- a gunner (MG) switches to a random entry of his targetOpportunities inside weaponFiring
     -- (urb_engine.lua:9673) after the check above: an entry of 0 or below crashed the same line
-    -- again (owner, 2026-11-12, 1.2.1). Those entries go; with none left he keeps his target.
+    -- again (fixed in 1.2.1). Those entries go; with none left he keeps his target.
     if type(t) == "table" and t.spec == "gunner" and type(t.targetOpportunities) == "table" then
         local opp, bad = t.targetOpportunities, false
         for i = #opp, 1, -1 do
@@ -524,6 +543,8 @@ local coopKeypressed -- the handler ours passes on to (the game's)
 -- keys a teammate may use while watching: they only change that machine's view
 -- (main.lua: f9 tactical view 7861, tab faces 8493, f3/f4 window 7886-7894)
 local VIEW_KEYS = { f9 = true, tab = true, f3 = true, f4 = true }
+-- a teammate's menu over the host's battle (only while watching one: battle.viewing)
+local MENU_KEYS = { escape = true, f10 = true }
 local function onKeypressed(key, ...)
     if lobby.wantsKeyboard() then return lobby.keypressed(key) end
     if hud.keypressed(key) then return end
@@ -532,7 +553,7 @@ local function onKeypressed(key, ...)
     if key == wallet.GIVE_KEY and wallet.keypressed(key) then return end
     if battle.viewing then
         -- teammate in the host's battle: own selection keys, own view keys, Esc for the menu
-        if key == "escape" or key == "f10" then return battle.keypressed(key) end
+        if MENU_KEYS[key] then return battle.keypressed(key) end
         local ok, used = pcall(squad.clientKeypressed, key)
         if ok and used then return end
         if VIEW_KEYS[key] then
@@ -584,8 +605,8 @@ function pause_optionButton(...)
 end
 
 -- BACK TO LOBBY: a fifth entry in the host's pause menu while teammates are in the battle
--- (owner, 2026-11-12: "there's no way to return back to the multiplayer screen", then "why
--- not add a new option instead of using the options button?"). It does what the game's
+-- (there was no way back to the multiplayer screen; a menu entry of its own rather than the
+-- Options button). It does what the game's
 -- Options does (saves the battle so it can be carried on later, and puts the profile back),
 -- then everyone lands in the lobby: the teammates' view ends with the battle.
 -- The game's pause items are at y 420/480/540/600, centred (drawFiles.lua:1676-1704).

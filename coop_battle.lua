@@ -353,6 +353,15 @@ end
 -- clones of global Sources: `_G["huh"..n]:clone():play()`). The host names each
 -- Source by its global, clones inherit the name; clients play the same global.
 local nameOf = setmetatable({}, { __mode = "k" })
+-- A Source another mod made itself (not loaded into a game global), under the name of the
+-- global that mod keeps it in on every machine: mnbCoopExtensions.sourceNames[src] = name
+-- (2026-12-14, German Side: its recorded line, its silent line). First, because a mod that
+-- moves the game's Sources between globals would otherwise get its own under a game name.
+local function extName(src)
+    local ext = rawget(_G, "mnbCoopExtensions")
+    local names = type(ext) == "table" and ext.sourceNames
+    return type(names) == "table" and names[src] or nil
+end
 local instId = setmetatable({}, { __mode = "k" }) -- host: looping instance -> id
 local nextInst = 0
 local lastNameScan = -100
@@ -428,8 +437,12 @@ local function placedVolume(ev)
 end
 battle.placedVolume = placedVolume
 
+-- long sounds that aren't loops but still change while playing (tracked like loops)
+local LONG_SOUNDS = { introTune = true }
+local lastSentVol = setmetatable({}, { __mode = "k" })
+
 local function hostNoteSound(src)
-    local name = nameOf[src]
+    local name = extName(src) or nameOf[src]
     if not name and love.timer.getTime() - lastNameScan > 2 then
         scanSourceNames()
         name = nameOf[src]
@@ -443,12 +456,31 @@ local function hostNoteSound(src)
         ev.k, ev.x, ev.y, ev.f = place.k, math.floor(place.x + 0.5), math.floor(place.y + 0.5), q(place.f)
     end
     local okl, looping = pcall(src.isLooping, src)
-    if okl and looping then
+    looping = okl and looping
+    if looping or LONG_SOUNDS[name] then
+        -- (played again while still tracked: the teammate's old copy stops first, or it
+        -- would play on with nobody left to stop it)
+        if instId[src] then H.snd[#H.snd + 1] = { s = instId[src] } end
         nextInst = nextInst + 1
         instId[src] = nextInst
+        lastSentVol[src] = ev.v
         ev.i = nextInst
+        if looping then ev.l = 1 end
     end
     H.snd[#H.snd + 1] = ev
+end
+
+-- host: a tracked sound (a loop, or a long one) got a new loudness after it started:
+-- tensionLoop as the front moves (urb_engine.lua:6416-6448), introTune fading out
+-- (main.lua:4352). Sounds placed by distance (engines: their setVolume follows a gunScale)
+-- aren't sent: each teammate works those out from their own camera (updateLoopVolumes).
+local function hostNoteVolume(src, vol)
+    local id = instId[src]
+    if not id or soundPlace[src] or type(vol) ~= "number" or #H.snd >= 48 then return end
+    local last = lastSentVol[src]
+    if last and math.abs(last - vol) < 0.02 and not (vol == 0 and last ~= 0) then return end
+    lastSentVol[src] = q(vol)
+    H.snd[#H.snd + 1] = { u = id, v = q(vol) }
 end
 
 local function hookSources()
@@ -470,8 +502,23 @@ local function hookSources()
     end
     if rawSetVolume then
         methods.setVolume = function(s, v, ...)
-            if H then pcall(noteVolume, s, v) end
+            if H then
+                pcall(noteVolume, s, v)
+                pcall(hostNoteVolume, s, v)
+            end
             return rawSetVolume(s, v, ...)
+        end
+    end
+    -- the game stops everything at once when a battle ends (urb_engine.lua:5684, 5711):
+    -- teammates still watching the mission report stop theirs too
+    local rawStopAll = love.audio.stop
+    if type(rawStopAll) == "function" then
+        love.audio.stop = function(...)
+            if H and select("#", ...) == 0 then
+                H.snd[#H.snd + 1] = { sa = 1 }
+                for s in pairs(instId) do instId[s] = nil end
+            end
+            return rawStopAll(...)
         end
     end
     methods.stop = function(s, ...)
@@ -483,7 +530,7 @@ local function hookSources()
     end
     methods.clone = function(s, ...)
         local c = rawClone(s, ...)
-        local name = nameOf[s]
+        local name = extName(s) or nameOf[s]
         if name and c then nameOf[c] = name end
         return c
     end
@@ -493,13 +540,25 @@ battle.soundHooked = hookSources()
 
 local function clientPlaySounds(list)
     for _, ev in ipairs(list) do
-        if ev.s then
+        if ev.sa then
+            -- the host stopped every sound (a battle ended)
+            for id, c in pairs(C.inst) do
+                pcall(rawStop, c)
+                C.inst[id] = nil
+            end
+        elseif ev.u then
+            -- a tracked sound got a new loudness on the host
+            local c = C.inst[ev.u]
+            if c and (C.instName and C.instName[c]) ~= "ddayExploLoop" then -- (that one: my camera)
+                pcall(c.setVolume, c, math.max(0, math.min(1, tonumber(ev.v) or 1)))
+            end
+        elseif ev.s then
             local c = C.inst[ev.s]
             if c then
                 pcall(rawStop, c)
                 C.inst[ev.s] = nil
             end
-        elseif type(ev.n) == "string" then
+        elseif type(ev.n) == "string" and not (ev.i and C.inst[ev.i]) then -- (already playing here)
             local base = rawget(_G, ev.n)
             if type(base) == "userdata" then
                 local ok, c = pcall(rawClone, base)
@@ -508,8 +567,10 @@ local function clientPlaySounds(list)
                     pcall(c.setVolume, c, placedVolume(ev) or tonumber(ev.v) or 1)
                     pcall(c.setPitch, c, math.max(0.01, tonumber(ev.p) or 1))
                     if ev.i then
-                        pcall(c.setLooping, c, true)
+                        if ev.l then pcall(c.setLooping, c, true) end
                         C.inst[ev.i] = c
+                        C.instName = C.instName or setmetatable({}, { __mode = "k" })
+                        C.instName[c] = ev.n
                     end
                     pcall(rawPlay, c)
                 end
@@ -517,6 +578,44 @@ local function clientPlaySounds(list)
         end
     end
 end
+
+-- client, every frame: a vehicle's engine and track loops get louder and quieter with how far
+-- the vehicle is from this player's camera. The game does it on the host every frame
+-- (vehicleSound, urb_engine.lua:21654-21693: `_G["opelIdle"..dude.id]:setVolume(gunScale(dude))`),
+-- but a loop starts before its first setVolume, so it reached teammates at the host's
+-- full volume and stayed there: a half-track's engine was heard at full volume wherever
+-- it was. The loop's name ends with its vehicle's id.
+local function updateLoopVolumes()
+    if not (C and C.inst and C.instName) or type(player) ~= "table" then return end
+    local scale = rawget(_G, "gunScale")
+    if type(scale) ~= "function" then return end
+    local byId = {}
+    for _, v in ipairs(type(player.deployedVehicles) == "table" and player.deployedVehicles or {}) do
+        if type(v) == "table" and v.id ~= nil then byId[tostring(v.id)] = v end
+    end
+    for _, c in pairs(C.inst) do
+        local name = C.instName[c]
+        local digits = type(name) == "string" and name:match("%d+$")
+        if name == "ddayExploLoop" then
+            -- the beach's distant explosions: quieter the further right the camera is
+            -- (urb_engine.lua:6466), from my own camera
+            local sx = tonumber(player.screenx) or 0
+            pcall(c.setVolume, c, math.max(0, math.min(1, (100 - sx / 100) / 100)))
+        elseif digits then
+            -- (the id is the longest tail of digits that is a vehicle: "hvyTankIdle2" .. id)
+            local v
+            for k = 1, #digits do
+                v = byId[digits:sub(k)]
+                if v then break end
+            end
+            if v and type(v.x) == "number" and type(v.y) == "number" then
+                local ok, vol = pcall(scale, v)
+                if ok and type(vol) == "number" then pcall(c.setVolume, c, math.max(0, math.min(1, vol))) end
+            end
+        end
+    end
+end
+battle._updateLoopVolumes = updateLoopVolumes
 
 -- ---------------------------------------------------------------- image globals
 -- Some things the battle draw uses are globals the host sets while building the
@@ -572,7 +671,7 @@ local function applyImageGlobals(list)
             if img then
                 -- this machine's own picture comes back when the view ends; if it had none (it
                 -- never played a battle itself), the host's stays: an empty `bg` crashed the next
-                -- battle drawn here (drawFiles.lua:56, owner 2026-11-12)
+                -- battle drawn here (drawFiles.lua:56)
                 if C.savedGlobals[name] == nil and rawget(_G, name) ~= nil then C.savedGlobals[name] = { v = rawget(_G, name) } end
                 _G[name] = img
             end
@@ -628,7 +727,7 @@ end
 -- host: what the host's screen shows (battle, or which mission-end page)
 local function viewState()
     -- pz: the host has the game paused (the global `pause`, Esc): teammates see a PAUSED banner
-    -- instead of everyone just freezing (owner, 2026-11-12)
+    -- instead of everyone just freezing
     return { gs = player.gameState == 0 and 0 or 1, page = tonumber(menuPage) or 0,
         pz = (tonumber(rawget(_G, "pause")) or 0) ~= 0 and 1 or 0 }
 end
@@ -691,9 +790,47 @@ local function hostScanSpawns()
     end
 end
 
+-- host: the loops and long sounds playing right now. The game starts the battle's background
+-- (bgSound, night, rain, the river, the beach's explosions, the landing boat, the intro tune:
+-- urb_engine.lua:40350-40393, mnb2.lua:369-382) while it sets the battle up, before the sync
+-- starts, so they never reached teammates as they were played (sync audit 2026-11-13; Classic's
+-- background loop had its own fix, startBackground, which this replaces). Sent with the
+-- battle's first full state, and to anyone joining later.
+local function playingSounds()
+    local list = {}
+    for src, name in pairs(nameOf) do
+        local okp, playing = pcall(src.isPlaying, src)
+        if okp and playing and #list < 32 then
+            local okl, looping = pcall(src.isLooping, src)
+            looping = okl and looping
+            local okd, dur = pcall(src.getDuration, src)
+            if looping or LONG_SOUNDS[name] or (okd and type(dur) == "number" and dur > 4) then
+                if not instId[src] then
+                    nextInst = nextInst + 1
+                    instId[src] = nextInst
+                end
+                local okv, vol = pcall(src.getVolume, src)
+                local okpi, pitch = pcall(src.getPitch, src)
+                local ev = { n = name, v = okv and q(vol) or 1, p = okpi and q(pitch) or 1, i = instId[src] }
+                if looping then ev.l = 1 end
+                local place = soundPlace[src]
+                if place then
+                    ev.k, ev.x, ev.y, ev.f = place.k, math.floor(place.x + 0.5), math.floor(place.y + 0.5), q(place.f)
+                end
+                list[#list + 1] = ev
+            end
+        end
+    end
+    return list
+end
+
 local function fullMessage(st)
     local msg = capture(st)
     msg.t = "bfull"
+    if battle.soundHooked then
+        local ok, snd = pcall(playingSounds)
+        if ok and #snd > 0 then msg.snd = snd end
+    end
     msg.sp = spawnContents()
     msg.cam = { player.masterScreenx or player.screenx or 0, player.masterScreeny or player.screeny or 0 }
     msg.img = imageGlobals({}, true)
@@ -727,7 +864,7 @@ local function hostStop()
 end
 
 -- ---------------------------------------------------------------- automatic rate
--- (owner, 2026-11-12) Each teammate reports the last update it has applied ("lag", four
+-- Each teammate reports the last update it has applied ("lag", four
 -- times a second). The host remembers when it sent each update, so now - sentAt, minus the
 -- round trip, is how long that update waited in line: the teammate's backlog. When a backlog
 -- builds, the host sends fewer updates per second (one shared stream, so it follows the
@@ -813,6 +950,51 @@ function battle.onClientMessage(seat, msg)
     return true
 end
 
+-- Flashes and banners the game keeps in globals, set in its update and cleared by its draw
+-- (sync audit 2026-11-13, docs/sync-audit.md): lightning (lightningFlash, urb_engine.lua:5821,
+-- with ambientLight 100 at 5819), gunfire and explosions lighting a night sky
+-- (ambientLightFlash, urb_engine.lua:9691, 10465), and the "critical engagement" banner
+-- (majorTimer / majorEvent, urb_engine.lua:5761, drawn while majorTimer > 255). The host
+-- notes them every frame (a flash lasts one frame) and sends them with the next update.
+local function hostLatchFx()
+    local f = H.fx or {}
+    H.fx = f
+    local lf = tonumber(rawget(_G, "lightningFlash")) or 0
+    if lf > 0 then f.lf = math.max(f.lf or 0, lf) end
+    local af = tonumber(rawget(_G, "ambientLightFlash")) or 0
+    if af > 0 then f.af = math.max(f.af or 0, af) end
+end
+
+local function hostFxMessage()
+    local f = H.fx or {}
+    H.fx = {}
+    local shown = (tonumber(rawget(_G, "majorTimer")) or 0) > 255
+    local ev = rawget(_G, "majorEvent")
+    ev = type(ev) == "string" and ev:sub(1, 80) or nil
+    if shown ~= (H.majorShown or false) or (shown and ev ~= H.majorEvent) then
+        H.majorShown, H.majorEvent = shown, ev
+        f.mt, f.me = shown and 355 or 0, ev
+    end
+    if next(f) then return f end
+    return nil
+end
+
+-- client: show them (the game's draw clears the flashes again)
+local function applyFx(f)
+    if type(f) ~= "table" then return end
+    local lf, af = tonumber(f.lf), tonumber(f.af)
+    if lf and lf > 0 then
+        lightningFlash = math.min(255, lf)
+        ambientLight = 100
+    end
+    if af and af > 0 then ambientLightFlash = math.max(tonumber(ambientLightFlash) or 0, math.min(255, af)) end
+    if tonumber(f.mt) then
+        majorTimer = tonumber(f.mt)
+        if type(f.me) == "string" then majorEvent = f.me:sub(1, 80) end
+    end
+end
+battle._applyFx = applyFx
+
 local function hostTick()
     H.seq = H.seq + 1
     H.sentAt[H.seq % SENT_KEEP] = { n = H.seq, t = love.timer.getTime() }
@@ -821,6 +1003,7 @@ local function hostTick()
     msg.ht = love.timer.getTime() -- host clock: teammates play the updates back on this schedule
     msg.img = imageGlobals(H.imgSent, false)
     msg.view = viewState()
+    msg.fx = hostFxMessage()
     if player.gameState ~= 0 then msg.g = debriefGlobals(H.gSent, false) end -- only the mission-end pages need them
     if next(H.pend) then
         msg.sp = H.pend
@@ -865,6 +1048,7 @@ function battle.hostUpdate(dt)
     end
     if not H then return end
     hostScanSpawns()
+    hostLatchFx()
     H.acc = H.acc + dt
     updateRate(love.timer.getTime())
     local interval = 1 / battle.currentRate() -- (config.lua, maybe lowered; at most one per frame)
@@ -885,8 +1069,14 @@ function battle.hostUpdate(dt)
 end
 
 -- ---------------------------------------------------------------- client side
+-- (besides position and rotations: fields the game changes every frame that would otherwise
+-- step at the update rate on a teammate's screen. Sync audit 2026-11-13, docs/sync-audit.md:
+-- a turret turning (ai.lua:3583), a plane fading and growing (urb_engine.lua:10329-10340), the
+-- promotion and highlight rings (ai.lua:34-43).)
+local SMOOTH_FIELDS = { turretCurrentAngle = true, alpha = true, scale = true,
+    promotionCircle = true, highlightCircle = true }
 local function isInterpField(f)
-    return f == "x" or f == "y" or (type(f) == "string" and f:find("[Rr]otation") ~= nil)
+    return f == "x" or f == "y" or SMOOTH_FIELDS[f] == true or (type(f) == "string" and f:find("[Rr]otation") ~= nil)
 end
 
 local function lerpAngle(a, b, t)
@@ -930,7 +1120,7 @@ local function applyList(k, ld)
                 -- Fields still gliding that this snap doesn't touch keep gliding to where they
                 -- were going. (They used to be finished at once: any other change to a moving
                 -- soldier, his health, his animation, a y without an x, made him jump to the
-                -- end of his move. Owner, 2026-11-12: jitter at any rate.) When the glide
+                -- end of his move: jitter at any rate.) When the glide
                 -- restarts below (new t0), they restart from where they are now.
                 if it and from then
                     for f, p in pairs(it) do
@@ -1025,6 +1215,7 @@ local function applySnap(msg)
     if type(msg.img) == "table" then applyImageGlobals(msg.img) end
     if type(msg.g) == "table" then applyDebriefGlobals(msg.g) end
     if msg.view then applyView(msg.view) end
+    if msg.fx then applyFx(msg.fx) end
 end
 
 local function startView(msg)
@@ -1047,6 +1238,8 @@ local function startView(msg)
     C.lists, C.interp = {}, setmetatable({}, { __mode = "k" })
     C.lastAt, C.interval = love.timer.getTime(), 0.05
     C.queue, C.offset, C.spread, C.sendGap, C.lastHt, C.creptAt = {}, nil, nil, nil, nil, nil -- (playout buffer)
+    C.pclock, C.lastPlayed, C.playedAt, C.behind = nil, nil, nil, nil
+    C.minA, C.minB, C.winAt = nil, nil, nil
     C.viewStartAt = love.timer.getTime() -- the "WATCHING" banner fades from here (option watchBanner)
     C.hostName = type(msg.host) == "string" and msg.host or "Host"
     applySnap(msg)
@@ -1113,7 +1306,7 @@ function battle.onHostMessage(msg)
         battle.playSnaps(true) -- what's still waiting comes first (the mission-end page, say)
         if battle.inDebrief() then
             -- the host left the mission report: this teammate keeps their own copy, as it
-            -- stands, until they press Back themselves (owner, 2026-11-12)
+            -- stands, until they press Back themselves
             C.hostLeft = true
             C.hostPaused = false
         else
@@ -1131,6 +1324,51 @@ end
 -- (particlesSystem.lua:6531-6942 and 1-33): lifetime, drift, spin, drag, fade,
 -- grow/shrink, flight along rotationz. What a particle DOES when it lands
 -- (explosion, blood, loot) comes from the host as its own event.
+-- Thrown and fired grenades fly to a spot (targetx/targety): the game turns them toward it
+-- every frame, swells them on the way up (the lob) and bounces them off it with a short
+-- roll (particlesSystem.lua:6566-6591, 6685-6733). Without that they flew straight on past
+-- it on a teammate's screen. The roll's direction is random, as in the game.
+local LOBBED = { fragGrenade = true, flarePart = true, contactGrenade = true, redFlarePart = true,
+    rifleGrenade = true, leuchtGrenade = true, rocketGrenade = true, stielgranate = true }
+local FACES_FLIGHT = { rifleGrenade = true, leuchtGrenade = true, rocketGrenade = true }
+-- these go off where they land and are gone (particlesSystem.lua:6785, 6808, 6858-6872); the
+-- explosion comes from the host. Only the rest roll on. (sync audit 2026-11-13)
+local GONE_ON_ARRIVAL = { rifleGrenade = true, leuchtGrenade = true, contactGrenade = true,
+    rocketGrenade = true, stielgranate = true }
+local GONE_SPRITES = { loot_molotov = true, loot_blendkorper = true }
+
+-- returns true when the particle is gone
+local function steerLobbed(p, dt)
+    local tx, ty = tonumber(p.targetx), tonumber(p.targety)
+    if not tx or not ty then return end
+    local bounce, vel = tonumber(p.bounce) or 0, tonumber(p.velocity) or 0
+    local d = math.sqrt((p.x - tx) ^ 2 + (p.y - ty) ^ 2)
+    if d < 10 and bounce == 0 then
+        if GONE_ON_ARRIVAL[p.typez] or GONE_SPRITES[p.sprite] then return true end
+        p.bounce, p.velocity, p.drag, p.spin = 1, 100 + love.math.random(1, 200), 5, 0
+        p.targetx = p.x + 150 - love.math.random(1, 300)
+        p.targety = p.y + 150 - love.math.random(1, 300)
+        return
+    end
+    if bounce ~= 1 then
+        local r = math.atan2(p.y - ty, p.x - tx) + 1.57079632679
+        p.rotationz = r
+        if FACES_FLIGHT[p.typez] then p.innerRotation = r end
+    end
+    local lob = tonumber(p.lob) or 0
+    if lob > 0 and vel ~= 0 and (tonumber(p.walled) or 0) == 0 then
+        p.expand = d > (lob / 2) * dt and 0.1 or -0.1
+    end
+    local expand = tonumber(p.expand) or 0
+    if expand > 0 then
+        if vel > 0 and (tonumber(p.walled) or 0) == 0 and bounce == 0 then
+            p.scale = math.min(2, (tonumber(p.scale) or 1) + expand * dt)
+        end
+    elseif (tonumber(p.shrink) or 0) == 0 then
+        p.scale = 1
+    end
+end
+
 local function moveParticles(list, dt)
     if type(list) ~= "table" then return end
     local step = dt * 60
@@ -1139,6 +1377,8 @@ local function moveParticles(list, dt)
         if type(p) ~= "table" or type(p.x) ~= "number" or type(p.y) ~= "number" then
             table.remove(list, i)
         else
+            local lobbed = LOBBED[p.typez]
+            if lobbed and steerLobbed(p, dt) then p.lifeSpan = -1 end
             local life = (tonumber(p.lifeSpan) or 0) - dt
             p.lifeSpan = life
             p.innerRotation = (tonumber(p.innerRotation) or 0) + (tonumber(p.spin) or 0) * step
@@ -1155,7 +1395,7 @@ local function moveParticles(list, dt)
             local fade = tonumber(p.fade) or 0
             if fade > 0 then p.alpha = (tonumber(p.alpha) or 0) - fade * step end
             local expand, shrink = tonumber(p.expand) or 0, tonumber(p.shrink) or 0
-            if expand ~= 0 then p.scale = math.min(4, (tonumber(p.scale) or 1) + expand * dt) end
+            if expand ~= 0 and not lobbed then p.scale = math.min(4, (tonumber(p.scale) or 1) + expand * dt) end
             if shrink > 0 and (tonumber(p.scale) or 0) > 0.0001 then p.scale = p.scale - shrink * dt end
             local rot = tonumber(p.rotationz)
             if vel ~= 0 and rot then
@@ -1166,6 +1406,78 @@ local function moveParticles(list, dt)
         end
     end
 end
+
+-- Weather: each machine keeps its own rain, floating fluff and dark clouds (LOCAL above: they
+-- follow the camera), but the game only makes them when a mission starts (bcChecks.lua:856-898)
+-- and moves them in its battle update (drawFiles.lua:1947-2027), neither of which a teammate
+-- runs: their sky was clear in the rain (sync audit 2026-11-13). The same, on their own camera.
+local function weatherUpdate(dt)
+    local p = player
+    local sx, sy = tonumber(p.screenx) or 0, tonumber(p.screeny) or 0
+    local many = tonumber(p.option_maxParticles) or 1
+    local R = love.math.random
+    if p.bcModRain == 1 then
+        local rain = p.rainParticles
+        if type(rain) ~= "table" then rain = {} p.rainParticles = rain end
+        if #rain == 0 then
+            for _ = 1, 10 + many * 50 do
+                rain[#rain + 1] = { frame = R(1, 11), x = sx + R(1, 3600) - 1800, y = R(1, 720), alpha = 200, timer = R(1, 5) / 100 }
+            end
+        end
+        for _, d in ipairs(rain) do
+            d.timer = d.timer + dt
+            if d.timer >= 0.04 then d.timer, d.frame = 0, d.frame + 1 end
+            if d.frame > 16 then d.frame, d.x, d.y = 1, sx + R(1, 3600) - 1800, R(1, 1320) - 300 end
+        end
+    end
+    if p.fluff == 1 then
+        local fluff = p.fluffBalls
+        if type(fluff) ~= "table" then fluff = {} p.fluffBalls = fluff end
+        local function fresh(b)
+            b.rotation, b.timer, b.scale = math.rad(R(1, 360)), R(1, 60), R(1, 20)
+            b.drag, b.alpha = 200 - ((20 - b.scale) * 5), R(1, 200) + 10
+        end
+        if #fluff == 0 then
+            for _ = 1, 10 + many * 10 do
+                local b = { x = sx + R(1, 1280), y = R(1, 720) }
+                fresh(b)
+                fluff[#fluff + 1] = b
+            end
+        end
+        local clock = tonumber(rawget(_G, "fluffClock")) or 0
+        for _, b in ipairs(fluff) do
+            local redraw = false
+            b.timer = b.timer - dt
+            if b.timer < 0 then redraw, b.x, b.y = true, sx + R(1, 1280), sy + R(1, 720) end
+            if b.x < sx then
+                redraw = true
+                if clock > 0 then b.x, b.y = sx + 1275, sy + R(1, 720) else b.x, b.y = sx + R(1, 1280), sy + R(1, 720) end
+            elseif b.x > sx + 1280 then
+                redraw = true
+                if clock > 0 then b.x, b.y = sx + 5, sy + R(1, 720) else b.x, b.y = sx + R(1, 1280), sy + R(1, 720) end
+            end
+            b.rotation = b.rotation + (R(1, 7) - 4) / 100
+            b.x = b.x - math.sin(b.rotation) * ((100 - b.drag) / 20) * dt
+            b.y = b.y + math.cos(b.rotation) * ((100 - b.drag) / 20) * dt
+            if redraw then fresh(b) end
+        end
+    end
+    if p.bcModDarkClouds == 1 then
+        local clouds = p.clouds
+        if type(clouds) ~= "table" then clouds = {} p.clouds = clouds end
+        if #clouds == 0 then
+            for _ = 1, 15 + many * 5 do
+                clouds[#clouds + 1] = { type = R(1, 4), speed = R(1, 10), x = sx + R(1, 1500) - 750, y = R(1, 1020) - 300 }
+            end
+        end
+        for _, c in ipairs(clouds) do
+            c.x = c.x - c.speed * dt
+            if c.x < sx - 1300 then c.x, c.y = sx + R(1, 750) + 1280, R(1, 870) - 150 end
+            if c.x > sx + 2000 then c.x, c.y = sx - (R(1, 749) + 500), R(1, 870) - 150 end
+        end
+    end
+end
+battle._weatherUpdate = weatherUpdate
 
 -- water and mine ripples: grow, then go (particlesSystem.lua:6516-6528)
 local function moveCircles(list, dt)
@@ -1189,8 +1501,7 @@ local function safeCall(fn, dt)
 end
 
 -- ---------------------------------------------------------------- playout buffer
--- (owner, 2026-11-12: Herb's recording of our co-op game showed the slight jitter) Updates
--- cross the internet unevenly: a few close together, then a gap. Applied the moment they
+-- (a recording of a co-op game showed a slight jitter) Updates cross the internet unevenly: a few close together, then a gap. Applied the moment they
 -- arrived, every gap was a small stall. Now each update carries the host's clock (`ht`) and
 -- is applied on the host's own schedule, a short moment behind it:
 --     play at = ht + offset + delay
@@ -1200,10 +1511,17 @@ end
 --           times (40 to 350 ms; at 30/s about 83 ms, at 60/s about 42 ms on a steady line).
 -- Each update is smoothed over the time until the next one plays, so movement is even. An
 -- update that comes too late plays at once (and the spread grows, so the delay does too).
--- (the floor was 80 ms; at 60 updates/s that wasted half the gain: owner, 2026-11-12, "it adds a
--- delay to the orders". 40 ms lets a fast host rate shrink the delay; it still grows by itself
+-- (the floor was 80 ms; at 60 updates/s that wasted half the gain and orders felt delayed.
+-- 40 ms lets a fast host rate shrink the delay; it still grows by itself
 -- with the spread when the line gets uneven.)
 local PLAY_MIN, PLAY_MAX = 0.04, 0.35
+-- (on a real line soldiers could hop from spot to spot: "popcorning".) Updates are reliable and in order, so one lost packet holds the next ones back until
+-- it's sent again, a round trip later: a stall longer than the buffer, then a clump. The clump
+-- used to play all at once (one hop). Now the screen keeps its own play clock on the host's
+-- time: it never runs past the updates it has (it waits on the last one instead of jumping
+-- later), and when it's behind it plays the backlog faster, up to FAST times, gliding through
+-- each one, until it's caught up. Only more than JUMP behind does it skip ahead.
+local FAST, JUMP = 2.0, 1.5
 
 function battle.queueSnap(msg)
     local now = love.timer.getTime()
@@ -1214,7 +1532,16 @@ function battle.queueSnap(msg)
         return
     end
     local trip = now - ht
-    if not C.offset or trip < C.offset then C.offset = trip end
+    -- offset: the shortest trip of the last 3-6 s (two 3 s windows). It drops at once to a
+    -- shorter trip and follows a route that got longer within seconds. (It was the shortest
+    -- trip ever, creeping up 2 ms a second: after a line got slower, updates came later than
+    -- the buffer expected and played the moment they came, unsmoothed.)
+    if not C.winAt or now - C.winAt > 3 then
+        C.minA, C.minB, C.winAt = C.minB or trip, trip, now
+    elseif trip < C.minB then
+        C.minB = trip
+    end
+    C.offset = math.min(C.minA, C.minB)
     C.spread = (C.spread or 0) * 0.95 + math.abs(trip - C.offset) * 0.05
     if C.lastHt then
         local gap = ht - C.lastHt
@@ -1224,29 +1551,53 @@ function battle.queueSnap(msg)
     local delay = math.max(PLAY_MIN, math.min(PLAY_MAX, 2.5 * (C.sendGap or 0.033) + 2.5 * C.spread))
     C.playDelay = delay
     C.queue = C.queue or {}
-    C.queue[#C.queue + 1] = { at = ht + C.offset + delay, ht = ht, msg = msg }
+    C.queue[#C.queue + 1] = { ht = ht, msg = msg }
 end
 
 -- for the stats panel: how far behind the host this screen plays (ms), or nil
 function battle.bufferMs()
-    return C and C.playDelay and math.floor(C.playDelay * 1000 + 0.5) or nil
+    if not (C and C.playDelay) then return nil end
+    return math.floor((C.playDelay + math.max(0, C.behind or 0)) * 1000 + 0.5)
+end
+
+local function playOne(e, rate)
+    -- smooth this one over the time until the next one is due (shorter while catching up)
+    local nextE = C.queue[1]
+    local span = nextE and (nextE.ht - e.ht) or (C.sendGap or 0.05)
+    C.interval = math.max(0.016, math.min(0.25, span / rate))
+    C.lastPlayed = e.ht
+    applySnap(e.msg)
 end
 
 -- Every frame (and before the battle ends): apply the updates whose time has come.
 -- all = true: everything waiting, now.
 function battle.playSnaps(all)
     if not C or not C.queue then return end
+    local q = C.queue
     local now = love.timer.getTime()
-    if C.offset then C.offset = C.offset + 0.002 * (now - (C.creptAt or now)) end -- (follow a slower route)
-    C.creptAt = now
-    while C.queue[1] and (all or C.queue[1].at <= now) do
-        local e = table.remove(C.queue, 1)
-        -- smooth this one over the time until the next one is due
-        local nextE = C.queue[1]
-        local span = nextE and (nextE.ht - e.ht) or (C.sendGap or 0.05)
-        C.interval = math.max(0.016, math.min(0.25, span))
-        applySnap(e.msg)
+    local dt = now - (C.playedAt or now)
+    C.playedAt = now
+    if all or not C.offset then
+        while q[1] do playOne(table.remove(q, 1), 1) end
+        C.pclock = C.lastPlayed
+        return
     end
+    -- the host's time this screen should show now
+    local target = now - C.offset - (C.playDelay or PLAY_MIN)
+    C.pclock = C.pclock or target
+    local behind = target - C.pclock
+    local rate = 1
+    if behind > JUMP then
+        C.pclock = target -- too far behind to catch up smoothly
+    else
+        rate = math.max(0.75, math.min(FAST, 1 + behind * 3))
+        C.pclock = math.min(target, C.pclock + dt * rate)
+    end
+    -- never past the newest update there is: wait on it (the backlog then plays faster)
+    local newest = q[#q] and q[#q].ht or C.lastPlayed
+    if newest and C.pclock > newest then C.pclock = newest end
+    C.behind = target - C.pclock
+    while q[1] and q[1].ht <= C.pclock do playOne(table.remove(q, 1), rate) end
 end
 
 -- Client: replaces the game's update while watching.
@@ -1279,7 +1630,7 @@ function battle.clientUpdate(dt)
         player.screenx, player.screeny = 0, 0 -- its timers and fades come from the host
         return
     end
-    battle.startBackground()
+    pcall(updateLoopVolumes) -- engines and tracks by distance from my camera
     local now = love.timer.getTime()
     -- which update I'm on, a few times a second: the host lowers its rate if I fall behind
     if C.lastN and now - (C.lagSentAt or 0) >= battle.LAG_REPORT then
@@ -1309,6 +1660,8 @@ function battle.clientUpdate(dt)
     moveParticles(player.topParticles, dt)
     moveCircles(player.waterCircles, dt)
     moveCircles(player.mineCircles, dt)
+    local okw, errw = pcall(weatherUpdate, dt)
+    if not okw then log("weather: %s", tostring(errw)) end
     -- selection ring pulse (the game animates it in its battle update)
     if type(selectCircle) == "number" then
         if selectCircleUp == 1 then
@@ -1319,12 +1672,22 @@ function battle.clientUpdate(dt)
             if selectCircle <= 0 then selectCircleUp = 1 end
         end
     end
+    -- the red ring on a retreating soldier pulses the same way (drawFiles.lua:1906-1915)
+    if type(panicCircle) == "number" then
+        if panicCircleUp == 1 then
+            panicCircle = panicCircle + dt * 10
+            if panicCircle >= 10 then panicCircleUp = 0 end
+        else
+            panicCircle = panicCircle - dt * 10
+            if panicCircle <= 0 then panicCircleUp = 1 end
+        end
+    end
     safeCall(screenControl, dt)
 end
 
 -- ---------------------------------------------------------------- teammate's menu
--- Esc (or F10) opens a small menu over the host's battle (owner, 2026-11-12: "allow the client
--- to press ESC to open the menu, and then let them leave from there"). The battle goes on
+-- Esc (or F10) opens a small menu over the host's battle, so a teammate can leave from
+-- there. The battle goes on
 -- behind it: it is the host's. Clicks are taken here while it is open (mnb_coop_main.lua).
 battle.menuOpen = false
 local MENU_W, MENU_ROW, MENU_GAP = 360, 44, 10
@@ -1501,7 +1864,7 @@ function battle.drawOverlay()
     local font = nonoFont or love.graphics.getFont()
     local text = "WATCHING " .. C.hostName:upper() .. "'S BATTLE"
     local sub = "Esc: menu (leave the battle or the session)"
-    -- the banner in battle: option watchBanner (owner, 2026-11-12: "a way to get rid of it")
+    -- the banner in battle: option watchBanner, so it can be put away
     -- 1 always, 2 fades after a few seconds (default), 3 hidden. It always shows on the
     -- mission report (it says how to leave it).
     local alpha = 1
@@ -1579,6 +1942,7 @@ battle._test = {
     setHost = function(h) H = h end,
     scanSourceNames = scanSourceNames,
     updateRate = function(now) return updateRate(now) end,
+    moveParticles = moveParticles,
 }
 
 return battle
