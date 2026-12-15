@@ -25,8 +25,9 @@ host copied and click JOIN. No port forwarding or tunnel needed. (A local addres
 lands on the ready room: teammates press **READY**, then the host presses **START**. Each card shows where that player
 is (lobby, campaign, battle report...).
 
-In the host's battle, a teammate's **Esc** (or F10) opens their own menu. If your soldiers start jumping around or
-seem to ignore your orders, pick **Resync with the host**: your game gets the whole battle from the host again.
+In the host's battle, a teammate's **Esc** (or F10, or Space) opens their own menu. If your soldiers start jumping
+around or seem to ignore your orders, pick **Resync with the host**: your game gets the whole battle from the host
+again, and the battle waits for you meanwhile (a few seconds at most).
 **Ctrl+F8** shows the connection (ping, how far behind you are).
 
 In co-op Classic, **right-click one of your soldiers** to give him to another player: pick their name in the little

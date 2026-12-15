@@ -408,6 +408,11 @@ check(battle.menuClick(sw / 2, firstY + 5) and not battle.menuOpen and battle.vi
 battle.keypressed("f10")
 battle.keypressed("escape")
 check(not battle.menuOpen, "F10 opens it too, Esc closes it")
+-- QuarterMaster 2.x hands Esc on as "space" (the game's pause): Space works the same (1.3.4)
+battle.keypressed("space")
+check(battle.menuOpen, "Space (what QuarterMaster makes of Esc) opens it")
+battle.keypressed("space")
+check(not battle.menuOpen, "and closes it")
 
 -- the teammate leaves the report on their own (Back), before the host does
 battle.leaveReport()
@@ -493,14 +498,33 @@ do
   local clockBefore = now
   h.joiners = {}
   check(battle.onClientMessage(2, { t = "resync" }) and h.joiners[2] == true, "Ann's resync: she gets the full state after the next update")
+  -- (1.3.4) the battle holds for her: the host's simulation waits, everyone is told who for
+  check(battle.resyncHolding() == "Ann", "the battle holds while Ann resyncs")
+  check(T.viewState().rs == "Ann", "teammates are told who the battle waits for")
+  local ran = false
+  local realRun = T.getRunTime0()
+  T.setRunTime0(function() ran = true end)
+  runTime0(0.016)
+  check(not ran, "the battle itself doesn't run meanwhile")
+  check(battle.onClientMessage(2, { t = "resynced" }) and battle.resyncHolding() == nil, "her window has it: the battle carries on")
+  runTime0(0.016)
+  check(ran, "and runs again")
   h.joiners = {}
   now = now + 2
   battle.onClientMessage(2, { t = "resync" })
-  check(h.joiners[2] == nil, "not again within 5 s")
+  check(h.joiners[2] == nil and battle.resyncHolding() == nil, "not again within 5 s (no new hold either)")
   now = now + 4
   battle.onClientMessage(2, { t = "resync" })
-  check(h.joiners[2] == true, "again after 5 s")
-  h.joiners, h.resyncAt, now = nil, nil, clockBefore -- (the rate checks below run on this clock)
+  check(h.joiners[2] == true and battle.resyncHolding() == "Ann", "again after 5 s")
+  now = now + 9
+  check(battle.resyncHolding() == nil, "never held longer than 8 s, whatever her connection")
+  now = now + 6
+  battle.onClientMessage(2, { t = "resync" })
+  net.seats[2] = nil
+  check(battle.resyncHolding() == nil, "nor for a teammate who left")
+  net.seats[2] = { name = "Ann", ping = 100 }
+  T.setRunTime0(realRun)
+  h.joiners, h.resyncAt, h.hold, now = nil, nil, nil, clockBefore -- (the rate checks below run on this clock)
   T.updateRate(now)
   check(battle.currentRate() == 20, "behind: 30 -> 20 updates per second")
   T.updateRate(now + 1)
@@ -621,6 +645,7 @@ do
   local c = T.getClient()
   check(player.screenx == 777 and player.screeny == 55 and player.masterScreenx == 777, "the full state keeps the teammate's camera")
   check(c.resync == nil and #c.queue == 0 and battle.viewing, "the updates that were waiting are dropped, still watching")
+  check(sent[#sent].t == "resynced", "and the host is told, so its battle carries on (1.3.4)")
   T.startView({ t = "bfull", cam = { 4000, 0 } })
   check(player.screenx == 4000, "a new battle's full state (not asked for) brings the host's camera, as before")
   net.sendToHost, player, battle.viewing = realSend, savedP, savedViewing

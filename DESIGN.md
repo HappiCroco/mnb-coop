@@ -527,6 +527,17 @@ shown; the teammate's own globals come back when they leave).
 Later, 0.10.0: battle updates that skip lost packets (unreliable, acked deltas / per-teammate baselines) instead of
 reliable-in-order, which stalls everything behind one lost packet on a lossy line; per-teammate rates come with it.
 
+## Resync hold, and Esc under QuarterMaster 2 (1.3.4, 2026-12-15)
+- Owner: "does it pause the game until it syncs?" Now the battle holds: a resync request puts the seat in `H.hold`
+  (deadline `RESYNC_HOLD_MAX` 8 s); our `runTime0` wrapper skips the game's battle step while `battle.resyncHolding()`
+  names someone; the teammate's window sends `resynced` once the full state is in (startView with `C.resync`), which
+  lifts it; a teammate who leaves lifts it too. Not the game's `pause` (it opens the host's pause screen): a banner,
+  "Waiting for Ann to resync..." on the host (`drawHostOverlay`) and other teammates (`view.rs`), "Resyncing with the
+  host..." on Ann's own. Tests: battletest.
+- Esc never opened the teammate's menu: QuarterMaster 2.x's input layer sits in front of ours and binds Escape as the
+  game's pause, handing it on as "space" (input_runtime.lua, action "pause", vanillaKey space). Space is a menu key on
+  a teammate's window now (a teammate can't pause the host's battle anyway); Esc/Space also closes an open give menu.
+
 ## Giving a soldier (1.3.3, 2026-12-15)
 Owner: "right click units in classic to give them to one of the players". Right-click one of your own soldiers on the
 battlefield (Classic with teammates; not the face bar, not the end of a face drag): `squad.openGive` opens a small menu
