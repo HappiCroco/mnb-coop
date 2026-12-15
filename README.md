@@ -29,6 +29,9 @@ In the host's battle, a teammate's **Esc** (or F10) opens their own menu. If you
 seem to ignore your orders, pick **Resync with the host**: your game gets the whole battle from the host again.
 **Ctrl+F8** shows the connection (ping, how far behind you are).
 
+In co-op Classic, **right-click one of your soldiers** to give him to another player: pick their name in the little
+menu, and he's theirs to command.
+
 ## Other mods: do we all need the same ones?
 Not always. The host's game runs the battle; everyone else sees it and sends orders. That decides what matters:
 
