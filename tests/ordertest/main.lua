@@ -773,5 +773,44 @@ check(player.tp == 99, "after watching ends the wallet is forgotten")
 mnbCoop.battle.viewing = false
 net.role, net.mySeat = "host", 1
 
+-- ---- giving a soldier (1.3.3): right-click your own Classic soldier, pick a player
+do
+  local savedP, savedSeats, savedCamp, savedFaces = player, net.seats, mnbCoop.campaign.active, showFaces
+  mnbCoop.campaign.active, showFaces = false, nil
+  net.seats = { { name = "Host" }, { name = "Ann" }, { name = "Bob" } }
+  local function classicMan(id, owner, x)
+    return { id = id, name = "Pvt" .. id, coopOwner = owner, faction = "allied", playerControlled = 1, dead = 0, health = 100,
+      retreating = 0, onFire = 0, x = x, y = 300 }
+  end
+  local mine, anns, campaignMan = classicMan(51, 1, 400), classicMan(52, 2, 600), classicMan(53, 1, 800)
+  campaignMan.coopSquad, campaignMan.coopSeat = 1, 1
+  player = { gameType = 1, gameState = 0, screenx = 0, screeny = 0, deployedTroops = { mine, anns, campaignMan } }
+  check(not squad.openGive(100, 300) and squad.give == nil, "a right-click on no soldier is the game's")
+  check(not squad.openGive(600, 300), "nor on a teammate's soldier")
+  check(squad.openGive(402, 301) and squad.give.id == 51 and #squad.give.seats == 2, "your own soldier: the menu, Ann and Bob")
+  local g = squad.give
+  check(squad.giveClick(g.x + 5, g.y + 24 + 5) and squad.give == nil and mine.coopOwner == 2, "a name: he's Ann's now")
+  check(squad.ownerOf(mine) == 2, "and Ann commands him")
+  squad.openGive(602, 300) -- (now that he's hers, the host has nothing of its own there)
+  check(squad.give == nil, "the host can't give him away any more")
+  mine.coopOwner = 1
+  squad.openGive(402, 301)
+  check(squad.giveClick(1, 1) and squad.give == nil and mine.coopOwner == 1, "a click elsewhere closes the menu, nothing given")
+  -- a teammate's give comes to the host as a message, checked there
+  squad.onClientMessage(2, { t = "give", id = 52, to = 3 })
+  check(anns.coopOwner == 3, "Ann gives hers to Bob")
+  squad.onClientMessage(2, { t = "give", id = 51, to = 2 })
+  check(mine.coopOwner == 1, "not someone else's soldier")
+  squad.onClientMessage(1, { t = "give", id = 51, to = 4 })
+  check(mine.coopOwner == 1, "not to a player who isn't there")
+  check(not squad.hostGive(1, 53, 2) and campaignMan.coopOwner == 1, "not a campaign squad soldier")
+  mine.health = 5
+  check(not squad.hostGive(1, 51, 2), "not one who is down")
+  mine.health = 100
+  player.gameType = 0
+  check(not squad.openGive(402, 301) and not squad.hostGive(1, 51, 2), "not outside Classic")
+  player, net.seats, mnbCoop.campaign.active, showFaces = savedP, savedSeats, savedCamp, savedFaces
+end
+
 print(("%d passed, %d failed"):format(passes, fails))
 love.event.quit(fails == 0 and 0 or 1)

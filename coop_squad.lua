@@ -241,7 +241,7 @@ squad.coord = coord
 function squad.onClientMessage(seat, msg)
     local t = msg.t
     if t ~= "move" and t ~= "promo" and t ~= "skill" and t ~= "halt" and t ~= "altgo" and t ~= "cancel"
-        and t ~= "hud" and t ~= "swap" then
+        and t ~= "hud" and t ~= "swap" and t ~= "give" then
         return false
     end
     if type(player) ~= "table" or player.gameState ~= 0 or #queue >= 32 then return true end -- late or flooding
@@ -256,6 +256,10 @@ function squad.onClientMessage(seat, msg)
             queue[#queue + 1] = { kind = "hud", seat = seat, label = msg.label, x = x, y = y, cx = cx, cy = cy,
                 ids = ids, menu = squad.hudMenuOk(menu) and menu or 0 }
         end
+    elseif t == "give" then
+        -- (checked in hostGive: their own Classic soldier, to a connected player)
+        local id, to = tonumber(msg.id), tonumber(msg.to)
+        if id and to and to == math.floor(to) then squad.hostGive(seat, id, to) end
     elseif t == "swap" then
         if tonumber(msg.a) and tonumber(msg.b) then
             queue[#queue + 1] = { kind = "swap", seat = seat, a = tonumber(msg.a), b = tonumber(msg.b) }
@@ -870,10 +874,15 @@ local function clientRightClick(x, y)
 end
 
 function squad.clientMousereleased(x, y, button)
+    if squad.give then -- the give menu takes any click (a name, or anywhere to close it)
+        press = nil
+        squad.giveClick(x, y)
+        return
+    end
     if button == 2 and type(player) == "table" and player.gameState == 0 then
         if drag then
             clientDrop(x, y)
-        else
+        elseif not squad.openGive(x, y) then -- (one of your soldiers: the give menu)
             clientRightClick(x, y)
         end
         return
@@ -1337,5 +1346,129 @@ function squad.drawClientBox()
     love.graphics.pop()
 end
 
+-- ---------------------------------------------------------------- giving a soldier (1.3.3)
+-- Classic (owner, 2026-12-15: "right click units in classic to give them to one of the
+-- players"): right-click one of your own soldiers on the battlefield and a small menu next to
+-- him lists the other players; a name hands him over (his coopOwner becomes theirs: their
+-- number keys, face bar and orders). A click anywhere else closes it. A right-click that hits
+-- none of your soldiers is the game's as before (items, the howitzer). Host and teammates
+-- alike; the host decides (squad.hostGive): your own soldier, alive and standing, a Classic one
+-- (campaign squads are per-player rosters), to a player who is connected.
+squad.give = nil -- the open menu: { id, name, x, y, seats } (screen x, y)
+local GIVE_W, GIVE_ROW = 170, 24
+
+-- a Classic co-op battle with someone to give to, on this machine
+function squad.giveAvailable()
+    if type(player) ~= "table" or player.gameType ~= 1 or player.gameState ~= 0 then return false end
+    if mnbCoop and mnbCoop.campaign and mnbCoop.campaign.active then return false end
+    if viewing() then return true end
+    return net.role == "host" and net.playerCount() > 1
+end
+
+local function giveTargets()
+    local out, me = {}, squad.mySeat()
+    for s = 1, net.MAX_SEATS or 4 do
+        if s ~= me and net.seats[s] then out[#out + 1] = s end
+    end
+    return out
+end
+
+local function givable(t)
+    return type(t) == "table" and t.faction == "allied" and t.playerControlled == 1 and not isSquadSoldier(t)
+        and canSelect(t)
+end
+
+-- Right button released at screen x, y: opens the menu if one of your soldiers is under it.
+-- Returns true if it did (the click is then not the game's).
+function squad.openGive(x, y)
+    squad.give = nil
+    if not squad.giveAvailable() then return false end
+    if showFaces == 1 and y >= 670 and y <= 710 then return false end -- the face bar: its own drags
+    local wx, wy = x + (player.screenx or 0), y + (player.screeny or 0)
+    local seats = giveTargets()
+    if #seats == 0 then return false end
+    for _, t in ipairs(player.deployedTroops or {}) do
+        if givable(t) and squad.ownerOf(t) == squad.mySeat() and type(t.x) == "number"
+            and (t.x - wx) ^ 2 + (t.y - wy) ^ 2 <= 15 * 15 then
+            squad.give = { id = t.id, name = tostring(t.name or "soldier"), x = x + 12, y = y - 6, seats = seats }
+            return true
+        end
+    end
+    return false
+end
+
+local function giveRows()
+    local g = squad.give
+    local rows = {}
+    for i, s in ipairs(g.seats) do
+        rows[i] = { seat = s, x = g.x, y = g.y + i * GIVE_ROW, w = GIVE_W, h = GIVE_ROW - 2 }
+    end
+    return rows
+end
+
+-- Any click while the menu is open: a name gives him, anywhere else closes it. Returns true
+-- if the menu was open (the click is the menu's).
+function squad.giveClick(x, y)
+    local g = squad.give
+    if not g then return false end
+    local rows = giveRows()
+    squad.give = nil
+    for _, r in ipairs(rows) do
+        if x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h then
+            if viewing() then
+                pcall(net.sendToHost, { t = "give", id = g.id, to = r.seat })
+                local i = indexOfId(g.id)
+                if i then player.deployedTroops[i].selected = nil end
+            else
+                squad.hostGive(squad.mySeat(), g.id, r.seat)
+            end
+            return true
+        end
+    end
+    return true
+end
+
+-- Host: seat `from` gives soldier `id` to seat `to`. Returns true if it happened.
+function squad.hostGive(from, id, to)
+    if not squad.giveAvailable() or not net.seats[to] or to == from then return false end
+    local i = indexOfId(id)
+    local t = i and player.deployedTroops[i]
+    if not givable(t) or squad.ownerOf(t) ~= from then
+        log("seat %d's give of soldier %s refused", from, tostring(id))
+        return false
+    end
+    t.coopOwner, t.selected = to, nil
+    local who = net.seats[to] and net.seats[to].name or ("player " .. to)
+    if floatyText then pcall(floatyText, t, "-> " .. who) end -- (reaches every window as a cue)
+    log("seat %d gave %s to seat %d", from, tostring(t.name), to)
+    return true
+end
+
+function squad.drawGive()
+    local g = squad.give
+    if not g then return end
+    if not squad.giveAvailable() then squad.give = nil return end
+    local font = nonoFont or love.graphics.getFont()
+    love.graphics.push("all")
+    love.graphics.origin()
+    love.graphics.setFont(font)
+    local mx, my = love.mouse.getPosition()
+    love.graphics.setColor(0, 0, 0, 0.8)
+    love.graphics.rectangle("fill", g.x, g.y, GIVE_W, GIVE_ROW * (#g.seats + 1), 3)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.print("Give " .. g.name .. " to:", g.x + 6, g.y + (GIVE_ROW - font:getHeight()) / 2)
+    for _, r in ipairs(giveRows()) do
+        local hot = mx >= r.x and mx <= r.x + r.w and my >= r.y and my <= r.y + r.h
+        local cr, cg, cb = squad.seatColor(r.seat)
+        love.graphics.setColor(cr, cg, cb, hot and 0.55 or 0.25)
+        love.graphics.rectangle("fill", r.x + 2, r.y, r.w - 4, r.h, 2)
+        love.graphics.setColor(cr, cg, cb, 1)
+        love.graphics.rectangle("line", r.x + 2, r.y, r.w - 4, r.h, 2)
+        love.graphics.setColor(1, 1, 1, 1)
+        local name = net.seats[r.seat] and net.seats[r.seat].name or ("Player " .. r.seat)
+        love.graphics.print(name, r.x + 10, r.y + (r.h - font:getHeight()) / 2)
+    end
+    love.graphics.pop()
+end
 
 return squad

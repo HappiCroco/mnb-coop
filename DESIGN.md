@@ -527,6 +527,15 @@ shown; the teammate's own globals come back when they leave).
 Later, 0.10.0: battle updates that skip lost packets (unreliable, acked deltas / per-teammate baselines) instead of
 reliable-in-order, which stalls everything behind one lost packet on a lossy line; per-teammate rates come with it.
 
+## Giving a soldier (1.3.3, 2026-12-15)
+Owner: "right click units in classic to give them to one of the players". Right-click one of your own soldiers on the
+battlefield (Classic with teammates; not the face bar, not the end of a face drag): `squad.openGive` opens a small menu
+by him listing the other connected players in their seat colours (`squad.drawGive`, every window); a name gives him
+(`coopOwner` = that seat), any other click closes it. The game's own right-click does nothing on a soldier (main.lua
+4416, 6901: face drags only), so nothing is lost; a right-click on no soldier of yours is the game's as before. The host
+decides (`squad.hostGive`): the giver owns him, he can be selected (alive, standing), he's a Classic soldier (campaign
+squads are per-player rosters), the receiver is connected. Teammates send `give {id, to}`. Tests: ordertest.
+
 ## Resync (1.3.2, 2026-12-15)
 Owner, as a teammate over Steam (150 ms, not far behind): soldiers sometimes jump and seem to ignore orders, "backed
 up network". The teammate's menu (Esc / F10) has **Resync with the host**: `battle.requestResync` sends `resync`

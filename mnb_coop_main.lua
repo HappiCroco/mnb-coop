@@ -686,6 +686,8 @@ function love.draw(...)
     end
     local okf, errf = pcall(squad.drawFaceFrames)
     if not okf then print("[mnb_coop] face frames: " .. tostring(errf)) end
+    local okg, errg = pcall(squad.drawGive) -- the give-a-soldier menu (Classic with teammates)
+    if not okg then print("[mnb_coop] give menu: " .. tostring(errg)) end
     if battle.viewing then
         pcall(squad.drawClientBox)
         local okv, errv = pcall(battle.drawOverlay)
@@ -709,6 +711,7 @@ local function onMousepressed(x, y, button, ...)
     end
     local okd, used = pcall(campaign.squadPress, x, y, button) -- right-drag a Squad card
     if okd and used then return end
+    if squad.give then return end -- the give menu takes the click (on release)
     if coopMousepressed then return coopMousepressed(x, y, button, ...) end
 end
 coopMousepressed = qmInput.wrap("mousepressed", function() return onMousepressed end)
@@ -735,6 +738,16 @@ local function onMousereleased(x, y, button, ...)
     local okd, used = pcall(campaign.squadRelease, x, y, button) -- drop of a Squad card (swap)
     if okd and used then return end
     if menuPage == lobby.page then lobby.mousereleased(x, y) end
+    -- giving a soldier (Classic with teammates): the open menu takes any click; a right-click
+    -- on one of your own soldiers opens it (anything else is the game's right-click)
+    if squad.give then
+        pcall(squad.giveClick, x, y)
+        return
+    end
+    if button == 2 and (tonumber(dragingIcon) or 0) ~= 1 then -- (not the end of a face drag)
+        local okg, opened = pcall(squad.openGive, x, y)
+        if okg and opened then return end
+    end
     pcall(squad.hostBeforeRelease, button) -- faces only reorder inside your own group
     return coopMousereleased(x, y, button, ...)
 end
