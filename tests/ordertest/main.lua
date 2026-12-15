@@ -475,6 +475,17 @@ check(not squad.hudLabelOk("mnb2Reinf") and not squad.hudLabelOk("pause_option")
 function mnb2RetreatButton() end
 function trenchRetreatzButton() end
 check(not squad.hudLabelOk("mnb2Retreat") and not squad.hudLabelOk("trenchRetreatz"), "battle-ending buttons are the host's call")
+-- another mod's HUD buttons (mnbCoopExtensions.hudLabels; German Side's reinforcement bar)
+check(not squad.isHudLabel("gsReinfJob_rifle"), "an unlisted mod's button is not a HUD button")
+mnbCoopExtensions = { hudLabels = { { pattern = "^gsReinfGroup_[%w_]+$", isLocal = true },
+  { pattern = "^gsReinfJob_[%w_]+$", isLocal = false } } }
+function gsReinfJob_rifleButton() end
+function gsReinfGroup_ssButton() end
+check(squad.isHudLabel("gsReinfJob_rifle") and squad.hudLabelOk("gsReinfJob_rifle"), "a listed mod's job button runs on the host")
+check(squad.isHudLabel("gsReinfGroup_ss") and squad.isLocalHud("gsReinfGroup_ss") and not squad.hudLabelOk("gsReinfGroup_ss"),
+  "a listed mod's page button stays on the clicking player's window")
+check(not squad.hudLabelOk("gsReinfJob_nope"), "a listed pattern still needs the button's function")
+mnbCoopExtensions = nil
 -- a teammate's move doesn't close the host's own promotion panel
 specID, specDisplay = 1, 1
 squad.setGameRelease(function() specDisplay, skillDisplay, abilityDisplay = 0, 0, 0 end)

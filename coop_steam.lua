@@ -1,6 +1,6 @@
 -- =============================================================================
 -- STEAM JOIN: "Join Game" in the Steam friends list, and Steam's invite window
--- (owner, 2026-11-12: "URB doesn't need to do anything? Let's go!")
+-- (nothing is needed from the game's developer)
 -- The game ships Steam's own steam_api64.dll (a recent SDK: Friends v017, Apps v008,
 -- NetworkingMessages v002...). Its flat C functions are called here through LuaJIT's FFI;
 -- the game's luasteam is not changed and no file in the game folder is touched.
@@ -215,7 +215,7 @@ end
 
 -- =============================================================================
 -- CONNECTIONS OVER STEAM (ISteamNetworkingMessages: Steam's relays, no address, no port)
--- owner, 2026-11-12: "do step 2, I really hate playit.gg"
+-- (no playit.gg tunnel needed)
 -- coop_net talks to an enet host and enet peers; this is a stand-in with the same calls:
 --   transport:service(0) -> { type = "connect"|"receive"|"disconnect", peer, data, channel } or nil
 --   transport:flush(), :destroy(), :total_sent_data(), :total_received_data(), :connect(steamId)

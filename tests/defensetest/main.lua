@@ -369,8 +369,7 @@ defense.afterSetup(false)
 defense.update()
 check(fighting.x == 6600, "loading a battle under way: Germans already fighting keep their place")
 
--- German vehicles from both sides (owner: "make the vehicles alternate left and right"; then
--- "vehicles being half is weird": a normal wave's vehicles get a twin on the left, like its men)
+-- German vehicles from both sides (a normal wave's vehicles get a twin on the left, like its men)
 local V = player.deployedVehicles
 local function veh(tag, x, targetx)
   return { faction = "axis", tag = tag, x = x, y = 300, targetx = targetx or x, targety = 300,
@@ -451,7 +450,7 @@ defense.update()
 check(stray.coopSide == "L", "a vehicle with no side gets one by where it is")
 for i = #V, nv + 1, -1 do table.remove(V, i) end
 
--- our soldiers falling back go to the radar, not left (owner: "they should retreat to the radio")
+-- our soldiers falling back go to the radar, not left
 local function nearRadar(t) return math.sqrt((t.targetx - 6300) ^ 2 + (t.targety - 360) ^ 2) <= defense.FALLBACK_R + 25 end
 local retreat = defense.wrapAlliedRetreat(function(d) d.targetx = d.x - 400 d.state = "idle" d.retreating = 10 end)
 local eastGuy = troop("allied", 6800, 300, 1)

@@ -1,6 +1,6 @@
 # Mud and Blood Co-op. Standalone; QuarterMaster 1.8's menu (or the old GMenu) gives it an options page and page numbers.
 [manifest]
-version = "1.2.2"
+version = "1.3.0"
 priority = 80
 
 # For QuarterMaster's mod list (Mods > Browse); the game ignores it.
@@ -264,8 +264,7 @@ position = "at"
 payload = "(coopSquadMax and coopSquadMax() or 6)"
 
 # Size control (classic big-squad punishment: random artillery, WP, airbursts,
-# strafes) starts above a full squad; co-op Classic with teammates: above 12 (owner,
-# 2026-11-11: "three for each player"). See coopSizeLimit in mnb_coop_main.lua.
+# strafes) starts above a full squad; co-op Classic with teammates: above 12. See coopSizeLimit in mnb_coop_main.lua.
 [[patches]]
 [patches.regex]
 target = "includes/urb_engine.lua"
@@ -288,8 +287,8 @@ payload = "(totalAxis() / (coopWavePace and coopWavePace() or 1))"
 
 # Crowd control after wave 100 (mnb2.lua:639): a (squad - 12)% chance per wave of a Combined
 # Force (tanks and troops). Counts soldiers and crewed guns/vehicles, camo nets or not. The game's
-# 12 is twice one player's 6; co-op Classic: twice its 12 (owner, 2026-11-12: "if they scale with
-# the number of soldiers... the doubling explodes the numbers").
+# 12 is twice one player's 6; co-op Classic: twice its 12 (scaled with the number of soldiers,
+# not doubled again, which would explode the numbers).
 [[patches]]
 [patches.regex]
 target = "includes/mnb2.lua"

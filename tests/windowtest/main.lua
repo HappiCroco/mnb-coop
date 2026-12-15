@@ -9,7 +9,7 @@ currentVersion = "x"
 modLibrary = { option = function() return nil end }
 local win = require("includes/mods/mnb_coop/coop_window")
 
--- the owner's screen: 1920x1080, too small for two at full size: both shrink, one above the other
+-- a 1920x1080 screen: too small for two at full size: both shrink, one above the other
 local s, x, y = win.layout(1920, 1080, "top")
 local s2, x2, y2 = win.layout(1920, 1080, "bottom")
 local h = math.floor(720 * s)

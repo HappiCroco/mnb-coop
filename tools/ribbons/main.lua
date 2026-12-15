@@ -4,8 +4,8 @@
 -- style (measured: 75x28, bands across, a sheen that is dark at the left/right ends and
 -- brightest in the middle, 1 px dark dividers).
 -- Drawn at S times the size (fine detail, a woven texture, a little noise), then every SxS
--- block is averaged down to one pixel, like a sprite drawn big and scaled down (owner's rule:
--- that's where the game's soft, slightly varied pixels come from).
+-- block is averaged down to one pixel, like a sprite drawn big and scaled down
+-- (that's where the game's soft, slightly varied pixels come from).
 -- The random seed is fixed, so the same recipes always give the same files.
 local W, H, S = 75, 28, 4
 local BW, BH = W * S, H * S

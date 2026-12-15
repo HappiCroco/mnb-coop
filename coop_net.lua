@@ -26,15 +26,15 @@ local function noteMods(diffs, who)
     end
 end
 
-net.VERSION = "1.2.2" -- co-op protocol; must match on both sides
+net.VERSION = "1.3.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
 -- fast), but a slow college line or a VPN stalls for longer and the teammate was dropped
--- after a few seconds of play (owner, 2026-11-12). 8 s / 20 s rides that out; a crash is
+-- after a few seconds of play. 8 s / 20 s rides that out; a crash is
 -- still noticed within ~20 s instead of enet's 30.
 net.TIMEOUT = { 8000, 20000 }
-net.MAX_SEATS = 3     -- up to 3 players for now (owner, 2026-11-11); 4 players with 3 soldiers each comes later
+net.MAX_SEATS = 3     -- up to 3 players for now; 4 players with 3 soldiers each comes later
 net.SEAT_COLORS = { { 101, 24, 24 }, { 40, 90, 160 }, { 70, 130, 50 }, { 190, 140, 30 } }
 
 net.role = "offline" -- "offline" | "host" | "client" | "connecting"
@@ -145,8 +145,8 @@ end
 -- fragments of its own MTU (1400 + headers), and on some routes (a playit.gg tunnel,
 -- PPPoE, a VPN) packets that size never arrive: small ones get through, so the join
 -- works, but the first big message (an avatar) never completes, and since channel 0 is
--- reliable and ordered, nothing after it arrives either (owner, 2026-11-11: a teammate on
--- another PC sat "Connected" with 0/3 players). So we split big messages ourselves:
+-- reliable and ordered, nothing after it arrives either (a teammate on another PC sat
+-- "Connected" with 0/3 players). So we split big messages ourselves:
 --   "\0<total>:<first piece>" then "\0<piece>"..., in order on the same channel,
 -- reassembled before decoding. A codec message never starts with "\0".
 local CHUNK = 1000
@@ -716,8 +716,8 @@ function net.setReady(on)
     end
 end
 
--- Where a player is, shown on their lobby card (owner, 2026-11-12: "show the other players: he's
--- in the battle report, he's in the main menu, he's in the campaign"). [code] = { card label, tooltip }
+-- Where a player is, shown on their lobby card (in the battle report, the main menu, the
+-- campaign...). [code] = { card label, tooltip }
 net.WHERE = {
     lobby = { "LOBBY", "In the lobby" },
     campaign = { "CAMPAIGN", "In the co-op campaign menus" },
@@ -743,7 +743,7 @@ function net.setWhere(w)
     end
 end
 
--- The ready room (owner, 2026-11-12): the host picked a mode and waits for every teammate's READY.
+-- The ready room: the host picked a mode and waits for every teammate's READY.
 -- net.stage is its title ("CO-OP CLASSIC"); it rides on the lobby update, so a teammate who joins
 -- late is pulled in too. nil = no ready room. Host only sets it.
 net.stage = nil
@@ -819,8 +819,8 @@ end
 local serviceAll -- (below)
 
 -- ---------------------------------------------------------------- simulated ping (testing)
--- (owner, 2026-11-12: "a ping simulator, so if I'm testing with myself it simulates what the
--- other person is having") Option simLag = a round trip in ms. Everything this machine
+-- (a ping simulator: testing against yourself, it simulates what a teammate on a real line
+-- gets) Option simLag = a round trip in ms. Everything this machine
 -- receives is held back by half of it (the other copy holds back the other half), plus a
 -- little jitter, plus now and then a stall the length of a whole round trip (what a lost
 -- packet costs on a reliable line). Order is kept, so held messages arrive in a bunch, as

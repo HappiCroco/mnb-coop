@@ -12,11 +12,11 @@ Game code facts are cited as `file:line` so they can be re-checked after game up
   **No** Steam lobbies, invites, avatars or Steam networking → players connect by IP. Host reachability, in order:
   UPnP port mapping from HOST (pure Lua: SSDP + SOAP over LuaSocket; send SSDP on the LAN interface, VPN adapters such as
   Radmin 26.x / Tailscale 100.x otherwise swallow it; delete the mapping on stop) → playit.gg tunnel (free, carries UDP)
-  → LAN / VPN. UPnP is useless behind carrier-grade or double NAT: the owner's router (OpenWrt, miniupnpd, UPnP on) had a
-  private WAN address on 2026-11-10, so for them playit.gg is the real path. Keep the transport swappable in case the
+  → LAN / VPN. UPnP is useless behind carrier-grade or double NAT (a router with a private WAN address), and there playit.gg
+  is the real path. Keep the transport swappable in case the
   game's dev ever ships a full Steam networking build (Steam relays would remove all of this).
 - Squads: campaign caps the squad at 6 (`squadSize() < 6`, urb_engine.lua:4391). Co-op campaign plan: 3 soldiers per
-  player (duo = vanilla 6, trio 9, four 12) with enemy waves scaled up to match; owner wants it harder, not easier.
+  player (duo = vanilla 6, trio 9, four 12) with enemy waves scaled up to match; harder, not easier.
   "6" is not one rule but several spots that all assume one player; co-op must scale each to `3 * players`:
   - campaign: dead squad members are only replaced while `squadSize() < 6` (urb_engine.lua:4391);
   - campaign debrief: "full squad" doubles squad XP at `squadSize() >= 6` (39202), full-honour check (39359),
@@ -54,7 +54,7 @@ Game code facts are cited as `file:line` so they can be re-checked after game up
   local playit agent, so IP bans are useless there; the join code is the real gate. The guard only makes junk cheap
   to ignore: the packets still reach the PC, only playit's paid firewall (or switching the tunnel off) stops that.
 
-## Structure: a co-op layer with its own chapter (owner's decision, 2026-11-11)
+## Structure: a co-op layer with its own chapter (2026-11-11)
 - CO-OP tile on the main menu → lobby (party of up to 4 cards) → the host picks a **mode card**. Each mode is an adapter
   over an existing mode plus co-op overrides that are active only while co-op runs:
   - **Co-op Classic**: the vanilla Classic battle with the 3-per-player scaling. No persistent squad. Ships first.
@@ -70,13 +70,13 @@ Game code facts are cited as `file:line` so they can be re-checked after game up
   every vanilla save write while co-op is active, and restore it on leaving. Never let a mirror reach `saveMNB2/3.lua`.
 - Menu space: the main menu has no free column (Career/Squad stacked at x=50, Campaign 275, Classic 500, Options 725,
   Community 950). Plan: stack Options as a half-height tile and give CO-OP its own full column with a thumbnail
-  (150x360 like `campaingIcon1`; owner may draw it, placeholder until then).
+  (150x360 like `campaingIcon1`; a placeholder until one is drawn).
 
-## Online play: playit.gg (owner has CGNAT)
+## Online play: playit.gg (for hosts behind CGNAT)
 - Only the host installs playit (normal install, Program Files, not in the mod folder). One-time: log in from the browser
   prompt to claim the agent, then create one **UDP** tunnel to the co-op port on localhost. Teammates type the playit
   address (`name.playit.gg:port`) into JOIN; the lobby has a field where the host pastes it to show/copy it.
-- Not needed for LAN tests. Set it up with the owner when step 2 is tested with a teammate outside the house.
+- Not needed for LAN tests, only when testing with a teammate outside the house.
 - (v0.9.4) First real test over playit (2026-11-11): the teammate got "Connected" (the welcome arrived) but sat at 0/3
   players forever, so no lobby update ever arrived. Likely cause: enet sends anything over its 1400-byte MTU as fragments;
   on a tunnel/PPPoE/VPN route those big datagrams can be dropped, so the first big message (the host's avatar, right
@@ -122,7 +122,7 @@ for the P1 replacement scans and all P2 thresholds via `coopSquadMax()`. P3 (fac
 Menu idea (built): keep the vanilla 6-card squad screens and add a "page" switch that swaps soldiers 1-6 with 7-12 in the
 list while in menus (all vanilla menu code reads slots 1..6), swapped back before a mission starts.
 
-## Own rosters (owner's design, 2026-11-11; built in v0.6.0, headless test 36 checks, not yet tried in-game)
+## Own rosters (2026-11-11; built in v0.6.0, headless test 36 checks, not yet tried in-game)
 Code: coop_campaign.lua (normalize, arrangeSquad, settleMission at BACK from the mission-end page, onSeatLeft,
 sendRoster on welcome/sort/results, applyPendingResults once back from the battle view, Squad-screen right-drag).
 `campaign.track()` follows `player` because the game reloads it from the save (pause Options, urb_engine.lua:45029).
@@ -137,7 +137,7 @@ Replaces "every teammate's soldiers live in the host's save" (that made replacem
 - **Mission end:** the host sends each player their soldiers back (results: XP, ranks, awards, wounds; KIA removed;
   a soldier the game put in that player's slot as a replacement joins their roster). **Soldiers at home get half the
   average XP the fielded ones gained.** The host does the same for its own roster.
-- **A player leaves mid-mission** (owner changed this the same day): their soldiers pull out with them, walking to
+- **A player leaves mid-mission** (changed the same day): their soldiers pull out with them, walking to
   the nearest edge (top or bottom); off the map, or after 30 s, they are taken off (parked at -9999, removed at the
   settle). Nothing counts for that player. **A player who joins mid-mission** brings their top soldiers in as
   reinforcements into the freed slots, from the left edge like the game's own (x 50, y 350 +-50, to the front line).
@@ -145,7 +145,7 @@ Replaces "every teammate's soldiers live in the host's save" (that made replacem
   per-player share stays as it was at mission start.
 - **New player** (no co-op save yet): their own game makes fresh rookies (a new co-op profile).
 
-## Decided: XP day cap and New war (owner, 2026-11-11; BUILT the same day, roster test 58 checks, not tried in-game)
+## Decided: XP day cap and New war (2026-11-11; BUILT the same day, roster test 58 checks, not tried in-game)
 Code: coop_campaign.lua (levelCap/CAPS, wrapGiveXp installed in mnb_coop_main, mission day in coopMission.gainz
 and in the results, stashVeterans/restoreVeterans around preGameAdmin on D-Day, newWar, sanitize clamps) and
 coop_lobby.lua (cap line on the co-op page, "New war" with a confirm click). Found while building: D-Day gives slots
@@ -169,8 +169,8 @@ also told to URB). The aim is no XP farming: nobody grinds easy days to level 11
 - Dropped: operations-style prestige resets, a 2-mission XP lock (a host can always delete the save, so a
   restart-only rule is dodged), tracking the highest day reached.
 
-## Idea: co-op operations mode (owner, 2026-11-11; not designed yet, after v0.6 is tested)
-Raids instead of the calendar (owner's reference: Mass Effect multiplayer): an operations board with missions to
+## Idea: co-op operations mode (2026-11-11; not designed yet, after v0.6 is tested)
+Raids instead of the calendar (reference: Mass Effect multiplayer): an operations board with missions to
 pick, each a place + difficulty + conditions; harder ones unlock with roster XP or cleared operations; no day order;
 soldiers keep XP, KIA stays permanent; mixed-level squads stay the players' choice (shared risk). Levers the game
 already has: the map comes from `player.gainz` (sector/setting ranges, e.g. preGameAdmin's bg choice by gainz),
@@ -192,13 +192,13 @@ What was built differs from the plan below in one way: no hand-kept field list. 
   planes over the measured snap interval, runs the cue updates, buildingsUpdate, updateLight and screenControl
   (own camera). particleUpdate/topParticleUpdate are NOT run on clients: they also land grenades, drop paratroopers
   and hurt troops (particlesSystem.lua:6514, 1). A first try ran them in a setfenv sandbox with gameplay functions
-  stubbed; a stub returning nil made the game's code error every frame and froze every flash and tracer (owner's
-  screenshot, 2026-11-11). Now clients move effects with our own looks-only mover (lifetime, drift, spin, drag, fade,
+  stubbed; a stub returning nil made the game's code error every frame and froze every flash and tracer
+  (2026-11-11). Now clients move effects with our own looks-only mover (lifetime, drift, spin, drag, fade,
   grow/shrink, flight along rotationz); what an effect does on landing arrives from the host as its own event.
   planeUpdate/delayUpdate are never run on clients either. Lesson: never run game code half-disabled on a client.
 - Sounds: `play`/`stop`/`clone` wrapped on the Source methods. The host names Sources by their global (clones inherit),
   loops get an instance id so `stop` reaches clients. Clients hear only the host's sounds.
-- Each player's own view (2026-11-11, from the owner's tests): roof fading (`fading/roofAlpha/targetRoofAlpha` sent once
+- Each player's own view (2026-11-11, from in-game tests): roof fading (`fading/roofAlpha/targetRoofAlpha` sent once
   per building, then local), F9/Tab/F3/F4/R, and a client copy of the game's mouse-over pass in its order: tip
   bubbles, soldier card (`mouseOverId`), face names, minimap tooltip + click (camera), vehicle card (`mouseOverId2`),
   roofs, loot tooltips. Not yet: skill/perk tooltips and buttons (need the HUD buttons; with skills), pause overlay.
@@ -207,7 +207,7 @@ What was built differs from the plan below in one way: no hand-kept field list. 
   globals (box1..9Timer, play*once, uiFade/dateFade/bgFade/tipText, temp*, mnb2Wave*; clients accept only those
   name patterns). Teammates can't click there: BACK can reset progress or make a new profile (urb_engine.lua:1536-1630).
   Page 4 has 6 hard-coded soldier slots (drawFiles.lua:3441-3574) with the four grades below (3575-3674): the
-  4x3 mode needs that page redrawn (owner: grades moved right to make room for 12).
+  4x3 mode needs that page redrawn (grades moved right to make room for 12).
 - Client input in battle is blocked except these, own-soldier orders, Esc twice (leave) and Ctrl+F8. All file writes outside `coop/` are dropped
   while watching; the real `player` comes back on bend, disconnect, leave or quit (before the game's quit-save).
 - **Battle start:** host sends mode/subgame and the static map once (bgPatch, forest, rocks, deco, buildings, road,
@@ -226,12 +226,12 @@ What was built differs from the plan below in one way: no hand-kept field list. 
   empty step before it plus "Host is choosing the ...". The two-copies canvas clears to the background colour too.
 
 ## Control (clients → host)
-**Owner's rules (2026-11-11), built in v0.5.0 (`coop_squad.lua`, headless test 25 checks):** up to **3 players**, the squad
+**Rules (2026-11-11), built in v0.5.0 (`coop_squad.lua`, headless test 25 checks):** up to **3 players**, the squad
 stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 = 12 later). Soldiers belong to players:
 - Number keys 1..n select *your* soldiers in face-bar order (the game picks by `shortcut`, which buttonEngine rewrites
   every frame from face order, urb_engine.lua:44396-44424; our buttonEngine wrapper renumbers yours 1..n, others 0).
   7 and box/click selection can't keep someone else's soldier selected on the host.
-- Owner colour: ring under each squad soldier (qm.toml patch before the white selection ring, drawFiles.lua:261)
+- Player colour: ring under each squad soldier (qm.toml patch before the white selection ring, drawFiles.lua:261)
   and a frame on each face in the face bar.
 - Face drag (right mouse, swap at main.lua:6908-6912) only between two faces of your own group.
 - A soldier whose player isn't connected counts as the host's.
@@ -241,7 +241,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   the teammate's point, then restores its own selection and globals. No copy of the game's move rules. So a click on
   loot or a crate picks it up the game's way (lootClick/lootCratez/gunCratez/supplyCratez/cargoCratez).
 - Promotions: each player picks for their own soldiers. Teammate clicks own face → the game's panel opens on their
-  mirror (specID/specDisplay/skillDisplay, like iconClick); a choice sends `promo {id, label}`; the host checks owner
+  mirror (specID/specDisplay/skillDisplay, like iconClick); a choice sends `promo {id, label}`; the host checks ownership
   and the panel's own conditions and runs specClick / perkSelect… Button with specID set, keeping its own panel.
   The host's iconClick does nothing for a teammate's soldier.
 - (v0.7.0) Skills: teammate's own face → abilityDisplay panel → `skill {id, n}` → host runs skillClick with specID set.
@@ -260,8 +260,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
 - (v0.9.7) Mission report hover on teammates' windows: the game's menu pass (buttonUpdateMenu) never runs there, so
   `squad.reportHoverText` rebuilds page 4/5's hover areas in the game's order (Back, then per slot 1..6 the name and
   the new awards, urb_engine.lua:8235-8303) and clientHover runs in the debrief too.
-- (v0.9.7) Teammates leave the mission report when they like (owner: "be able to back whenever they want and not wait
-  for the host"): Back on the report (32,686 60x30) → `battle.leaveReport` → stopView, back to the lobby, still in
+- (v0.9.7) Teammates leave the mission report when they like, without waiting for the host: Back on the report (32,686 60x30) → `battle.leaveReport` → stopView, back to the lobby, still in
   the session. The host's later report snaps are ignored (no view); its next battle's `bfull` brings them in again;
   their results arrive when the host leaves its report and are applied at once (not watching).
 - (v0.9.7) QuarterMaster 1.8 (2026-11-12) has its own input layer (`QM.Input.handle*` in love.keypressed/keyreleased/
@@ -275,10 +274,10 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   only). The chosen value is `QM.settings.mnb_coop[id]` (saveModSettings.lua). net.option and modLibrary.option read
   it first, then GMenu.savedSettings, then the default; the lobby's pages and Options button use QM.Menu, else
   GMenu. mod.json no longer suggests gmenu.
-- (v0.9.8) Defense balance (owner: special waves "are very strong"): Jägers (mnb2CreateJagers, spawned behind the
+- (v0.9.8) Defense balance (special waves are very strong): Jägers (mnb2CreateJagers, spawned behind the
   front = west of the radar) were not wrapped and got twinned onto both sides; now a one-side special. Several specials
   rolled in one wave share one side (`waveSpecialSide`), the next wave's go to the other.
-- (v0.9.8) German vehicles from both sides (owner: "make the vehicles alternate left and right"): a wave's vehicles
+- (v0.9.8) German vehicles from both sides: a wave's vehicles
   take turns, a special wave's go to its side (`sortVehicles`); a left one is mirrored around our soldiers (x → lo+hi−x,
   angles a → 2π−a, off-map spawns at ≥ −300 since vehicleCleanup drops x < −500). Firing is angle-only
   (coneOfVision/turretConeOfVision), drawing follows rotation, so only driving and targets needed work:
@@ -293,7 +292,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   click shows at once (`pendingReady`) until the host's lobby agrees. Host pause rides in `view.pz`: teammates see a
   PAUSED banner. Each card shows where that player is (`net.WHERE`: lobby, campaign, classic, battle, report, menu;
   `lobby.updatePresence` sends it on change and every 4 s). Teammates' CO-OP CLASSIC tile is drawn closed.
-- (v0.9.8) Mod check (coop_mods.lua, owner: "say which mod is missing on which side and how serious"): each machine
+- (v0.9.8) Mod check (coop_mods.lua: which mod is missing on which side, and how serious): each machine
   lists `<game>/Mods` (LuaJIT ffi FindFirstFileA, no console window; mod.json id/name/version/"coop", code = qm.toml
   has patches or a top-level .lua; skips qm, mnb_coop, `_`/`.` folders, `"enabled": false`, folders without
   mod.json/qm.toml; at most 64). Sent in hello / welcome, cleaned on receipt. Severity: pictures-only or teammate-only
@@ -302,11 +301,11 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   card's tooltip (host: each teammate; teammate: the host's card). README explains it for players. Test: modtest.
 - (v0.9.9) Co-op Classic rules (12-soldier size control, double TP) apply to every co-op defense battle, solo too
   (`coopClassicRules`: defense.on, or Classic with teammates); they were teammate-only. Wave doubling stays teammate-only.
-- (v0.9.9) Falling back in the defense goes to the radar (owner: "they should retreat to the radio"): alliedRetreat
+- (v0.9.9) Falling back in the defense goes to the radar: alliedRetreat
   (x − 100..600) is wrapped and the panic run (ai.lua:5723, x − 1280) patched to call `defense.panicked`; both pick a
   spot ~75 px from the radar on the soldier's own side. Tactical withdrawals still leave.
-- (v0.9.10) Each side faces the game's full normal wave, solo too (owner: "if the original spawns 4, co-op has 8,
-  4 on each side"): every German of a normal wave is twinned to the left (no more solo split), its vehicles too
+- (v0.9.10) Each side faces the game's full normal wave, solo too (if the original spawns 4, co-op has 8,
+  4 on each side): every German of a normal wave is twinned to the left (no more solo split), its vehicles too
   (`twinVehicles`: a deep copy with a new id, sent left; Goliaths/artillery/carts stay single on the right), and a
   normal paradrop lands on both fronts. Special waves stay whole on one side. Per side this is the original Classic:
   6 of the 12 soldiers and half of the doubled TP against one full wave.
@@ -314,7 +313,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   meant to overwhelm). Size control was scaled (12/24); crowd control after wave 100 (mnb2.lua:639, (realSquadSizer −
   12)% → spawnCombinedForce) now uses coopSizeLimit × 2 (24 in co-op Classic), and its Combined Force is wrapped
   like a special wave (whole, one side, not twinned).
-- (v0.9.11) Co-op Classic has its own Classic profile (owner: it must never touch the real rank, ribbons or counters
+- (v0.9.11) Co-op Classic has its own Classic profile (it must never touch the real rank, ribbons or counters
   like totalMNB2Game). `campaign.classic` (coop_campaign.lua) uses the campaign's file redirect with `coop/classic/`:
   `saveMNB2.lua` (menu_classicButton, urb_engine.lua:39939), and also `saveMNB3.lua` and `backUp.lua`, because leaving
   Classic loads the campaign save and copies the Classic stats into it (postMNB2Mission, mnb2.lua:1142-1192) and
@@ -325,18 +324,18 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   game hands it to the next Classic profile). It runs when the menus come back to the lobby page or the main menu
   (every menu frame), on Back from the lobby, when the co-op campaign opens, and on quit. Never active together
   with the campaign. Not covered: Steam stats/achievements the Classic code sends (steam_classicWaves, ...). Test: classictest.
-  ONE CO-OP CAREER (owner, 2026-11-12): the stand-in is gone. While co-op Classic is open only `saveMNB2.lua` goes to
+  ONE CO-OP CAREER (2026-11-12): the stand-in is gone. While co-op Classic is open only `saveMNB2.lua` goes to
   `coop/classic/`; `saveMNB3.lua` and `backUp.lua` go to `coop/campaign/`, so the profile the game copies the Classic
   rank and ribbons into is the co-op campaign profile (`enter()` loads it with `campaign.loadProfile`), as the real game
   does with the real one. `mnb3Tomnb2_maxWave` is set to that profile's maxWave. An old `coop/classic/saveMNB3.lua`
   from before is simply no longer read.
-- (v0.9.11) Lobby layout (owner, 2026-11-12): CAREER and SQUAD sit in column 1 of the lobby too, the same tiles in the
+- (v0.9.11) Lobby layout: CAREER and SQUAD sit in column 1 of the lobby too, the same tiles in the
   same place as on the co-op page and the game's main menu; they open the co-op profile (`campaign.enter`) and the
   game's own screen, and its Back returns to the page they came from (`lobby.returnPage` / `lobby.backPage()`, used by
   campaign.update). HOST A LOBBY / JOIN / CANCEL / CLOSE LOBBY / LEAVE LOBBY are links in the connection tile (five
   slots). No READY on the lobby any more: see the ready room. Test: hubtest.
-- (v0.9.11) READY ROOM (owner, 2026-11-12: "the ready appears when the host chooses the game mode... everyone on the
-  same screen... you click ready, and then the host clicks start"). `lobby.gate(title, retry)` replaces the old
+- (v0.9.11) READY ROOM: READY is asked when the host chooses the game mode, with everyone on the same screen;
+  teammates click READY, then the host clicks START. `lobby.gate(title, retry)` replaces the old
   `readyToStart` gates in menu_goButton and preMNB2Admin (now every call, a carried-on Classic battle too); picking a
   Classic mode (menu_classicButton, the CO-OP CLASSIC tile) is free. If a teammate isn't ready, the host goes to the room
   page with the start saved as a closure, and `net.stage` (the title) rides on the lobby broadcast; `lobby.updateRoom`
@@ -344,7 +343,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   START (all ready) goes back to the page the start came from and replays it; Cancel goes back and resets READY.
   Known: the para button spends its credit before preMNB2Admin, so cancelling the room after it costs that credit.
   Tests: cooptest (stage sync), hubtest (gate, start, cancel, a teammate pulled in and out).
-- (v1.1) Kept mission report (owner, 2026-11-12: "teammates keep their own open"): a "bend" that arrives while a
+- (v1.1) Kept mission report (teammates keep their own open): a "bend" that arrives while a
   teammate is on the mission-end page no longer stops the view; `C.hostLeft` freezes it as it stands (banner says the
   host has left) until their own Back (`leaveReport`). A new battle's "bfull" replaces it as before.
 - (v1.1) AUTOMATIC RATE (option `autoRate`, on): teammates send `{t="lag", n=<last applied update>}` every 0.25 s
@@ -358,8 +357,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   own pause_optionButton (saves the battle to carry on later) and lands on the lobby page; Options itself stays closed
   with teammates. A teammate's Esc (or F10) opens our menu over the battle: back / leave the battle (stay in the
   lobby) / leave the session (it replaced "Esc twice").
-- (v1.2.0) STEAM (owner, 2026-11-12: "URB doesn't need to do anything? Let's go!", "do step 2, I really hate
-  playit.gg"). The game's steam_api64.dll is a recent SDK (Friends v017, Apps v008, User v021, NetworkingMessages v002,
+- (v1.2.0) STEAM: joining and the connection over Steam, with nothing needed from URB and no playit.gg tunnel. The game's steam_api64.dll is a recent SDK (Friends v017, Apps v008, User v021, NetworkingMessages v002,
   NetworkingUtils v004; SteamAPI_RegisterCallback exported); `coop_steam.lua` calls its flat C API through LuaJIT FFI.
   No game file is changed; the game's luasteam (apps/friends/user/userStats/utils/UGC/input/extra only) is untouched.
   * Join Game / invites: rich presence "connect" = "+mnb_coop steam:<host id>#CODE" while hosting with a free seat;
@@ -419,7 +417,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   buttons → `hud {label, x, y, cx, cy, ids, menu}`; the host whitelists the label, then swaps in the teammate's
   selection, menu page, camera (player.screenx/y) and mouse for one Button.click, so screen and world buttons
   both land right; prompts go to `seatPrompt`; the teammate gets `ui {m}` (their menu page after).
-- (v0.8.0) Classic ownership (owner's earlier choices: TP one shared pool; recruits belong to the recruiter):
+- (v0.8.0) Classic ownership (TP one shared pool; recruits belong to the recruiter):
   `squad.active()` is also on in a Classic battle hosted with teammates; the starting soldiers are dealt in turn
   (host first) once per battle (`coopOwner`); soldiers a teammate's HUD click brings in get their `coopOwner`; the
   host keeps the game's Ctrl groups. Not yet: delayed arrivals (paradrops landing later) count as the host's.
@@ -427,14 +425,14 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   is what keeps the shared soundscape from stacking voices; per-player timers would double the chatter.
 - Not yet: r35/brestCannon crew spot follows only the host's selection.
 
-## Co-op Classic: DEFENSE (owner's design 2026-11-11; built v0.9.0, headless test 26 checks, not yet in-game)
+## Co-op Classic: DEFENSE (2026-11-11; built v0.9.0, headless test 26 checks, not yet in-game)
 - CO-OP CLASSIC tile (host/offline) → leaves the co-op campaign save → the game's Classic on its own co-op Classic
   profile (`coop/classic/`, v0.9.11; not the host's real Classic rank) → the player picks a Classic mode. Plain modes (0-6, 9) get the defense layout; para (7),
   trench (8, 10) and special events (99) play as usual. Option `classicDefense` (default on) turns it off.
 - Layout (after preMNB2Admin): squad in a ring around a radar at the map's middle (endLine/2, y 360), camera there.
   The radar uses its own placeable names `coopRadar`/`coopRadarTop` (pictures = the game's radarBase/radarTop) so
   the game's radar rules (alliedEw cancelling support, wave-end reveal, capture, destruction) don't touch it.
-- Waves with teammates (owner, 2026-11-11: "make it double"): every German infantryman a wave makes stays right and
+- Waves with teammates (doubled): every German infantryman a wave makes stays right and
   gets a twin mirrored to the left (copy of his tables, new random id), so each side faces the full wave. Solo
   defense keeps the split below.
 - German support, two fronts (`defense.frontLines()` = westmost, eastmost friendly soldier; `mirrorX` mirrors a
@@ -451,19 +449,19 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   `mnb2Miss`, iron crosses on the HUD; 10 = game over, the game's own rule). He's sent back to his side (right:
   x 12000 like the game's misses; left: x 600). "L" Germans are kept right of x 330 so the game's own x<300 miss
   never fires for them. Jagers/zombies don't score (as in the game).
-- (v0.9.5) Special waves (owner: "should only focus on one side"): the boss waves spawnMNB2Wave rolls
+- (v0.9.5) Special waves (one side only): the boss waves spawnMNB2Wave rolls
   (mnb2.lua:750-793, mnb2CreateFJ/SS/Wer/.../Feld) are wrapped (`defense.wrapSpecial`): the whole wave comes from one
   side, alternating, with no twins. They run inside spawnMNB2Wave, so their Germans get a side first and wrapWave
   (which only takes Germans with no side) leaves them alone; a paradrop inside one drops on that side only
   (`defense.specialSide`).
-- (v0.9.3) Spawn clearance (owner: "Germans spawning on the radar"): no new German within `SPAWN_CLEAR` (900 px)
+- (v0.9.3) Spawn clearance (Germans spawned on the radar): no new German within `SPAWN_CLEAR` (900 px)
   of the radar. The game aims waves (front + 750), paradrops (front + 0/600/1000, spread ±500) and carts at the
   front line, which here is next to the radar. Waves: right Germans pushed to radar + 900..1100, twins/left ones to
   radar - 900 or further. fjDrop aimed at least radar ± 1400 (900 + the drop's 500 spread). Catch-all in
   defense.update: any German appearing without a side inside the zone moves to its side's edge. Loading a battle
   under way gives the Germans already there a side first, so they're not moved.
 - Ownership: the Classic dealing from v0.8.0 (start soldiers in turn, recruits = recruiter's; TP was shared, own wallets since v0.9.11).
-- (v0.9.3) TP income doubled in co-op Classic with teammates (owner: the shared pool was too tight for two fronts):
+- (v0.9.3) TP income doubled in co-op Classic with teammates (the shared pool was too tight for two fronts):
   `giveTp` wrapped (mnb_coop_main.lua), host only. The cap (20 + ribbons) isn't raised, so spend it or lose it.
   The radar can't be destroyed: the game's `destruction()` (particlesSystem.lua:7028) removes placeables by exact
   name only, and nothing else removes `coopRadar`.
@@ -484,7 +482,7 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   host-only. Up to 40 soldiers per order (Classic armies).
 - (v0.9.1) Size control (Classic's big-squad punishment, urb_engine.lua:6022-6026) in a co-op Classic battle
   with teammates: starts above 12 soldiers for the whole team instead of 6, and its ten-times step above 24
-  instead of 12 (owner: "make it 12", three each). `coopSizeLimit()` in mnb_coop_main.lua; solo stays 6/12.
+  instead of 12 (three each). `coopSizeLimit()` in mnb_coop_main.lua; solo stays 6/12.
 - (v0.9.1) Teammates' windows start the Classic background loop themselves (bgSound / cologne / night): the host
   starts it in preMNB2Admin, before the sync runs, so it never reached them.
 - Ideas for later: vehicles from the left too (needs the vehicle rotation rules mirrored), a points-lost counter of
@@ -529,9 +527,28 @@ shown; the teammate's own globals come back when they leave).
 Later, 0.10.0: battle updates that skip lost packets (unreliable, acked deltas / per-teammate baselines) instead of
 reliable-in-order, which stalls everything behind one lost packet on a lossy line; per-teammate rates come with it.
 
+## Other mods: the extension table (1.3.0, 2026-12-14, built for German Side)
+A mod that changes the Classic battle can tell the co-op three things through one global table, which the co-op reads
+when it needs it (so the load order doesn't matter; each mod appends, never replaces):
+- `mnbCoopExtensions.hudLabels = { { pattern = "^gsReinfJob_[%w_]+$", isLocal = false }, ... }`: battle buttons of
+  its own. `isLocal` ones only open or close that mod's own menu page on the clicking player's window (like
+  `mnb2Reinf`); the others run on the host like the game's buttons (`squad.hudLabelOk`, offered on the teammate's
+  menu page by the host's own HUD pass). So a mod keeps whatever its page depends on in `mnb2MenuDisplay`: that number
+  is all the host gets. German Side's bar: 44 = groups, 45-52 = a group's jobs.
+- `mnbCoopExtensions.watchFrame = { function(dt) ... end }`: looks-only work on a teammate's window, every frame
+  while watching (its own update, and every mod's behind it, doesn't run then): pictures, names.
+- `mnbCoopExtensions.sourceNames[src] = "globalName"`: a Source the mod made itself, under the global it keeps it in
+  on every machine. The host names every other Source by the global it was loaded into (`nameOf`), so a mod that
+  moves the game's Sources between globals must not do that on a teammate's window: the game's own names then
+  play the same lines there. Checked before `nameOf` (`extName`), also for clones.
+German Side's side: `script_coop.lua` there. Its gameplay stays on the host by itself (the mirror carries
+`player.gsSide`, so its looks show on teammates' windows); in co-op Classic its crowd thresholds scale with
+`coopSizeLimit()`, and the defense's west-side Americans (`coopSide == "L"`) rout west. It says `"coop": "both"`.
+Tests: ordertest (labels), battletest (source names).
+
 ## Scope and phases
 1. **Lobby + connection** (built 2026-11-11, v0.2.0; headless tests pass, not yet tried in-game). Main-menu entry is
-   "Multiplayer" on the bottom bar (owner's choice), placed right of whatever buttons are there: CO-OP tile, lobby page, 4 cards (avatar, name, showcase), host/join/leave, ready, handshake.
+   "Multiplayer" on the bottom bar, placed right of whatever buttons are there: CO-OP tile, lobby page, 4 cards (avatar, name, showcase), host/join/leave, ready, handshake.
    Testable on one PC with two game windows or on LAN.
 2. **Spectate:** Classic mode only. Clients see the host's battle live with their own camera, explosions, cues, sounds.
 3. **Command:** seats, ownership, move/recruit/skills/prompts from clients.

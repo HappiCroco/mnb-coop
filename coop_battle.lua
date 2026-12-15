@@ -353,6 +353,15 @@ end
 -- clones of global Sources: `_G["huh"..n]:clone():play()`). The host names each
 -- Source by its global, clones inherit the name; clients play the same global.
 local nameOf = setmetatable({}, { __mode = "k" })
+-- A Source another mod made itself (not loaded into a game global), under the name of the
+-- global that mod keeps it in on every machine: mnbCoopExtensions.sourceNames[src] = name
+-- (2026-12-14, German Side: its recorded line, its silent line). First, because a mod that
+-- moves the game's Sources between globals would otherwise get its own under a game name.
+local function extName(src)
+    local ext = rawget(_G, "mnbCoopExtensions")
+    local names = type(ext) == "table" and ext.sourceNames
+    return type(names) == "table" and names[src] or nil
+end
 local instId = setmetatable({}, { __mode = "k" }) -- host: looping instance -> id
 local nextInst = 0
 local lastNameScan = -100
@@ -433,7 +442,7 @@ local LONG_SOUNDS = { introTune = true }
 local lastSentVol = setmetatable({}, { __mode = "k" })
 
 local function hostNoteSound(src)
-    local name = nameOf[src]
+    local name = extName(src) or nameOf[src]
     if not name and love.timer.getTime() - lastNameScan > 2 then
         scanSourceNames()
         name = nameOf[src]
@@ -521,7 +530,7 @@ local function hookSources()
     end
     methods.clone = function(s, ...)
         local c = rawClone(s, ...)
-        local name = nameOf[s]
+        local name = extName(s) or nameOf[s]
         if name and c then nameOf[c] = name end
         return c
     end
@@ -574,8 +583,8 @@ end
 -- the vehicle is from this player's camera. The game does it on the host every frame
 -- (vehicleSound, urb_engine.lua:21654-21693: `_G["opelIdle"..dude.id]:setVolume(gunScale(dude))`),
 -- but a loop starts before its first setVolume, so it reached teammates at the host's
--- full volume and stayed there: "can hear the engine of my halftrack no matter where they
--- are" (owner, 2026-11-13). The loop's name ends with its vehicle's id.
+-- full volume and stayed there: a half-track's engine was heard at full volume wherever
+-- it was. The loop's name ends with its vehicle's id.
 local function updateLoopVolumes()
     if not (C and C.inst and C.instName) or type(player) ~= "table" then return end
     local scale = rawget(_G, "gunScale")
@@ -662,7 +671,7 @@ local function applyImageGlobals(list)
             if img then
                 -- this machine's own picture comes back when the view ends; if it had none (it
                 -- never played a battle itself), the host's stays: an empty `bg` crashed the next
-                -- battle drawn here (drawFiles.lua:56, owner 2026-11-12)
+                -- battle drawn here (drawFiles.lua:56)
                 if C.savedGlobals[name] == nil and rawget(_G, name) ~= nil then C.savedGlobals[name] = { v = rawget(_G, name) } end
                 _G[name] = img
             end
@@ -718,7 +727,7 @@ end
 -- host: what the host's screen shows (battle, or which mission-end page)
 local function viewState()
     -- pz: the host has the game paused (the global `pause`, Esc): teammates see a PAUSED banner
-    -- instead of everyone just freezing (owner, 2026-11-12)
+    -- instead of everyone just freezing
     return { gs = player.gameState == 0 and 0 or 1, page = tonumber(menuPage) or 0,
         pz = (tonumber(rawget(_G, "pause")) or 0) ~= 0 and 1 or 0 }
 end
@@ -855,7 +864,7 @@ local function hostStop()
 end
 
 -- ---------------------------------------------------------------- automatic rate
--- (owner, 2026-11-12) Each teammate reports the last update it has applied ("lag", four
+-- Each teammate reports the last update it has applied ("lag", four
 -- times a second). The host remembers when it sent each update, so now - sentAt, minus the
 -- round trip, is how long that update waited in line: the teammate's backlog. When a backlog
 -- builds, the host sends fewer updates per second (one shared stream, so it follows the
@@ -1111,7 +1120,7 @@ local function applyList(k, ld)
                 -- Fields still gliding that this snap doesn't touch keep gliding to where they
                 -- were going. (They used to be finished at once: any other change to a moving
                 -- soldier, his health, his animation, a y without an x, made him jump to the
-                -- end of his move. Owner, 2026-11-12: jitter at any rate.) When the glide
+                -- end of his move: jitter at any rate.) When the glide
                 -- restarts below (new t0), they restart from where they are now.
                 if it and from then
                     for f, p in pairs(it) do
@@ -1297,7 +1306,7 @@ function battle.onHostMessage(msg)
         battle.playSnaps(true) -- what's still waiting comes first (the mission-end page, say)
         if battle.inDebrief() then
             -- the host left the mission report: this teammate keeps their own copy, as it
-            -- stands, until they press Back themselves (owner, 2026-11-12)
+            -- stands, until they press Back themselves
             C.hostLeft = true
             C.hostPaused = false
         else
@@ -1318,7 +1327,7 @@ end
 -- Thrown and fired grenades fly to a spot (targetx/targety): the game turns them toward it
 -- every frame, swells them on the way up (the lob) and bounces them off it with a short
 -- roll (particlesSystem.lua:6566-6591, 6685-6733). Without that they flew straight on past
--- it on a teammate's screen (owner, 2026-11-13). The roll's direction is random, as in the game.
+-- it on a teammate's screen. The roll's direction is random, as in the game.
 local LOBBED = { fragGrenade = true, flarePart = true, contactGrenade = true, redFlarePart = true,
     rifleGrenade = true, leuchtGrenade = true, rocketGrenade = true, stielgranate = true }
 local FACES_FLIGHT = { rifleGrenade = true, leuchtGrenade = true, rocketGrenade = true }
@@ -1492,8 +1501,7 @@ local function safeCall(fn, dt)
 end
 
 -- ---------------------------------------------------------------- playout buffer
--- (owner, 2026-11-12: Herb's recording of our co-op game showed the slight jitter) Updates
--- cross the internet unevenly: a few close together, then a gap. Applied the moment they
+-- (a recording of a co-op game showed a slight jitter) Updates cross the internet unevenly: a few close together, then a gap. Applied the moment they
 -- arrived, every gap was a small stall. Now each update carries the host's clock (`ht`) and
 -- is applied on the host's own schedule, a short moment behind it:
 --     play at = ht + offset + delay
@@ -1503,12 +1511,11 @@ end
 --           times (40 to 350 ms; at 30/s about 83 ms, at 60/s about 42 ms on a steady line).
 -- Each update is smoothed over the time until the next one plays, so movement is even. An
 -- update that comes too late plays at once (and the spread grows, so the delay does too).
--- (the floor was 80 ms; at 60 updates/s that wasted half the gain: owner, 2026-11-12, "it adds a
--- delay to the orders". 40 ms lets a fast host rate shrink the delay; it still grows by itself
+-- (the floor was 80 ms; at 60 updates/s that wasted half the gain and orders felt delayed.
+-- 40 ms lets a fast host rate shrink the delay; it still grows by itself
 -- with the spread when the line gets uneven.)
 local PLAY_MIN, PLAY_MAX = 0.04, 0.35
--- (owner, 2026-11-13: a teammate on a real line saw his soldiers "popcorning", hop from spot to
--- spot.) Updates are reliable and in order, so one lost packet holds the next ones back until
+-- (on a real line soldiers could hop from spot to spot: "popcorning".) Updates are reliable and in order, so one lost packet holds the next ones back until
 -- it's sent again, a round trip later: a stall longer than the buffer, then a clump. The clump
 -- used to play all at once (one hop). Now the screen keeps its own play clock on the host's
 -- time: it never runs past the updates it has (it waits on the last one instead of jumping
@@ -1679,8 +1686,8 @@ function battle.clientUpdate(dt)
 end
 
 -- ---------------------------------------------------------------- teammate's menu
--- Esc (or F10) opens a small menu over the host's battle (owner, 2026-11-12: "allow the client
--- to press ESC to open the menu, and then let them leave from there"). The battle goes on
+-- Esc (or F10) opens a small menu over the host's battle, so a teammate can leave from
+-- there. The battle goes on
 -- behind it: it is the host's. Clicks are taken here while it is open (mnb_coop_main.lua).
 battle.menuOpen = false
 local MENU_W, MENU_ROW, MENU_GAP = 360, 44, 10
@@ -1857,7 +1864,7 @@ function battle.drawOverlay()
     local font = nonoFont or love.graphics.getFont()
     local text = "WATCHING " .. C.hostName:upper() .. "'S BATTLE"
     local sub = "Esc: menu (leave the battle or the session)"
-    -- the banner in battle: option watchBanner (owner, 2026-11-12: "a way to get rid of it")
+    -- the banner in battle: option watchBanner, so it can be put away
     -- 1 always, 2 fades after a few seconds (default), 3 hidden. It always shows on the
     -- mission report (it says how to leave it).
     local alpha = 1

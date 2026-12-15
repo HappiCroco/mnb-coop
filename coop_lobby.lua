@@ -6,7 +6,7 @@
 --   header line     lobby status, where the main menu shows the campaign date
 --   right of cards  HOST and JOIN, which become READY once you're in a lobby
 --   column 1        CAREER and SQUAD on the co-op profile, where the main menu and the
---                   co-op page have them (owner 2026-11-12: same place on every screen)
+--                   co-op page have them (same place on every screen)
 --   column 2        the CONNECTION tile (like COMMUNITY): address box + red links
 --                   (CLOSE / LEAVE LOBBY is the last one)
 --   columns 3-5     CO-OP CAMPAIGN, CO-OP CLASSIC, CO-OP OPTIONS picture tiles
@@ -181,7 +181,7 @@ function lobby.getHubPage()
 end
 
 -- ---------------------------------------------------------------- the ready room
--- (owner, 2026-11-12) READY is asked when it means something: the host picks a mode (a Classic
+-- READY is asked when it means something: the host picks a mode (a Classic
 -- mode, or GO on a campaign mission), and if a teammate isn't ready yet the start waits in the
 -- ready room instead. Everyone is pulled onto that page (net.stage rides on the lobby update),
 -- teammates press READY, the host presses START, and the start the host clicked is replayed.
@@ -220,7 +220,6 @@ end
 -- Every frame: teammates follow the host's ready room in and out; a host who lost the lobby leaves it.
 function lobby.updateRoom()
     -- Back on the mod options opened from CO-OP OPTIONS: to the lobby, not the main menu
-    -- (owner, 2026-11-12)
     if lobby.optionsFrom then
         local menu = modMenu()
         if menuPage == 1 then
@@ -240,7 +239,7 @@ function lobby.updateRoom()
         elseif menuPage ~= room then
             -- the host left the room another way (Back, Esc, the main menu): it's closed for
             -- everyone, nobody stays in it, and the READYs given in it are gone (otherwise the
-            -- next start goes straight through: owner, 2026-11-12, "it skips the ready")
+            -- next start goes straight through, skipping the ready)
             closeRoom(nil)
             net.resetReady()
         end
@@ -597,8 +596,7 @@ function coopHubBackButton()
 end
 
 -- The four restarts (campaign.restart), on the co-op page's header line: high on the screen,
--- so their tooltips have room below (owner, 2026-11-12: on the bottom bar they ran off the
--- screen). Each needs two clicks within 3 seconds.
+-- so their tooltips have room below (on the bottom bar they ran off the screen). Each needs two clicks within 3 seconds.
 lobby.RESTARTS = {
     { kind = "war", label = "New war", done = "New war: back to D-Day, your career and soldiers came along",
         tip = "Back to D-Day: the day, sector and map start over.\nYour career, ribbons and soldiers stay." },
@@ -643,7 +641,7 @@ function coopClassicButton()
     end
     -- READY is asked once the host picks a mode (the ready room, lobby.gate). A battle under
     -- way in the co-op Classic save is carried on at once, with no mode to pick: so it is
-    -- asked here, before it starts (owner, 2026-11-12: "it skips the ready").
+    -- asked here, before it starts (otherwise it skips the ready).
     if campaign.classic.battleUnderWay() and not lobby.gate("CO-OP CLASSIC (carry on)", coopClassicButton) then return end
     if campaign.active then pcall(campaign.exit) end -- Classic has its own save
     -- co-op Classic runs on its own Classic profile (coop/classic), never the real one
@@ -693,6 +691,9 @@ function lobby.textinput(t)
     if #text < 64 and t:match("^[%w%.%-:_#]+$") then setFieldText(text .. t) end
 end
 
+-- keys that leave the address field (only while it has the focus: lobby.wantsKeyboard)
+local FIELD_LEAVE_KEYS = { escape = true, tab = true }
+
 function lobby.keypressed(key)
     local text = fieldText()
     local ctrl = love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")
@@ -705,7 +706,7 @@ function lobby.keypressed(key)
     elseif key == "return" or key == "kpenter" then
         lobby.fieldFocus = false
         if net.role == "offline" then coopJoinButton() end
-    elseif key == "escape" or key == "tab" then
+    elseif FIELD_LEAVE_KEYS[key] then
         lobby.fieldFocus = false
     end
 end

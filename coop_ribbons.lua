@@ -7,7 +7,7 @@
 -- (urb_engine.lua:8170), hasRib and announceRibbon work with them without changes.
 --
 -- They can only be earned inside co-op play: the co-op campaign, or a co-op Classic defense
--- battle (owner: nothing co-op lands on a solo run). The pictures are drawn by
+-- battle (nothing co-op lands on a solo run). The pictures are drawn by
 -- tools/ribbons/main.lua into sprites/coop_rib<id>.png and read here from the mod's folder
 -- with io.open (love.graphics.newImage only reaches the game's own files).
 -- =============================================================================

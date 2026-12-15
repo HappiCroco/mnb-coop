@@ -1,7 +1,7 @@
 -- =============================================================================
 -- CO-OP TEST CHEATS (F6, option "Test cheats")
--- owner, 2026-11-12: "co-op specific cheats... applied anywhere: on the main menu it adds the
--- experience, on the co-op screen it adds to the co-op". The panel shows what fits where you are:
+-- Co-op specific cheats, applied anywhere: on the main menu they add to your own profile,
+-- on the co-op screen to the co-op one. The panel shows what fits where you are:
 --   * main menu (your own profile): career XP, Classic XP, skill credits, your squad's XP;
 --     saved at once (the real save, and the real Classic save for Classic XP);
 --   * co-op lobby and co-op pages (your co-op profile): the same, on the co-op save;

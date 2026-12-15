@@ -334,7 +334,7 @@ do
   check(c.playDelay >= 0.04 and c.playDelay <= 0.35, "the delay stays small (" .. string.format("%.0f ms", c.playDelay * 1000) .. ")")
   check(c.interval > 0.02 and c.interval < 0.06, "each one is smoothed over the send interval (" .. string.format("%.3f", c.interval) .. " s)")
   -- a lost packet on a real line: nothing for 0.4 s, then everything held back comes at once
-  -- (owner, 2026-11-13: "popcorning"). It's played through faster, never in one hop.
+  -- ("popcorning"). It's played through faster, never in one hop.
   local h0 = base + 4 / 30
   for i = 1, 30 do -- steady again
     tt = tt + 1 / 30
@@ -456,6 +456,21 @@ if okSd then
   local v2 = battle.placedVolume(Hs.snd[2])
   check(v2 and math.abs(v2 - 1 / 2.3) < 0.01, "the teammate hears his own side's footstep at full loudness")
   player = savedP
+  -- another mod's own sound (mnbCoopExtensions.sourceNames), even when that mod put it into a
+  -- game global (German Side's recorded line in rally1): its own name, the clone's too
+  local made = love.audio.newSource(sd, "static")
+  local savedRally = rawget(_G, "rally1")
+  rally1, gsVoice_rally_1 = made, made
+  mnbCoopExtensions = { sourceNames = setmetatable({ [made] = "gsVoice_rally_1" }, { __mode = "k" }) }
+  T.scanSourceNames()
+  Hs = { snd = {}, pend = {} }
+  T.setHost(Hs)
+  made:clone():play()
+  rally1:clone():play()
+  T.setHost(nil)
+  check(Hs.snd[1] and Hs.snd[1].n == "gsVoice_rally_1" and Hs.snd[2] and Hs.snd[2].n == "gsVoice_rally_1",
+    "a mod's own sound goes out under the name it gave it, not the game global it sits in")
+  rally1, gsVoice_rally_1, mnbCoopExtensions = savedRally, nil, nil
 else
   print("no audio in this LOVE build, sound test skipped")
 end
@@ -503,7 +518,7 @@ do
 end
 
 -- a vehicle's engine loop on a teammate's screen: as loud as it is from their own camera,
--- every frame (owner, 2026-11-13: "can hear the engine of my halftrack no matter where they are")
+-- every frame (not at full volume wherever it is)
 do
   local savedC = T.getClient()
   local c = {}
@@ -527,7 +542,7 @@ do
 end
 
 -- a thrown grenade on a teammate's screen lands on its spot and rolls off it, never flies on
--- past it (owner, 2026-11-13: "they fly past target")
+-- past it
 do
   -- thrown to the right, with the game's slightly-off start angle (throwFrag: atan2 + 1.5)
   local g = { typez = "fragGrenade", x = 100, y = 300, targetx = 400, targety = 300, velocity = 300, drag = 0,

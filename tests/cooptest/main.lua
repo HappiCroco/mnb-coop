@@ -125,7 +125,7 @@ check(c2.mySeat == 3 and hostNet.playerCount() == 3, "second client seated")
 waitSec(1.2)
 check(c1.playerCount() == 3 and c2.playerCount() == 3, "clients see 3 players")
 check(type(hostNet.modDiffs[2]) == "table" and type(c1.modDiffs[1]) == "table", "mod lists swapped at join (host per teammate, teammate against host)")
--- READY (owner, 2026-11-12: "allows me to start even though not everyone is ready")
+-- READY (the host can't start until everyone is ready)
 check(not hostNet.readyToStart() and hostNet.status:find("to press READY") ~= nil, "host can't start before the teammates are ready")
 -- a teammate's click shows at once and the next click flips from it, not from an older lobby view
 c1.setReady(true)
@@ -178,7 +178,7 @@ check(c1.stage == "CO-OP CLASSIC", "a teammate can't set the stage")
 hostNet.setStage(nil)
 waitSec(1.2)
 check(c1.stage == nil and c2.stage == nil, "the ready room closes for the teammates")
--- where everyone is, on their cards (owner: "he's in the battle report, he's in the campaign")
+-- where everyone is, on their cards (battle report, campaign...)
 c1.setWhere("report")
 hostNet.setWhere("campaign")
 waitSec(1.2)
@@ -189,7 +189,7 @@ c1.setReady(true) -- keeps the ready state the later checks expect
 waitSec(1.2)
 check(hostNet.seats[2].where == "report", "an unknown place is ignored")
 -- a big avatar over real enet (sent in pieces): it arrives, nobody is dropped for "flooding",
--- and the lobby keeps flowing after it (owner, 2026-11-11: a teammate stuck at 0/3)
+-- and the lobby keeps flowing after it (a teammate was stuck at 0/3)
 local function pngHead(w, h)
   local function u32(n) return string.char(math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256) end
   return "\137PNG\r\n\26\n" .. u32(13) .. "IHDR" .. u32(w) .. u32(h) .. "\8\6\0\0\0"
