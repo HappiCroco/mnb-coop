@@ -403,7 +403,7 @@ check(battle.menuClick(1, 1) and battle.menuOpen and battle.viewing, "a click be
 local okm, errm = pcall(battle.drawOverlay)
 check(okm, "the menu draws: " .. tostring(errm))
 local sw, sh = love.graphics.getWidth(), love.graphics.getHeight()
-local firstY = (sh - (3 * 44 + 2 * 10)) / 2 + 20
+local firstY = (sh - (4 * 44 + 3 * 10)) / 2 + 20 -- (four rows since 1.3.2: Resync with the host)
 check(battle.menuClick(sw / 2, firstY + 5) and not battle.menuOpen and battle.viewing, "Back to the battle closes it, still watching")
 battle.keypressed("f10")
 battle.keypressed("escape")
@@ -489,6 +489,18 @@ do
   check(battle.onClientMessage(2, { t = "lag", n = 5 }) and math.abs(h.lag[2].v - 1.1) < 0.01, "Ann is 1.1 s behind (ping taken off)")
   check(battle.onClientMessage(2, { t = "lag", n = 99 }) and h.lag[2].v < 1.2, "a report of an update not sent yet is ignored")
   check(not battle.onClientMessage(2, { t = "other" }), "other messages aren't the battle's")
+  -- a teammate's resync: the whole battle after the next update, at most one every 5 s
+  local clockBefore = now
+  h.joiners = {}
+  check(battle.onClientMessage(2, { t = "resync" }) and h.joiners[2] == true, "Ann's resync: she gets the full state after the next update")
+  h.joiners = {}
+  now = now + 2
+  battle.onClientMessage(2, { t = "resync" })
+  check(h.joiners[2] == nil, "not again within 5 s")
+  now = now + 4
+  battle.onClientMessage(2, { t = "resync" })
+  check(h.joiners[2] == true, "again after 5 s")
+  h.joiners, h.resyncAt, now = nil, nil, clockBefore -- (the rate checks below run on this clock)
   T.updateRate(now)
   check(battle.currentRate() == 20, "behind: 30 -> 20 updates per second")
   T.updateRate(now + 1)
@@ -593,6 +605,26 @@ do
   check(majorTimer == 355 and majorEvent == "Operation Test", "the critical engagement banner shows")
   battle._applyFx({ mt = 0 })
   check(majorTimer == 0, "and goes when the host's does")
+end
+
+-- the teammate's "Resync with the host" (1.3.2): asks once per 5 s; the whole battle that comes
+-- back rebuilds the copy, drops what was waiting, and keeps this window's own camera
+do
+  local sent = {}
+  local realSend, savedC, savedP, savedViewing = net.sendToHost, T.getClient(), player, battle.viewing
+  net.sendToHost = function(m) sent[#sent + 1] = m end
+  T.setClient({ real = { screenx = 0, screeny = 0 }, inst = {}, savedGlobals = {}, queue = { { ht = 1, msg = {} } } })
+  player = { gameState = 0, screenx = 777, screeny = 55, masterScreenx = 777, masterScreeny = 55 }
+  check(battle.requestResync() and sent[1] and sent[1].t == "resync", "the teammate asks the host for the whole battle")
+  check(not battle.requestResync() and #sent == 1, "not twice within 5 s")
+  T.startView({ t = "bfull", cam = { 4000, 0 } })
+  local c = T.getClient()
+  check(player.screenx == 777 and player.screeny == 55 and player.masterScreenx == 777, "the full state keeps the teammate's camera")
+  check(c.resync == nil and #c.queue == 0 and battle.viewing, "the updates that were waiting are dropped, still watching")
+  T.startView({ t = "bfull", cam = { 4000, 0 } })
+  check(player.screenx == 4000, "a new battle's full state (not asked for) brings the host's camera, as before")
+  net.sendToHost, player, battle.viewing = realSend, savedP, savedViewing
+  T.setClient(savedC)
 end
 
 print(("%d passed, %d failed"):format(passes, fails))

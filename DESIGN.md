@@ -527,6 +527,15 @@ shown; the teammate's own globals come back when they leave).
 Later, 0.10.0: battle updates that skip lost packets (unreliable, acked deltas / per-teammate baselines) instead of
 reliable-in-order, which stalls everything behind one lost packet on a lossy line; per-teammate rates come with it.
 
+## Resync (1.3.2, 2026-12-15)
+Owner, as a teammate over Steam (150 ms, not far behind): soldiers sometimes jump and seem to ignore orders, "backed
+up network". The teammate's menu (Esc / F10) has **Resync with the host**: `battle.requestResync` sends `resync`
+(at most one per `RESYNC_GAP` 5 s); the host puts the seat in `H.joiners`, the mid-battle joiner path, so the
+whole state goes out right after its next update (that update itself skips them: the shared baseline matches).
+`startView` then rebuilds the mirror and drops the playout queue, keeping the teammate's own camera (`C.resync`).
+It cures a copy that went wrong or a backlog on this side; a backlog in the reliable channel itself waits like any
+message (the real cure is still the unreliable / acked updates under "Next"). Tests: battletest.
+
 ## Other mods: the extension table (1.3.0, 2026-12-14, built for German Side)
 A mod that changes the Classic battle can tell the co-op three things through one global table, which the co-op reads
 when it needs it (so the load order doesn't matter; each mod appends, never replaces):
