@@ -728,8 +728,9 @@ end
 local function viewState()
     -- pz: the host has the game paused (the global `pause`, Esc): teammates see a PAUSED banner
     -- instead of everyone just freezing
+    -- rs: the teammate the battle is holding for (a resync), their name
     return { gs = player.gameState == 0 and 0 or 1, page = tonumber(menuPage) or 0,
-        pz = (tonumber(rawget(_G, "pause")) or 0) ~= 0 and 1 or 0 }
+        pz = (tonumber(rawget(_G, "pause")) or 0) ~= 0 and 1 or 0, rs = battle.resyncHolding() }
 end
 
 -- client: show the same thing
@@ -737,7 +738,10 @@ local function applyView(v)
     if type(v) ~= "table" then return end
     -- only a banner: the teammate's own `pause` stays 0 (their window must keep drawing and
     -- taking their keys; the host's updates simply stop moving things)
-    if C then C.hostPaused = v.pz == 1 and v.gs == 0 end
+    if C then
+        C.hostPaused = v.pz == 1 and v.gs == 0
+        C.resyncWait = type(v.rs) == "string" and v.gs == 0 and v.rs or nil
+    end
     if v.gs == 0 then
         player.gameState = 0
     elseif battle.DEBRIEF_PAGES[v.page] then
@@ -935,8 +939,38 @@ end
 -- its next update, the way it does for someone joining mid-battle (H.joiners), and their window
 -- rebuilds its copy from it. At most one every RESYNC_GAP seconds per teammate.
 battle.RESYNC_GAP = 5
+-- 1.3.4 (owner: "does it pause the game until it syncs?"): the battle holds while they resync,
+-- so nobody plays on without them: the host's simulation (runTime0) waits until their window
+-- says it has the whole battle ("resynced"), at most RESYNC_HOLD_MAX seconds, or until they
+-- leave. Not the game's own pause (that opens the host's pause screen): a banner for everyone.
+battle.RESYNC_HOLD_MAX = 8
 
--- Host: a teammate's "lag" report or "resync" request. Returns true if the message is ours.
+-- Host: the name of a teammate the battle is waiting on, or nil (drops holds that ran out)
+function battle.resyncHolding()
+    if not (H and H.hold) then return nil end
+    local now = love.timer.getTime()
+    for seat, deadline in pairs(H.hold) do
+        if not net.seats[seat] then
+            H.hold[seat] = nil
+        elseif now >= deadline then
+            H.hold[seat] = nil
+            log("seat %d's resync took too long: carrying on", seat)
+        end
+    end
+    local seat = next(H.hold)
+    if not seat then return nil end
+    return net.seats[seat] and net.seats[seat].name or ("Player " .. seat)
+end
+
+-- the battle itself (drawFiles.lua runTime0) waits while a teammate resyncs
+local coopRunTime0 = runTime0
+function runTime0(...)
+    if battle.resyncHolding() then return end
+    if coopRunTime0 then return coopRunTime0(...) end
+end
+
+-- Host: a teammate's "lag" report, "resync" request or "resynced" answer. Returns true if the
+-- message is ours.
 function battle.onClientMessage(seat, msg)
     if type(msg) ~= "table" then return false end
     if msg.t == "resync" then
@@ -946,8 +980,17 @@ function battle.onClientMessage(seat, msg)
             if now - (H.resyncAt[seat] or -1e9) >= battle.RESYNC_GAP then
                 H.resyncAt[seat] = now
                 H.joiners[seat] = true
-                log("seat %d asked for the whole battle again", seat)
+                H.hold = H.hold or {}
+                H.hold[seat] = now + battle.RESYNC_HOLD_MAX
+                log("seat %d asked for the whole battle again: holding the battle for them", seat)
             end
+        end
+        return true
+    end
+    if msg.t == "resynced" then
+        if H and H.hold and H.hold[seat] then
+            H.hold[seat] = nil
+            log("seat %d has the whole battle again: carrying on", seat)
         end
         return true
     end
@@ -1267,6 +1310,7 @@ local function startView(msg)
     if again then
         player.screenx, player.screeny = again.cx, again.cy
         player.masterScreenx, player.masterScreeny = again.mx, again.my
+        pcall(net.sendToHost, { t = "resynced" }) -- the host's battle, held for us, carries on
         pcall(anounceStuff, "Resynced with the host")
         log("resynced: the whole battle again from the host")
     elseif type(msg.cam) == "table" then
@@ -1815,9 +1859,12 @@ local function drawMenu()
     love.graphics.pop()
 end
 
--- Client: Esc or F10 opens and closes the menu.
+-- Client: Esc, F10 or Space opens and closes the menu (QuarterMaster 2.x hands Esc on as
+-- Space, the game's pause: mnb_coop_main.lua MENU_KEYS).
 function battle.keypressed(key)
-    if key ~= "escape" and key ~= "f10" then return end
+    if key ~= "escape" and key ~= "f10" and key ~= "space" then return end
+    local sq = mnbCoop and mnbCoop.squad
+    if sq and sq.give then sq.give = nil return end -- (first, an open give menu closes)
     battle.openMenu(not battle.menuOpen)
 end
 
@@ -1869,8 +1916,40 @@ end
 
 local BANNER_SHOWN = 5 -- seconds the "WATCHING" banner stays before fading (watchBanner = 2)
 
+-- "Waiting for Ann to resync..." (or "Resyncing with the host..." on Ann's own window) at the
+-- top of the screen while the battle holds for a resync (battle.RESYNC_HOLD_MAX)
+function battle.drawResyncBanner(name, mine)
+    if not name and not mine then return end
+    love.graphics.push("all")
+    love.graphics.origin()
+    local sw = love.graphics.getWidth()
+    local font = largeFont or love.graphics.getFont()
+    local msg = mine and "Resyncing with the host..." or ("Waiting for " .. tostring(name) .. " to resync...")
+    love.graphics.setFont(font)
+    love.graphics.setColor(0, 0, 0, 1)
+    for _, d in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
+        love.graphics.printf(msg, d[1], 120 + d[2], sw, "center")
+    end
+    love.graphics.setColor(1, 0.85, 0.4, 1)
+    love.graphics.printf(msg, 0, 120, sw, "center")
+    love.graphics.pop()
+end
+
+-- host: the banner over its own battle while it holds
+function battle.drawHostOverlay()
+    if not H or (type(player) == "table" and player.gameState ~= 0) then return end
+    local name = battle.resyncHolding()
+    if name then battle.drawResyncBanner(name, false) end
+end
+
 function battle.drawOverlay()
     if not C then return end
+    if C.resync then
+        battle.drawResyncBanner(nil, true) -- asked, the whole battle not here yet
+    elseif C.resyncWait then
+        local me = net.seats[net.mySeat or 0]
+        if not (me and me.name == C.resyncWait) then battle.drawResyncBanner(C.resyncWait, false) end
+    end
     if C.hostChoosing then
         love.graphics.push("all")
         love.graphics.origin()
@@ -1911,7 +1990,7 @@ function battle.drawOverlay()
     -- (a draw error shows as an error pop-up, battle.noteDrawError)
     local font = nonoFont or love.graphics.getFont()
     local text = "WATCHING " .. C.hostName:upper() .. "'S BATTLE"
-    local sub = "Esc: menu (leave the battle or the session)"
+    local sub = "Esc: menu (resync, leave the battle or the session)"
     -- the banner in battle: option watchBanner, so it can be put away
     -- 1 always, 2 fades after a few seconds (default), 3 hidden. It always shows on the
     -- mission report (it says how to leave it).
@@ -1988,6 +2067,8 @@ battle._test = {
     setClient = function(c) C = c end,
     getClient = function() return C end,
     setHost = function(h) H = h end,
+    getRunTime0 = function() return coopRunTime0 end, -- (the game's battle step behind the resync hold)
+    setRunTime0 = function(f) coopRunTime0 = f end,
     scanSourceNames = scanSourceNames,
     updateRate = function(now) return updateRate(now) end,
     moveParticles = moveParticles,

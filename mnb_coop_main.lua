@@ -543,8 +543,11 @@ local coopKeypressed -- the handler ours passes on to (the game's)
 -- keys a teammate may use while watching: they only change that machine's view
 -- (main.lua: f9 tactical view 7861, tab faces 8493, f3/f4 window 7886-7894)
 local VIEW_KEYS = { f9 = true, tab = true, f3 = true, f4 = true }
--- a teammate's menu over the host's battle (only while watching one: battle.viewing)
-local MENU_KEYS = { escape = true, f10 = true }
+-- a teammate's menu over the host's battle (only while watching one: battle.viewing).
+-- Space too: QuarterMaster 2.x binds Escape to the game's pause and hands it on as "space"
+-- (its input layer is in front of ours), so on a teammate's window Esc arrived as Space and
+-- the menu never opened (1.3.4). A teammate can't pause the host's battle anyway.
+local MENU_KEYS = { escape = true, f10 = true, space = true }
 local function onKeypressed(key, ...)
     if lobby.wantsKeyboard() then return lobby.keypressed(key) end
     if hud.keypressed(key) then return end
@@ -688,6 +691,7 @@ function love.draw(...)
     if not okf then print("[mnb_coop] face frames: " .. tostring(errf)) end
     local okg, errg = pcall(squad.drawGive) -- the give-a-soldier menu (Classic with teammates)
     if not okg then print("[mnb_coop] give menu: " .. tostring(errg)) end
+    if not battle.viewing then pcall(battle.drawHostOverlay) end -- "Waiting for Ann to resync..."
     if battle.viewing then
         pcall(squad.drawClientBox)
         local okv, errv = pcall(battle.drawOverlay)
