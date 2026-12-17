@@ -177,6 +177,7 @@ end
 function defense.afterSetup(fresh)
     if fresh == false then return defense.resume() end
     defense.on = false
+    defense.waveCarry = 0
     if not defense.wanted or type(player) ~= "table" or player.gameType ~= 1 then return end
     if not ALLOWED[tonumber(player.mnb2SubGame) or 0] then return end
     if not net.isOn("classicDefense", true) then return end
@@ -253,9 +254,60 @@ local function newId()
     return math.random(1, 2 ^ 31)
 end
 
+-- Bigger waves with teammates (owner, 2026-12-16: "bigger waves in co-op", even with 2 players,
+-- on top of the defense's twinning): each player past the first adds WAVE_PER_PLAYER of a normal
+-- wave's men (2 players 1.5 waves, 3 players 2), as copies of the men the game made, next to
+-- them (their specialists too). Infantry only: no extra vehicles. Special waves stay as they
+-- are. The fraction is carried from wave to wave (defense.waveCarry), so it is exact, not
+-- rolled: 2 players, a wave of 5: 2 extra, then 3, then 2...
+defense.WAVE_PER_PLAYER = 0.5
+defense.waveCarry = 0
+
+-- how many waves' worth a normal wave brings: 1 alone, more with teammates in a Classic battle
+function defense.waveScale()
+    if net.role ~= "host" or type(player) ~= "table" or player.gameType ~= 1 or player.gameState ~= 0 then return 1 end
+    if not ALLOWED[tonumber(player.mnb2SubGame) or 0] then return 1 end
+    return 1 + defense.WAVE_PER_PLAYER * math.max(0, net.playerCount() - 1)
+end
+
+-- the extra men for the Germans a normal wave just made (troops[n0+1..], no side yet);
+-- returns how many were added
+function defense.growWave(n0)
+    local scale = defense.waveScale()
+    if scale <= 1 then return 0 end
+    local troops = player.deployedTroops
+    local fresh = {}
+    for i = n0 + 1, #troops do
+        local t = troops[i]
+        if isGerman(t) and t.coopSide == nil and not t.coopSpecial and (t.dead or 0) == 0 then fresh[#fresh + 1] = t end
+    end
+    if #fresh == 0 then return 0 end
+    local want = #fresh * (scale - 1) + defense.waveCarry
+    local extra = math.floor(want + 1e-9)
+    defense.waveCarry = want - extra
+    for k = 1, extra do
+        local src = fresh[(k - 1) % #fresh + 1]
+        local c = copySoldier(src, 1)
+        c.id = newId()
+        defense.placeAt(c, src.x + randNbr(120))
+        local dy = (randNbr(2) == 1 and 1 or -1) * (20 + randNbr(40))
+        c.y = math.max(20, math.min(700, (tonumber(src.y) or 360) + dy))
+        if type(c.targety) == "number" then c.targety = c.y end
+        troops[#troops + 1] = c
+    end
+    log("wave: %d extra Germans for %d players (scale %.1f)", extra, net.playerCount(), scale)
+    return extra
+end
+
 function defense.wrapWave(orig)
     return function(...)
-        if not defense.active() then return orig(...) end
+        if not defense.active() then
+            -- an ordinary Classic battle with teammates: the extra men, no twins
+            local n0 = type(player) == "table" and type(player.deployedTroops) == "table" and #player.deployedTroops
+            local r = { orig(...) }
+            if n0 then defense.growWave(n0) end
+            return unpack(r)
+        end
         local troops = player.deployedTroops
         local n0 = #troops
         local nv0 = #(player.deployedVehicles or {})
@@ -267,6 +319,8 @@ function defense.wrapWave(orig)
         table.remove(r, 1)
         -- the wave's vehicles: each gets a twin on the left (special waves' are sorted already)
         defense.twinVehicles(nv0)
+        -- with teammates, more men (special waves' have their side already: not grown)
+        defense.growWave(n0)
         local n1 = #troops
         local lo, hi = alliedSpan()
         -- the game puts a wave 750+ past the frontmost friendly soldier, who may be at or
@@ -312,7 +366,18 @@ end
 
 function defense.wrapSpecial(orig)
     return function(...)
-        if not defense.active() or defense.specialSide then return orig(...) end
+        if defense.specialSide then return orig(...) end
+        if not defense.active() then
+            -- an ordinary Classic battle: its men are marked so growWave leaves them alone
+            local troops = type(player) == "table" and player.deployedTroops
+            if type(troops) ~= "table" then return orig(...) end
+            local n0 = #troops
+            local r = { orig(...) }
+            for i = n0 + 1, #troops do
+                if isGerman(troops[i]) then troops[i].coopSpecial = true end
+            end
+            return unpack(r)
+        end
         local side = specialSideNow()
         local troops = player.deployedTroops
         local n0 = #troops
