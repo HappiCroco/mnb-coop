@@ -120,6 +120,66 @@ farWave()
 check(T[n3 + 1].x == hi + 3000 and T[n3 + 2].x == lo - 3000, "a far wave isn't moved; its twin mirrors it")
 for i = #T, n3 + 1, -1 do table.remove(T, i) end
 check(twin ~= orig and twin.weapon ~= orig.weapon or orig.weapon == nil, "the twin has his own tables")
+-- bigger waves with teammates: each player past the first adds half a wave, exact (carried)
+check(defense.waveScale() == 1, "not hosting: the game's wave")
+net.role = "host"
+check(defense.waveScale() == 1.5, "host with one teammate: 1.5 waves")
+defense.waveCarry = 0
+local function count(from)
+  local l, r, none = 0, 0, 0
+  for i = from, #T do
+    if T[i].coopSide == "L" then l = l + 1 elseif T[i].coopSide == "R" then r = r + 1 else none = none + 1 end
+  end
+  return l, r, none
+end
+local g0 = #T
+wave()
+local gl, gr = count(g0 + 1)
+check(gl == 6 and gr == 6, "2 players, a wave of 4: 6 a side (" .. gl .. " left, " .. gr .. " right)")
+local extraMan = T[g0 + 5]
+check(extraMan.id ~= T[g0 + 1].id and math.abs(extraMan.x - T[g0 + 1].x) <= 200 and extraMan.y ~= T[g0 + 1].y
+  and extraMan.coopSide == "R", "an extra man: his own id, next to the one he copies, on the right")
+local three = defense.wrapWave(function()
+  for k = 1, 3 do table.insert(player.deployedTroops, troop("axis", hi + 750, 100 + k * 100)) end
+end)
+local g1 = #T
+three()
+local _, r3 = count(g1 + 1)
+local g2 = #T
+three()
+local _, r3b = count(g2 + 1)
+check(r3 == 4 and r3b == 5 and math.abs(defense.waveCarry) < 1e-6, "a wave of 3: 1 extra then 2 (the half carried), not rolled")
+net.seats = { { name = "Host" }, { name = "Ann" }, { name = "Bo" } }
+check(defense.waveScale() == 2, "3 players: 2 waves")
+local g3 = #T
+wave()
+local _, r4 = count(g3 + 1)
+check(r4 == 8, "3 players, a wave of 4: 8 a side (" .. r4 .. ")")
+net.seats = { { name = "Host" }, { name = "Ann" } }
+-- special waves aren't grown
+local growSpecial = defense.wrapSpecial(function()
+  for k = 1, 3 do table.insert(player.deployedTroops, troop("axis", hi + 3000, 100 + k * 100)) end
+end)
+local g4 = #T
+defense.wrapWave(function() growSpecial() end)()
+local sl0, sr0 = count(g4 + 1)
+check(sl0 + sr0 == 3, "a special wave in a grown wave: still 3 (" .. (sl0 + sr0) .. ")")
+-- an ordinary Classic battle with teammates (not the defense): grown too, no twins, no sides
+defense.on = false
+local g5 = #T
+wave()
+local nl, nr, nn = count(g5 + 1)
+check(nl == 0 and nr == 0 and nn == 6, "ordinary co-op Classic: a wave of 4 becomes 6, no twins (" .. nn .. ")")
+local g6 = #T
+defense.wrapWave(function() growSpecial() end)()
+local _, _, sn = count(g6 + 1)
+check(sn == 3 and T[g6 + 1].coopSpecial, "ordinary co-op Classic: special waves aren't grown")
+player.mnb2SubGame = 8
+check(defense.waveScale() == 1, "trench mode: the game's wave")
+player.mnb2SubGame = 0
+defense.on = true
+net.role = "offline"
+for i = #T, g0 + 1, -1 do table.remove(T, i) end
 -- special waves: whole from one side, alternating, never doubled (even with teammates)
 local special = defense.wrapSpecial(function()
   for k = 1, 3 do table.insert(player.deployedTroops, troop("axis", hi + 3000, 100 + k * 100)) end

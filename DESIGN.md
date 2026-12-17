@@ -313,6 +313,13 @@ stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 
   meant to overwhelm). Size control was scaled (12/24); crowd control after wave 100 (mnb2.lua:639, (realSquadSizer −
   12)% → spawnCombinedForce) now uses coopSizeLimit × 2 (24 in co-op Classic), and its Combined Force is wrapped
   like a special wave (whole, one side, not twinned).
+- (2026-12-16, owner: "bigger waves in co-op") Normal waves grow with the players in the battle: each player past the
+  first adds `defense.WAVE_PER_PLAYER` (0.5) of the wave's men (2 players 1.5×, 3 players 2×), on top of the defense's
+  twinning (`defense.growWave`, called from wrapWave in the defense and in an ordinary Classic battle with teammates).
+  Extra men are copies of the men the game made (specialists too), placed next to them; infantry only, no extra
+  vehicles; special waves (and the Combined Force) are never grown (in an ordinary battle wrapSpecial marks their men
+  `coopSpecial`). The fraction is carried wave to wave (`defense.waveCarry`), so the count is exact, not rolled.
+  Solo defense: unchanged. Test: defensetest.
 - (v0.9.11) Co-op Classic has its own Classic profile (it must never touch the real rank, ribbons or counters
   like totalMNB2Game). `campaign.classic` (coop_campaign.lua) uses the campaign's file redirect with `coop/classic/`:
   `saveMNB2.lua` (menu_classicButton, urb_engine.lua:39939), and also `saveMNB3.lua` and `backUp.lua`, because leaving
