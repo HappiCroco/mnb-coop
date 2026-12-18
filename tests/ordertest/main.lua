@@ -390,6 +390,27 @@ check(T[3].targetx == 2000 and T[1].targetx == 5000 and T[1].altx == 3000, "her 
 check(altMove == 1, "host's own Alt state kept")
 squad.withOwnWaypoints(1, gameKeyUp, "lalt")
 check(T[1].targetx == 3000, "host's Alt release sends the host's")
+altMove = 0
+
+-- Wayfinder's Direct Move key (pathfinding.captureOrder asks QM.Input.isDown): the teammate's,
+-- not the host's
+pathfinding = { DIRECT_MOVE_ACTION = "wayfinder_direct_move" }
+local hostHolds = true
+QM = { Input = { isDown = function(a) return a == "wayfinder_direct_move" and hostHolds end } }
+local keySeen
+squad.setGameRelease(function(...)
+  keySeen = QM.Input.isDown("wayfinder_direct_move")
+  return fakeRelease(...)
+end)
+squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2100, y = 100 })
+squad.hostRunOrders()
+check(keySeen == false and T[3].targetx == 2100, "host holding Direct Move doesn't make her order direct")
+hostHolds = false
+squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2200, y = 100, direct = true })
+squad.hostRunOrders()
+check(keySeen == true and T[3].targetx == 2200, "her Direct Move goes along with her order")
+check(QM.Input.isDown("wayfinder_direct_move") == false, "host's key check put back after")
+squad.setGameRelease(fakeRelease)
 
 -- ---- client side of all that (Ann watching)
 mnbCoop.battle.viewing = true
@@ -409,6 +430,20 @@ check(sent[3] and sent[3].t == "cancel" and mousePrompt == 0, "Backspace cancels
 squad.clientKeypressed("h")
 check(sent[4] and sent[4].t == "halt", "H sent")
 check(squad.clientKeyreleased("lalt") and sent[5].t == "altgo", "Alt release sent")
+-- her Direct Move key rides with a move order
+squad.onPrompt({ p = 0, who = 0 })
+hostHolds = true -- (her own machine's key here)
+for _, t in ipairs(T) do t.selected = nil end
+T[3].selected = true
+squad.clientMousepressed(600, 300, 1)
+squad.clientMousereleased(600, 300, 1)
+check(sent[6] and sent[6].t == "move" and sent[6].direct == true, "Direct Move held: sent with the order")
+hostHolds = false
+T[3].selected = true
+squad.clientMousepressed(600, 300, 1)
+squad.clientMousereleased(600, 300, 1)
+check(sent[7] and sent[7].t == "move" and sent[7].direct == nil, "not held: a plain order")
+pathfinding, QM = nil, nil
 -- skills panel
 T[4].promo = 0
 specID, specDisplay, skillDisplay, abilityDisplay = -99, 0, 0, 0

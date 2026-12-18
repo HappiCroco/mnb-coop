@@ -211,6 +211,22 @@ rmsg = T.capture(st) rmsg.t = "snap"
 send(rmsg)
 check(mb.roofAlpha == 25 and mb.fading == 3 and mb.hp == 9, "teammate's roof stays his own, other fields still sync")
 
+-- Wayfinder's path fields on a unit stay on the host
+local wt = hostP.deployedTroops[1]
+wt.pathQueue, wt._pfGoalX, wt._pfGoalY, wt._pfRecheckTimer = { { x = 5, y = 6 }, { x = 7, y = 8 } }, 9, 10, 1.3
+wt.health = 77
+player = hostP
+rmsg = T.capture(st) rmsg.t = "snap"
+send(rmsg)
+local mt = battle._mirror.deployedTroops[1]
+check(mt.health == 77 and mt.pathQueue == nil and mt._pfGoalX == nil and mt._pfRecheckTimer == nil,
+  "Wayfinder's path fields not sent")
+wt._pfRecheckTimer = 0.9
+player = hostP
+rmsg = T.capture(st) rmsg.t = "snap"
+check(not (rmsg.l and rmsg.l.deployedTroops), "a ticking path timer alone sends nothing")
+wt.pathQueue, wt._pfGoalX, wt._pfGoalY, wt._pfRecheckTimer = nil, nil, nil, nil
+
 -- spawn effects
 player = battle._mirror
 local before = #battle._mirror.particles
