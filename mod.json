@@ -13,7 +13,7 @@
   "update_keys": ["GitHub:HappiCroco/mnb-coop#mnb_coop.zip"],
   "enabled": true,
   "relationships": {
-    "load_after": ["happiTweaks", "cheats", "modularSoldiers", "sargeSidearm", "sturmGrenadiers", "stossTrupp",
+    "load_after": ["happiTweaks", "cheats", "modular-soldiers", "sargeSidearm", "sturmGrenadiers", "stossTrupp",
       "italianBlackshirts", "classicSpecialists", "m45QuadGun", "moreTurrets", "german-side"]
   },
   "load_priority": 80,
