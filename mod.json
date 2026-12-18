@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "mnb_coop",
   "name": "Mud and Blood Co-op",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Co-op for up to 3 players: Multiplayer lobby, co-op campaign with your own roster of 6 (bring your best, the rest train at home), co-op Classic defense around a radar, the host's battle live on every screen, and your own soldiers to command.",
   "category": "Gameplay",
   "tags": ["multiplayer", "co-op", "campaign", "classic"],
@@ -13,7 +13,7 @@
   "update_keys": ["GitHub:HappiCroco/mnb-coop#mnb_coop.zip"],
   "enabled": true,
   "relationships": {
-    "load_after": ["happiTweaks", "cheats", "modularSoldiers", "sargeSidearm", "sturmGrenadiers", "stossTrupp",
+    "load_after": ["happiTweaks", "cheats", "modular-soldiers", "sargeSidearm", "sturmGrenadiers", "stossTrupp",
       "italianBlackshirts", "classicSpecialists", "m45QuadGun", "moreTurrets", "german-side"]
   },
   "load_priority": 80,

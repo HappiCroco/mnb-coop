@@ -99,6 +99,11 @@ local ELEM_LOCAL = { selected = true }
 -- element fields sent once when the element first arrives, then each machine's
 -- own: roof fading follows each player's own mouse (fadeClosestRoof/buildingsUpdate)
 local ELEM_INIT = { fading = true, targetRoofAlpha = true, roofAlpha = true }
+-- element fields only the host's simulation reads, never sent: Wayfinder's (Gamiseus's
+-- pathfinding mod) path on each unit; its timer changes every frame and the path is a list of
+-- waypoint tables, which would swell every snapshot for nothing a teammate draws
+local ELEM_HOSTONLY = { pathQueue = true, _pfGoalX = true, _pfGoalY = true, _pfRecheckTimer = true,
+    _pfSnapTurn = true }
 
 local function log(fmt, ...)
     if net.isOn("debug", false) then print("[mnb_coop] " .. string.format(fmt, ...)) end
@@ -112,8 +117,8 @@ local function skipTop(k)
     return type(k) ~= "string" or isLocalKey(k) or HOSTONLY[k] or SPAWN[k]
 end
 
-local function skipNewElem(k) return ELEM_LOCAL[k] end
-local function skipElem(k) return ELEM_LOCAL[k] or ELEM_INIT[k] end
+local function skipNewElem(k) return ELEM_LOCAL[k] or ELEM_HOSTONLY[k] end
+local function skipElem(k) return ELEM_LOCAL[k] or ELEM_INIT[k] or ELEM_HOSTONLY[k] end
 
 -- ---------------------------------------------------------------- diff engine
 local function q(v)

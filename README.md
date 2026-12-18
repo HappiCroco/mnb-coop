@@ -53,6 +53,9 @@ player's card (orange: check it, red: serious). Hover the card to see which mod,
 | CHECK | a mod with code only the host has: if it adds new things, teammates need it too |
 | SERIOUS | a mod that says everyone needs it, missing on one side or in a different version |
 
+Gamiseus's **Wayfinder** and **TrueSight** work in co-op. Only the host's copy steers soldiers and decides who sees
+whom. If you have Wayfinder too, hold its Direct Move key while you give an order and your soldiers walk straight there.
+
 **Mod makers:** you can tell the co-op what your mod needs by adding `"coop"` to its `mod.json`:
 `"coop": "host"` (only the host needs it), `"both"` (everyone needs the same version) or `"any"` (doesn't matter).
 

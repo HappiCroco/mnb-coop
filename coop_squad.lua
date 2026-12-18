@@ -283,7 +283,8 @@ function squad.onClientMessage(seat, msg)
             local id = tonumber(msg.ids[i])
             if id then ids[#ids + 1] = id end
         end
-        queue[#queue + 1] = { seat = seat, ids = ids, x = x, y = y, button = msg.b == 2 and 2 or 1, alt = msg.alt == true }
+        queue[#queue + 1] = { seat = seat, ids = ids, x = x, y = y, button = msg.b == 2 and 2 or 1, alt = msg.alt == true,
+            direct = msg.direct == true }
     end
     return true
 end
@@ -383,6 +384,25 @@ local function withMouseAt(sx, sy, fn, ...)
     return ok, err
 end
 
+-- runs fn with Wayfinder's Direct Move key (pathfinding.captureOrder reads QM.Input.isDown)
+-- reported as the teammate had it, not as the host's keyboard has it
+local function withDirectKey(direct, fn, ...)
+    local pf, input = rawget(_G, "pathfinding"), rawget(_G, "QM") and QM.Input
+    if type(pf) ~= "table" or type(pf.DIRECT_MOVE_ACTION) ~= "string" or type(input) ~= "table"
+        or type(input.isDown) ~= "function" then
+        return fn(...)
+    end
+    local isDown, action = input.isDown, pf.DIRECT_MOVE_ACTION
+    input.isDown = function(a, ...)
+        if a == action then return direct == true end
+        return isDown(a, ...)
+    end
+    local results = { pcall(fn, ...) }
+    input.isDown = isDown
+    if not results[1] then error(results[2], 0) end
+    return unpack(results, 2)
+end
+
 local function runMove(o)
     local troops = player.deployedTroops
     local mine = {}
@@ -426,7 +446,7 @@ local function runMove(o)
     local sx, sy = o.x - (player.screenx or 0), o.y - (player.screeny or 0)
     selectionX, selectionY = sx, sy
     local before = seatPrompt[o.seat]
-    local ok, err = withMouseAt(sx, sy, gameRelease, sx, sy, o.button or 1)
+    local ok, err = withDirectKey(o.direct, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
     keepPrompt(o.seat, before)
     for _, name in ipairs(SAVED_GLOBALS) do _G[name] = g[name] end
     for t, s in pairs(savedSel) do if not mine[t] then t.selected = s end end
@@ -865,6 +885,16 @@ local function altHeld()
     return love.keyboard.isDown("lalt") or love.keyboard.isDown("ralt")
 end
 
+-- Wayfinder's (Gamiseus's pathfinding mod) Direct Move key: held while giving a move order, the
+-- order is walked straight. The host reads it from its own keyboard, so the teammate's goes along.
+local function directHeld()
+    local pf, input = rawget(_G, "pathfinding"), rawget(_G, "QM") and QM.Input
+    if type(pf) ~= "table" or type(pf.DIRECT_MOVE_ACTION) ~= "string" or type(input) ~= "table"
+        or type(input.isDown) ~= "function" then return false end
+    local ok, down = pcall(input.isDown, pf.DIRECT_MOVE_ACTION)
+    return ok and down == true
+end
+
 -- Right click (main.lua:6901-7763): your selected soldiers use what they carry at
 -- that point (molotov, faust, mines, medic bag...), or a howitzer/M20 there is used.
 local function clientRightClick(x, y)
@@ -939,7 +969,7 @@ function squad.clientMousereleased(x, y, button)
     -- otherwise: move the selected ones there (Alt held: a waypoint, they go on Alt release)
     local ids = selectedIds()
     if #ids == 0 then return end
-    net.sendToHost({ t = "move", ids = ids, x = wx, y = wy, alt = altHeld() or nil })
+    net.sendToHost({ t = "move", ids = ids, x = wx, y = wy, alt = altHeld() or nil, direct = directHeld() or nil })
     clearSelection() -- the game also drops the selection after a move order
 end
 
