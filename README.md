@@ -27,7 +27,8 @@ is (lobby, campaign, battle report...).
 
 In the host's battle, a teammate's **Esc** (or F10, or Space) opens their own menu. If your soldiers start jumping
 around or seem to ignore your orders, pick **Resync with the host**: your game gets the whole battle from the host
-again, and the battle waits for you meanwhile (a few seconds at most).
+again, and the battle waits for you meanwhile (a few seconds at most). Your game also does this by itself when its
+copy of the battle stops matching the host's (option **Automatic resync**, on by default).
 **Ctrl+F8** shows the connection (ping, how far behind you are).
 
 In co-op Classic, **right-click one of your soldiers** to give him to another player: pick their name in the little
