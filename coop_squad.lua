@@ -300,8 +300,14 @@ function squad.onClientMessage(seat, msg)
             local id = tonumber(msg.ids[i])
             if id then ids[#ids + 1] = id end
         end
+        local spots = {} -- [id] = { dx, dy }: where in the crowd around the click (startAtOnce)
+        for i, id in ipairs(type(msg.spots) == "table" and #ids == #msg.ids and ids or {}) do
+            local s = msg.spots[i]
+            local dx, dy = coord(type(s) == "table" and s[1] or nil), coord(type(s) == "table" and s[2] or nil)
+            if dx and dy and math.abs(dx) <= 100 and math.abs(dy) <= 100 then spots[id] = { dx, dy } end
+        end
         queue[#queue + 1] = { seat = seat, ids = ids, x = x, y = y, button = msg.b == 2 and 2 or 1, alt = msg.alt == true,
-            keys = cleanKeys(msg.keys) }
+            keys = cleanKeys(msg.keys), spots = spots }
     end
     return true
 end
@@ -472,6 +478,21 @@ local function runMove(o)
     selectionX, selectionY = sx, sy
     local before = seatPrompt[o.seat]
     local ok, err = withKeys(o.keys, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
+    -- sent there: to the very places the teammate's screen sends them already. (Not when another mod
+    -- took the order over, Wayfinder's paths say, or the game did something else with the click.)
+    if ok and not o.alt and not armed and o.button == 1 and (tonumber(player.landed) or 0) == 1 then
+        for t in pairs(mine) do
+            local s = o.spots and o.spots[t.id]
+            if s and t._pfGoalX == nil and t.pathQueue == nil and type(t.targetx) == "number" and type(t.targety) == "number"
+                and math.abs(t.targetx - o.x) <= 100 and math.abs(t.targety - o.y) <= 100 then
+                t.targetx, t.targety = o.x + s[1], o.y + s[2]
+                if type(sanityCheck) == "function" then pcall(sanityCheck, t) end
+                for _, p in ipairs(player.particles or {}) do
+                    if p.faction == t.id and p.typez == "moveDot" then p.x, p.y = t.targetx, t.targety end
+                end
+            end
+        end
+    end
     keepPrompt(o.seat, before)
     for _, name in ipairs(SAVED_GLOBALS) do _G[name] = g[name] end
     for t, s in pairs(savedSel) do if not mine[t] then t.selected = s end end
@@ -876,6 +897,8 @@ end
 function squad.clientKeypressed(key)
     if key == "h" then -- halt: your own soldiers stop (main.lua:8516)
         net.sendToHost({ t = "halt" })
+        local motion = mnbCoop and mnbCoop.battle and mnbCoop.battle.motion
+        for _, t in ipairs(motion and mineSelectable() or {}) do pcall(motion.ordered, t) end -- (here at once)
         return true
     end
     if key == "backspace" then -- the game's cancel: armed skill off, panel shut, selection dropped (main.lua:7813)
@@ -975,6 +998,30 @@ local function clientRightClick(x, y)
     net.sendToHost({ t = "move", b = 2, ids = selectedIds(), x = x + ox, y = y + oy, keys = heldKeys() })
 end
 
+-- The soldiers ordered to (x, y) set off on this screen now, not a round trip later
+-- (coop_motion.lua). The game sends the first one to the click and the others within 100 px of it
+-- (main.lua:6693, 6731), at random: the places are picked here and go with the order, so the host sends
+-- them to the same ones. Returns them, or nil (a waypoint, on the landing boat, the option is off).
+local SPREAD = 100
+local function startAtOnce(ids, x, y)
+    local motion = mnbCoop and mnbCoop.battle and mnbCoop.battle.motion
+    if not motion or not net.isOn("instantOrders", true) or altHeld() or (tonumber(player.landed) or 0) ~= 1 then return nil end
+    local spots = {}
+    for k = 1, #ids do
+        spots[k] = { k == 1 and 0 or love.math.random(-SPREAD, SPREAD),
+            k == 1 and 0 or math.max(10 - y, math.min(710 - y, love.math.random(-SPREAD, SPREAD))) }
+    end
+    for k, id in ipairs(ids) do
+        local i = indexOfId(id)
+        local t = i and player.deployedTroops[i]
+        if t then
+            pcall(motion.ordered, t, x + spots[k][1], y + spots[k][2])
+            pcall(motion.dot, t, "moveDot", x + spots[k][1], y + spots[k][2])
+        end
+    end
+    return spots
+end
+
 function squad.clientMousereleased(x, y, button)
     if squad.give then -- the give menu takes any click (a name, or anywhere to close it)
         press = nil
@@ -1041,7 +1088,7 @@ function squad.clientMousereleased(x, y, button)
     -- otherwise: move the selected ones there (Alt held: a waypoint, they go on Alt release)
     local ids = selectedIds()
     if #ids == 0 then return end
-    net.sendToHost({ t = "move", ids = ids, x = wx, y = wy, alt = altHeld() or nil, keys = heldKeys() })
+    net.sendToHost({ t = "move", ids = ids, x = wx, y = wy, alt = altHeld() or nil, keys = heldKeys(), spots = startAtOnce(ids, wx, wy) })
     clearSelection() -- the game also drops the selection after a move order
 end
 

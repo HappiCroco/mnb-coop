@@ -27,8 +27,9 @@
 -- =============================================================================
 local codec = require("includes/mods/mnb_coop/coop_codec")
 local net = require("includes/mods/mnb_coop/coop_net")
+local motion = require("includes/mods/mnb_coop/coop_motion") -- positions, in packets of their own
 
-local battle = {}
+local battle = { motion = motion }
 
 battle.viewing = false    -- client: watching the host's battle
 battle.hostActive = false -- host: sending a battle
@@ -104,6 +105,20 @@ local ELEM_INIT = { fading = true, targetRoofAlpha = true, roofAlpha = true }
 -- waypoint tables, which would swell every snapshot for nothing a teammate draws
 local ELEM_HOSTONLY = { pathQueue = true, _pfGoalX = true, _pfGoalY = true, _pfRecheckTimer = true,
     _pfSnapTurn = true }
+-- The AI's own thoughts, never drawn (2026-12-19, owner: fewer kilobytes). Each one was sent all
+-- battle long and is never read by a teammate's window: tests/synctest READS=1 runs their frames
+-- (drawing, the mouse on one soldier after another) with every field behind a watcher, and no
+-- drawing code, game menu or mod we know reads them (checked by hand: drawFiles, main.lua,
+-- Modular Soldiers, German Side, Gamiseus's mods; QuarterMaster's orders only write them, on the
+-- host). Left out of the list though unread in that test: what panels the test doesn't open show
+-- (shots, hits, combat time, ground, stars), `moving` and `activeShooter` (Modular Soldiers picks
+-- a look by them), `targetx`/`targety` (orders), `pinned`, `aim`, `bipod`, `inTree`, `shortcut`.
+for _, f in ipairs({ "tacticScore", "stress", "spamTouched", "seeksCover", "temporaryStop", "muddy", "lootSpam",
+    "noObserve", "lastGround", "targetDistance", "obstruction", "currentROF", "consShot", "nextReloadAttempt",
+    "nextRetreatAt", "nextSupportScan", "spotCalled", "npcImmunity", "latched", "gearTimer", "idleness", "mercySpam",
+    "free360", "breathTimer", "stepTimer", "spamTimer", "patrolTimer", "actionTimer", "stateTimer" }) do
+    ELEM_HOSTONLY[f] = true
+end
 
 local function log(fmt, ...)
     if net.isOn("debug", false) then print("[mnb_coop] " .. string.format(fmt, ...)) end
@@ -165,8 +180,9 @@ end
 
 -- Compares `cur` with `base` (our copy of what was last sent), brings `base` up
 -- to date and returns the changes, or nil if nothing changed. `skip(k)` leaves
--- keys out (first level only).
-local function diffTable(base, cur, depth, skip)
+-- keys out (first level only). `hold(k, v, sent)`: true = this number's change can wait
+-- (first level only): `base` keeps what was sent, so it goes out as soon as it can't.
+local function diffTable(base, cur, depth, skip, hold)
     local d
     for k, v in pairs(cur) do
         local tk = type(k)
@@ -174,7 +190,8 @@ local function diffTable(base, cur, depth, skip)
             local tv = type(v)
             if tv == "number" then
                 v = q(v)
-                if base[k] ~= v then
+                local sent = base[k]
+                if sent ~= v and not (hold and type(sent) == "number" and hold(k, v, sent)) then
                     base[k] = v
                     d = d or {}
                     d[k] = v
@@ -230,13 +247,92 @@ local function applyDelta(target, d)
     end
 end
 
+-- Timers: the game counts a dozen of them down on every unit, every frame (ai.lua:9-12), and
+-- they were most of what went over the line (tests/synctest, FIELDS=1). A teammate's screen needs to know
+-- that one runs, not its hundredths: a change under a second waits, unless the timer starts or
+-- runs out with it. `flagged` (a German you can see) is one: below 2.5 he fades away
+-- (drawFiles.lua:489), so the teammate's side counts that one down itself (battle.clientUpdate).
+local isTimer = setmetatable({}, { __index = function(t, k)
+    local yes = type(k) == "string" and (k == "flagged" or k:find("Timer$") ~= nil or k:find("CoolDown$") ~= nil)
+    t[k] = yes
+    return yes
+end })
+-- Countdowns a teammate's side only asks "above zero?" of (drawFiles.lua:265 and 847: the running
+-- and dazed marks; main.lua:7923-8518: who a number key picks; Modular Soldiers: a firing
+-- soldier's look). They go out only when that answer changes (2026-12-19: 0.3 KB/s each).
+local SIGN_ONLY = { confused = true, retreating = true, activeShooter = true }
+local function holdTimer(k, v, sent)
+    if SIGN_ONLY[k] then return (v > 0) == (sent > 0) end
+    if not isTimer[k] then return false end
+    if v <= 0 and sent <= 0 then return true end
+    return (v > 0) == (sent > 0) and abs(v - sent) < 1
+end
+
 -- effect entries are copied flat: their scalar fields only (an explosion's
 -- `dad` is the whole shooter, not needed to draw it)
 local function flatCopy(t)
     local c = {}
     for k, v in pairs(t) do
         local tv = type(v)
-        if tv == "number" or tv == "string" or tv == "boolean" then c[k] = v end
+        if tv == "number" then c[k] = q(v) elseif tv == "string" or tv == "boolean" then c[k] = v end
+    end
+    return c
+end
+
+-- Particles have some 25 fields, most at the value addParticle starts them with
+-- (particlesSystem.lua:126-148) or read only by the host's own update. Those stay home; the
+-- teammate's side fills the first kind in again.
+local PARTICLES = { particles = true, topParticles = true }
+local PARTICLE_START = { scale = 1, lob = 0, faction = "", bounce = 0, walled = 0, shrink = 0, drift = 0, spin = 0, velocity = 0, drag = 0,
+    fade = 0, expand = 0, trail = "", replaceable = 0 }
+local PARTICLE_HOST = { targetRotation = true, once = true, bounced = true, wallImmune = true, bounceAngle = true,
+    waterSplash = true, immunity = true, sounded = true, nextFrame = true }
+
+-- Looks are made on each machine (owner, 2026-12-19: after a gib the teammate's game crawled;
+-- "blood spatter... we shouldn't worry about that", but grenades must land in the same place).
+-- A gib throws 20 to 35 body parts (gib, ripArm, shredLeg: urb_engine.lua:20451-20820), and
+-- each flying part drops blood behind it: its `trail`, a 1 in 4 chance twice a frame
+-- (particlesSystem.lua:6541-6609). That is hundreds of drops a second, and each one went
+-- whole through the ordered stream. The teammate's screen fell behind, and the host then
+-- slowed the updates for them. Effects were also most of every update (tests/synctest FIELDS=1:
+-- an explosion's 20 sparks, 10-40 specks, fireballs and smoke, a missed shot's dirt). Now:
+--   * trail drops are never sent: each machine drops its own behind whatever flies
+--     (moveParticles), grenades' smoke included;
+--   * every other look goes as a seed: the kind it was made as, x, y, angle, and whatever the
+--     game changed on it right after making it (the explosion's smoke gets its own scale, alpha
+--     and growth, urb_engine.lua:11754; a vehicle's casing more speed, ai.lua:3722). Each machine
+--     makes its own with the game's addParticle: same spot, its own random flight.
+-- What matters goes whole, as before (WHOLE): grenades and what flies to a place, flares,
+-- smoke screens, parachutes, papers and props you pick up, the rounds that land as loot
+-- (`replaceable`), wreck parts. So does a particle the game's particle update already moved
+-- before the host looked at it (its changes can't be told from the game's own).
+-- These are the kinds passed to addParticle (it calls "waterDrips" "waterDrip"). Each TRAIL kind
+-- is made only by a trail (checked in the game's code, 2026-12-19).
+local TRAIL = { bloodDrip = true, smokeDrip = true, gasDrip = true, wpDrip = true, burnDrip = true, flareDrip = true,
+    waterDrips = true, someDrips = true }
+local WHOLE = { fragGrenade = true, fragGrenade2 = true, molotovPart = true, contactGrenadePart = true, blendkorperPart = true,
+    atGrenadePart = true, kitchenSinkPart = true, flarePart = true, redFlarePart = true, rifleGrenade = true,
+    leuchtGrenade = true, rocketGrenade = true, stielgranate = true, bouncingBetty = true, fish = true, intelPaper = true,
+    actionablePaper = true, intelMap = true, pamphlet = true, pamphletSmall = true, carWheel = true, cartWheel = true }
+local WHOLE_PATTERNS = { "^parachute", "Prop$", "[Ss]mokeGrenade$", "[Ss]mokeScreen%d*$", "SmokeBall$", "^liveRound",
+    "^panzer4_", "^opel_", "^stuart_", "^flakPanzer_", "^car_debris" }
+local seedable = setmetatable({}, { __index = function(t, kind)
+    local yes = type(kind) == "string" and not TRAIL[kind] and not WHOLE[kind]
+    if yes then
+        for _, pat in ipairs(WHOLE_PATTERNS) do if kind:find(pat) then yes = false break end end
+    end
+    t[kind] = yes
+    return yes
+end })
+local made = setmetatable({}, { __mode = "k" }) -- host: particle -> its seed, or false for a trail drop
+-- host: how many times the game's particle updates have run, and whether one is running now
+-- (a particle made before the last one ran, or during it, has been moved since: it goes whole)
+local particleRounds, inParticleUpdate = 0, false
+
+local function effectCopy(list, t)
+    local c = flatCopy(t)
+    if PARTICLES[list] then
+        for k, v in pairs(c) do if PARTICLE_HOST[k] or PARTICLE_START[k] == v then c[k] = nil end end
     end
     return c
 end
@@ -249,10 +345,18 @@ local function newCaptureState()
     return { top = {}, lists = {}, mode = {} }
 end
 
-local function captureList(lb, cur, fresh)
+-- units: one of the lists of moving things. packets: their places go in packets of their own
+-- (coop_motion.lua) while they move.
+local function captureList(lb, cur, fresh, units, packets)
     local keys, n = {}, 0
     local d = nil
     local elems = lb.elems
+    local now = packets and love.timer.getTime()
+    local key -- the unit being compared
+    local function hold(f, v, sent)
+        if packets and motion.FIELDS[f] then return motion.isMoving(key, now) end
+        return holdTimer(f, v, sent)
+    end
     for i = 1, #cur do
         local el = cur[i]
         if type(el) == "table" then
@@ -272,7 +376,8 @@ local function captureList(lb, cur, fresh)
                 ed = diffTable(be, el, 1, skipNewElem) or {}
                 for f in pairs(ELEM_INIT) do be[f] = nil end -- sent once, never diffed again
             else
-                ed = diffTable(be, el, 1, skipElem)
+                key = k
+                ed = diffTable(be, el, 1, skipElem, units and hold or nil)
             end
             if ed then
                 d = d or {}
@@ -358,7 +463,7 @@ local function capture(st)
             st.lists[k] = lb
             fresh = true
         end
-        local ld = captureList(lb, p[k], fresh)
+        local ld = captureList(lb, p[k], fresh, INTERP[k], INTERP[k] and st.packets)
         if ld then
             l = l or {}
             l[k] = ld
@@ -376,7 +481,7 @@ local function spawnContents()
         local items = {}
         if type(list) == "table" then
             for i = 1, #list do
-                if type(list[i]) == "table" then items[#items + 1] = flatCopy(list[i]) end
+                if type(list[i]) == "table" and made[list[i]] ~= false then items[#items + 1] = effectCopy(name, list[i]) end
             end
         end
         sp[name] = items
@@ -415,6 +520,40 @@ end
 
 local H = nil -- host battle state
 local C = nil -- client view state
+
+-- The game's addParticle, wrapped (mnb_coop_main.lua): while the host sends a battle, it notes
+-- which new particles are trail drops and which are looks, by the kind they were made as (the
+-- particle's own `typez` can differ from it), with the fields addParticle gave it: what differs
+-- from those when the host sends it is what the game changed afterwards.
+function battle.wrapAddParticle(orig)
+    if type(orig) ~= "function" then return orig end
+    return function(particle, kind, x, y, r, ...)
+        orig(particle, kind, x, y, r, ...)
+        if battle.hostActive and type(particle) == "table" and type(kind) == "string" then
+            if TRAIL[kind] then
+                made[particle] = false
+            elseif seedable[kind] and type(x) == "number" and type(y) == "number" and not inParticleUpdate then
+                local start = {}
+                for k, v in pairs(particle) do
+                    local tv = type(v)
+                    if tv == "number" or tv == "string" or tv == "boolean" then start[k] = v end
+                end
+                made[particle] = { kind = kind, x = x, y = y, r = tonumber(r) or 0, start = start, round = particleRounds }
+            end
+        end
+    end
+end
+
+-- The game's particleUpdate and topParticleUpdate, wrapped (mnb_coop_main.lua): counted, see above.
+function battle.wrapParticleUpdate(orig)
+    if type(orig) ~= "function" then return orig end
+    return function(...)
+        inParticleUpdate = true
+        orig(...)
+        inParticleUpdate = false
+        particleRounds = particleRounds + 1
+    end
+end
 
 -- Sound distance. The game sets a sound's loudness from how far its source is from
 -- the camera (volumeScale gfx.lua:13, gunScale/stepScale/ambiantScale/exploScale
@@ -818,12 +957,39 @@ local function hostScanSpawns()
                 local el = list[i]
                 if type(el) == "table" and not seen[el] then
                     seen[el] = true
-                    local pend = H.pend[name]
-                    if not pend then
-                        pend = {}
-                        H.pend[name] = pend
+                    local mk = made[el]
+                    if mk == false then
+                        -- a trail drop: each machine drops its own
+                    elseif mk and PARTICLES[name] and mk.round == particleRounds then
+                        -- a look: its seed, and what the game changed on it since it made it
+                        H.seeds = H.seeds or {}
+                        local s = H.seeds[name]
+                        if not s then
+                            s = {}
+                            H.seeds[name] = s
+                        end
+                        if #s < 400 then
+                            local seed = { mk.kind, floor(mk.x + 0.5), floor(mk.y + 0.5), q(mk.r) }
+                            local changed
+                            for k, v in pairs(el) do
+                                local tv = type(v)
+                                if type(k) == "string" and not PARTICLE_HOST[k] and mk.start[k] ~= v
+                                    and (tv == "number" or tv == "string" or tv == "boolean") then
+                                    changed = changed or {}
+                                    changed[k] = tv == "number" and q(v) or v
+                                end
+                            end
+                            seed[5] = changed
+                            s[#s + 1] = seed
+                        end
+                    else
+                        local pend = H.pend[name]
+                        if not pend then
+                            pend = {}
+                            H.pend[name] = pend
+                        end
+                        if #pend < 400 then pend[#pend + 1] = effectCopy(name, el) end
                     end
-                    if #pend < 400 then pend[#pend + 1] = flatCopy(el) end
                 end
             end
         end
@@ -882,7 +1048,9 @@ end
 
 local function hostStart()
     H = { st = newCaptureState(), pend = {}, snd = {}, acc = 0, seq = 0, joiners = {}, imgSent = {}, gSent = {},
-        sentAt = {}, lag = {} }
+        sentAt = {}, lag = {}, startAt = love.timer.getTime(), motionAcc = 0 }
+    H.st.packets = true
+    motion.hostStart()
     battle.hostActive = true
     if battle.soundHooked then scanSourceNames() end
     markSpawnsSeen()
@@ -898,6 +1066,7 @@ end
 local function hostStop()
     if not H then return end
     H = nil
+    motion.hostStop()
     battle.hostActive = false
     net.broadcastRaw(codec.encode({ t = "bend" }), 1)
     log("battle sync stopped")
@@ -1047,6 +1216,8 @@ function battle.onClientMessage(seat, msg)
     end
     if msg.t ~= "lag" then return false end
     if not H then return true end
+    H.deaf = H.deaf or {} -- whose connection lets no loose packets through
+    H.deaf[seat] = msg.m == 0 and love.timer.getTime() - (H.startAt or 0) > 5 or nil
     local n = tonumber(msg.n)
     if not n or n ~= math.floor(n) or n > H.seq or n <= H.seq - SENT_KEEP then return true end
     local e = H.sentAt[n % SENT_KEEP]
@@ -1115,7 +1286,10 @@ local function hostTick()
     msg.t, msg.n = "snap", H.seq
     msg.ht = love.timer.getTime() -- host clock: teammates play the updates back on this schedule
     msg.img = imageGlobals(H.imgSent, false)
-    msg.view = viewState()
+    -- what the host's screen shows: when it changes, and twice a second
+    local view = viewState()
+    local known = view.gs .. "," .. view.page .. "," .. view.pz .. "," .. tostring(view.rs)
+    if known ~= H.viewSent or msg.ht - (H.viewAt or 0) > 0.5 then msg.view, H.viewSent, H.viewAt = view, known, msg.ht end
     msg.fx = hostFxMessage()
     -- once a second, the battle's fingerprint as of this update: a teammate whose copy doesn't
     -- match it resyncs by itself (battle.checkFingerprint)
@@ -1127,6 +1301,10 @@ local function hostTick()
     if next(H.pend) then
         msg.sp = H.pend
         H.pend = {}
+    end
+    if H.seeds and next(H.seeds) then
+        msg.ps = H.seeds
+        H.seeds = {}
     end
     if #H.snd > 0 then
         msg.snd = H.snd
@@ -1169,6 +1347,22 @@ function battle.hostUpdate(dt)
     hostScanSpawns()
     hostLatchFx()
     H.acc = H.acc + dt
+    -- everyone's places, in packets of their own: 30 a second, 20 while the updates are slowed
+    -- down for somebody whose line is full
+    H.motionAcc = (H.motionAcc or 0) + dt
+    local every = 1 / (battle.currentRate() < 30 and 20 or 30)
+    if H.motionAcc >= every then
+        H.motionAcc = math.min(H.motionAcc - every, every)
+        for seat in pairs(H.deaf or {}) do if not net.seats[seat] then H.deaf[seat] = nil end end
+        H.st.packets = next(H.deaf or {}) == nil
+        if inBattle then
+            local now = love.timer.getTime()
+            for _, d in ipairs(motion.pack(player, keyOf, now, 1 / every)) do
+                net.broadcastLoose(codec.encode({ t = "mv", ht = now, d = d }))
+            end
+            net.flush()
+        end
+    end
     updateRate(love.timer.getTime())
     local interval = 1 / battle.currentRate() -- (config.lua, maybe lowered; at most one per frame)
     if H.acc >= interval then
@@ -1228,6 +1422,10 @@ local function applyList(k, ld)
                 st.byKey[key] = el
                 applyDelta(el, ed)
             elseif smooth then
+                -- his place: shown with the ones from the packets (coop_motion.lua)
+                if (ed.x or ed.y or ed.rotation) and motion.fromUpdate(key, C.lastPlayed, el, ed) then
+                    ed.x, ed.y, ed.rotation = nil, nil, nil
+                end
                 local it = C.interp[el]
                 local from
                 for f, v in pairs(ed) do
@@ -1303,6 +1501,40 @@ local function applyList(k, ld)
     end
 end
 
+-- client: the host's seeds, made here with the game's own addParticle, then what the host's game
+-- changed on them put on top (only looks: the kind comes from the line)
+local function throwSeeds(ps)
+    local add = rawget(_G, "addParticle")
+    if type(add) ~= "function" then return end
+    for name, s in pairs(ps) do
+        if PARTICLES[name] and type(s) == "table" then
+            local list = player[name]
+            if type(list) ~= "table" then
+                list = {}
+                player[name] = list
+            end
+            for _, seed in ipairs(s) do
+                if type(seed) ~= "table" then seed = {} end
+                local kind, x, y, r = seed[1], tonumber(seed[2]), tonumber(seed[3]), tonumber(seed[4])
+                if type(kind) == "string" and seedable[kind] and x and y and r then
+                    local p = {}
+                    if pcall(add, p, kind, x, y, r) then
+                        if type(seed[5]) == "table" then
+                            for k, v in pairs(seed[5]) do
+                                local tv = type(v)
+                                if type(k) == "string" and (tv == "number" or tv == "string" or tv == "boolean") then p[k] = v end
+                            end
+                        end
+                        if type(p.x) == "number" and type(p.y) == "number" then list[#list + 1] = p end
+                    end
+                end
+            end
+            local extra = #list - SPAWN_CAP
+            if extra > 0 then for _ = 1, extra do table.remove(list, 1) end end
+        end
+    end
+end
+
 local function applySnap(msg)
     if type(msg.lr) == "table" then
         for _, k in ipairs(msg.lr) do
@@ -1324,12 +1556,18 @@ local function applySnap(msg)
                     list = {}
                     player[name] = list
                 end
-                for _, it in ipairs(items) do list[#list + 1] = it end
+                for _, it in ipairs(items) do
+                    if PARTICLES[name] then
+                        for k, v in pairs(PARTICLE_START) do if it[k] == nil then it[k] = v end end
+                    end
+                    if not motion.knownDot(it) then list[#list + 1] = it end -- (the mark of an order is there already)
+                end
                 local extra = #list - SPAWN_CAP
                 if extra > 0 then for _ = 1, extra do table.remove(list, 1) end end
             end
         end
     end
+    if type(msg.ps) == "table" then throwSeeds(msg.ps) end
     if type(msg.snd) == "table" then clientPlaySounds(msg.snd) end
     if type(msg.img) == "table" then applyImageGlobals(msg.img) end
     if type(msg.g) == "table" then applyDebriefGlobals(msg.g) end
@@ -1356,6 +1594,7 @@ local function startView(msg)
     m.gameState = 0
     player = m
     C.lists, C.interp = {}, setmetatable({}, { __mode = "k" })
+    motion.clientReset()
     C.lastAt, C.interval = love.timer.getTime(), 0.05
     C.queue, C.offset, C.spread, C.sendGap, C.lastHt, C.creptAt = {}, nil, nil, nil, nil, nil -- (playout buffer)
     C.pclock, C.lastPlayed, C.playedAt, C.behind = nil, nil, nil, nil
@@ -1431,6 +1670,8 @@ function battle.onHostMessage(msg)
         if not C then return end
         if type(msg.n) == "number" then C.lastN = msg.n end -- reported back: the automatic rate
         battle.queueSnap(msg)
+    elseif msg.t == "mv" then
+        if C then motion.onPacket(msg) end
     elseif msg.t == "bend" then
         battle.playSnaps(true) -- what's still waiting comes first (the mission-end page, say)
         if battle.inDebrief() then
@@ -1498,7 +1739,24 @@ local function steerLobbed(p, dt)
     end
 end
 
-local function moveParticles(list, dt)
+-- a drop behind something flying, as the game does it (particlesSystem.lua:6541-6549 and
+-- 6600-6608: a 1 in 4 chance, twice a frame; drifting with the landing boat). The host never
+-- sends these (TRAIL above): each machine drops its own.
+local function dropTrail(list, p, drift)
+    local kind = p.trail
+    if not TRAIL[kind] or love.math.random(1, 100) >= 25 then return end
+    local add = rawget(_G, "addParticle")
+    if type(add) ~= "function" then return end
+    local d = {}
+    local R = love.math.random
+    if not pcall(add, d, kind, p.x + 3 - R(1, 6), p.y + 3 - R(1, 6), tonumber(p.innerRotation) or 0) then return end
+    if type(d.x) ~= "number" or type(d.y) ~= "number" then return end
+    if player.landed == 0 then d.drift = drift end
+    list[#list + 1] = d
+end
+
+-- trails: this is player.particles (the game drops trails only there)
+local function moveParticles(list, dt, trails)
     if type(list) ~= "table" then return end
     local step = dt * 60
     for i = #list, 1, -1 do
@@ -1513,14 +1771,19 @@ local function moveParticles(list, dt)
             p.innerRotation = (tonumber(p.innerRotation) or 0) + (tonumber(p.spin) or 0) * step
             p.x = p.x + (tonumber(p.drift) or 0)
             local vel, drag = tonumber(p.velocity) or 0, tonumber(p.drag) or 0
+            if trails and vel > 0 and drag > 0 and dt > 0 then dropTrail(list, p, -8) end
             if drag > 0 and vel > 0 then
                 vel = vel - drag * step
                 if vel < 0 then
                     vel = 0
                     p.spin = 0
+                    -- a round that lands becomes loot on the ground: the host's ground list brings
+                    -- it (replaceTicle, urb_engine.lua:46866); it lay there twice before
+                    if (tonumber(p.replaceable) or 0) == 1 then life = -1 end
                 end
                 p.velocity = vel
             end
+            if trails and vel > 0 and dt > 0 then dropTrail(list, p, -4) end
             local fade = tonumber(p.fade) or 0
             if fade > 0 then p.alpha = (tonumber(p.alpha) or 0) - fade * step end
             local expand, shrink = tonumber(p.expand) or 0, tonumber(p.shrink) or 0
@@ -1771,7 +2034,7 @@ function battle.clientUpdate(dt)
     -- which update I'm on, a few times a second: the host lowers its rate if I fall behind
     if C.lastN and now - (C.lagSentAt or 0) >= battle.LAG_REPORT then
         C.lagSentAt = now
-        pcall(net.sendToHost, { t = "lag", n = C.lastN })
+        pcall(net.sendToHost, { t = "lag", n = C.lastN, m = motion.alive() and 1 or 0 })
     end
     for el, it in pairs(C.interp) do
         local a = math.min(1, (now - it.t0) / C.interval)
@@ -1786,13 +2049,26 @@ function battle.clientUpdate(dt)
         end
         if a >= 1 then C.interp[el] = nil end
     end
+    if not C.hostPaused then
+        motion.update(dt, function(key)
+            for k in pairs(INTERP) do
+                local l = C.lists[k]
+                if l and l.byKey[key] then return l.byKey[key] end
+            end
+        end)
+        -- a German who slips out of sight fades by his `flagged` (holdTimer): counted down here
+        for _, t in ipairs(player.deployedTroops or {}) do
+            local f = t.flagged
+            if type(f) == "number" and f > 0 then t.flagged = math.max(0.01, f - dt) end
+        end
+    end
     safeCall(textCueUpdate, dt)
     safeCall(uiCueUpdate, dt)
     safeCall(iconCueUpdate, dt)
     safeCall(tipCueUpdate, dt)
     safeCall(buildingsUpdate, dt)
     safeCall(updateLight, dt)
-    moveParticles(player.particles, dt)
+    moveParticles(player.particles, dt, true)
     moveParticles(player.topParticles, dt)
     moveCircles(player.waterCircles, dt)
     moveCircles(player.mineCircles, dt)
@@ -2158,6 +2434,7 @@ battle._test = {
     scanSourceNames = scanSourceNames,
     updateRate = function(now) return updateRate(now) end,
     moveParticles = moveParticles,
+    scanSpawns = function() return hostScanSpawns() end,
 }
 
 return battle

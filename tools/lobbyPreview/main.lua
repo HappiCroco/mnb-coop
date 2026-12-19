@@ -1,6 +1,7 @@
--- The Multiplayer page drawn with the game's own fonts and pictures, to look at its layout
--- without the game:  lovec tools/lobbyPreview
--- Writes lobby_host.png (hosting, Germans picked), lobby_teammate.png and lobby_room.png here.
+-- The co-op screens drawn with the game's own fonts and pictures, to look at them without the
+-- game:  lovec tools/lobbyPreview
+-- Writes one png per screen here (lobby_*, front_*, room_*, header_*). COOP_ZONES=1 outlines
+-- every button's hit zone.
 -- Needs <workspace>/vanilla-src and, for the side switch, ../german-side.
 local HERE = love.filesystem.getSource():gsub("[/\\]+$", "")
 local MOD = HERE .. "/../.."
@@ -14,55 +15,195 @@ local function data(path)
 end
 local function image(path) return love.graphics.newImage(data(path)) end
 
+local mouse = { -10, -10 }
+love.mouse.getPosition = function() return mouse[1], mouse[2] end
+
+local SPECS = { "medic", "gunner", "rifle", "", "sniper", "scout" }
+local GUNS = { "m1", "bar", "tommy", "m1", "springfield", "m1" }
+local NAMES = { "H. Marks", "Q. Kriebel", "Y. Cusumano", "V. Mitchell", "J. Koscelnak", "P. Saladuchin" }
+local LEVELS = { 8, 5, 3, 2, 6, 1 }
+
 function love.load()
-    for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_campaign", "coop_lobby" }) do
+    love.filesystem.remove("saveMNBclassic.lua")
+    for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_map", "coop_ui", "coop_campaign", "coop_lobby" }) do
         package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
     end
     package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
-    nonoFont = love.graphics.newFont(data("fonts/impact.ttf"), 15)
-    cardFont = love.graphics.newFont(data("fonts/impact.ttf"), 18)
-    bigFont = love.graphics.newFont(data("fonts/impact.ttf"), 25)
+    for name, size in pairs({ daFont = 12, nonoFont = 15, cardFont = 18, bigFont = 25, biggerFont = 35 }) do
+        _G[name] = love.graphics.newFont(data("fonts/impact.ttf"), size)
+    end
     for _, n in ipairs({ "squadIcon1", "profileIcon1", "campaingIcon1", "classicIcon1", "optionsIcon1" }) do _G[n] = image("ui/" .. n .. ".png") end
+    for z = 1, 19 do if z ~= 17 then _G["briefing_" .. z] = image("ui/briefing_" .. z .. ".png") end end
+    for z = 1, 74 do _G["cond" .. z] = image("ui/cond" .. z .. ".png") end
+    for _, s in ipairs({ "medic", "gunner", "rifle", "", "sniper", "scout" }) do _G["spec_" .. s] = image("sprites/spec_" .. s .. ".png") end
+    for _, s in ipairs(GUNS) do _G["side_" .. s] = true end
+    faceBase = image("sprites/faceBase.png")
+    for _, part in ipairs({ "eyes", "nose", "mouth", "hair" }) do
+        for n = 1, 10 do _G["face_" .. part .. n] = image("sprites/face_" .. part .. n .. ".png") end
+    end
     titlePic = image("ui/title.png")
+    -- the game's texts (names of battle conditions, intel)
+    local f = assert(io.open(VANILLA .. "/includes/localisation.lua", "rb"))
+    local text = f:read("*a")
+    f:close()
+    for line in text:gmatch("[^\r\n]+") do
+        if line:match("^ui_brief_") or line:match("^condition") then
+            local chunk = loadstring(line)
+            if chunk then pcall(chunk) end
+        end
+    end
     randNbr = function(n) return love.math.random(1, n) end
+    rankTell = function() return "Captain" end
+    mnb2RankTell = function() return "Colonel" end
     isMNB2Rib = function() return false end
     menu_classicButton, op_resetClassicButton = function() end, function() end
-    buttons, Button = {}, { new = function() return {} end }
-    player = { gameType = 0, gameState = 1, gsWantSide = "german", ribs = {} }
+    menu_careerButton, menu_squadButton = function() menuPage = 2 end, function() menuPage = 3 end
+    menu_goButton = function() end
+    local k = 0
+    createAlliedSoldier = function(d)
+        k = k % 6 + 1
+        d.faction, d.playerControlled, d.npc, d.dead, d.health = "allied", 1, 0, 0, 100
+        d.name, d.level, d.spec, d.weapon, d.xp = NAMES[k], LEVELS[k], SPECS[k], { tag = GUNS[k] }, LEVELS[k] * 10
+        d.eyes, d.nose, d.mouth, d.hair = k, k + 1, k + 2, 10 - k
+    end
+    assignNextPerk = function() end
+    newProfile = function()
+        local p = player
+        p.gainz, p.dayz, p.gameType, p.deployedTroops, p.ribs = 1, 1, 0, {}, {}
+        p.bc = { { id = 4 }, { id = 31 }, { id = 26 } }
+        for i = 1, 6 do p.deployedTroops[i] = {} createAlliedSoldier(p.deployedTroops[i]) end
+    end
+    updateProfile = function() end
+    Button = { new = function(x, y, w, h, label, _, _, tip) return { X = x, Y = y, width = w, height = h, label = label, mouseOverText = tip or "" } end }
+    player = { gameType = 0, gameState = 1, gsWantSide = "german", ribs = {}, eyes = 3, nose = 2, mouth = 5, hair = 4, rank = 6 }
     uiFade = 255
     assert(loadfile(MOD .. "/../german-side/script_side.lua"))()
     germanSide.menuSide = "german"
 
     local net = require("includes/mods/mnb_coop/coop_net")
     local lobby = require("includes/mods/mnb_coop/coop_lobby")
-    local profile = require("includes/mods/mnb_coop/coop_profile")
-    profile.drawFace = function(_, x, y, s) love.graphics.setColor(0.3, 0.3, 0.3) love.graphics.rectangle("fill", x, y, s, s) end
-    mnbCoop = { lobby = lobby }
-    local function shot(name, page)
-        menuPage = page
+    local campaign = require("includes/mods/mnb_coop/coop_campaign")
+    local ops = require("includes/mods/mnb_coop/coop_operations")
+    mnbCoop = { lobby = lobby, campaign = campaign }
+    lobby.steam = { ok = true }
+    for _, get in ipairs({ "getPage", "getHubPage", "getRoomPage" }) do lobby[get]() end
+
+    local function shot(name, under)
         local canvas = love.graphics.newCanvas(1280, 720)
-        love.graphics.setCanvas(canvas)
-        love.graphics.clear(0.13, 0.13, 0.13)
+        love.graphics.setCanvas({ canvas, stencil = true })
+        love.graphics.clear(0, 0, 0)
         -- what the game draws on every menu page (drawFiles.lua:2555)
         love.graphics.setColor(1, 1, 1, 1)
         love.graphics.draw(titlePic, 500, 10)
         love.graphics.setColor(love.math.colorFromBytes(101, 24, 24))
         love.graphics.line(25, 160, 1255, 160)
         love.graphics.line(25, 675, 1255, 675)
+        if under then under() end
+        buttons, mouseOverText = {}, ""
+        lobby.registerButtons()
+        for _, b in ipairs(buttons) do
+            if mouse[1] > b.X and mouse[1] < b.X + b.width and mouse[2] > b.Y and mouse[2] < b.Y + b.height then
+                mouseOverText = b.mouseOverText
+                break
+            end
+        end
         lobby.draw()
+        if os.getenv("COOP_ZONES") then
+            love.graphics.setColor(0, 1, 1, 0.5)
+            for _, b in ipairs(buttons) do love.graphics.rectangle("line", b.X, b.Y, b.width, b.height) end
+        end
         love.graphics.setCanvas()
-        local f = assert(io.open(HERE .. "/" .. name .. ".png", "wb"))
-        f:write(canvas:newImageData():encode("png"):getString())
-        f:close()
+        local out = assert(io.open(HERE .. "/" .. name .. ".png", "wb"))
+        out:write(canvas:newImageData():encode("png"):getString())
+        out:close()
         print("wrote " .. name .. ".png")
     end
-    net.seats = { { name = "Host", where = "lobby" }, { name = "Ann", where = "lobby", ready = true }, { name = "Bob", where = "lobby" } }
+    local show = { kind = "campaign", n = 6 }
+    playerRank6 = image("ui/command_6.png")
+    local function party(n)
+        local s = { { name = "HappiCroco", where = "lobby", show = show, face = { eyes = 3, nose = 2, mouth = 5, hair = 4 } },
+            { name = "Ann with a long name", where = "campaign", ready = true, ping = 48, show = show, face = { eyes = 1, nose = 4, mouth = 2, hair = 7 } },
+            { name = "Bob", where = "lobby", ping = 151, show = show, face = { eyes = 8, nose = 3, mouth = 1, hair = 2 } } }
+        for i = n + 1, 3 do s[i] = nil end
+        return s
+    end
+
+    -- the lobby: alone, hosting, as a teammate
+    menuPage = lobby.getPage()
+    shot("lobby_offline")
+    net.seats = party(2)
+    net.role, net.mySeat, net.status, net.joinCode = "host", 1, "Hosting through Steam and on UDP port 47913", "AB12C"
+    shot("lobby_host")
+    net.seats = party(3)
+    net.role, net.mySeat, net.side, net.joinCode, net.status = "client", 2, "us", nil, "Connected"
+    shot("lobby_teammate")
+    -- Ann is the game host: the server host's lobby, hers
+    net.leader = 2
+    shot("lobby_gamehost")
+    net.role, net.mySeat, net.joinCode, net.status = "host", 1, "AB12C", "Hosting through Steam and on UDP port 47913"
+    shot("lobby_serverhost")
+    net.leader = 1
+
+    -- the map: a new war, one half way, a battle under way
     net.role, net.mySeat, net.status, net.joinCode = "host", 1, "Hosting", "AB12C"
-    shot("lobby_host", lobby.getPage())
-    lobby.room = { title = "CO-OP CLASSIC" }
-    shot("lobby_room", lobby.getRoomPage())
+    net.seats = party(2)
+    coopCampaignButton()
+    shot("front_new")
+    local p = campaign.profile
+    p.skill = { { id = 10, rarity = 3, use = 1, timer = 0 } }
+    for i = 1, 9 do for _ = 1, 3 do ops.record(p, i, i % 4 + 1) end end
+    ops.record(p, 10, 2)
+    coopCampaignButton()
+    lobby.diffPick = 3
+    shot("front_westwall")
+    lobby.diffPick = 5
+    shot("front_master")
+    lobby.diffPick = 3
+    for _, v in ipairs({ { 1, 3 }, { 2, 8 }, { 4, 13 }, { 5, 17 } }) do
+        lobby.area, lobby.sector, lobby.view = v[1], v[2], nil
+        if v[1] == 1 then mouse = { 1010, 440 } end
+        shot("front_area" .. v[1])
+        mouse = { -10, -10 }
+    end
+
+    -- the ready room: the host, a teammate, all three
+    campaign.friendRosters[2] = { steamId = nil, soldiers = {} }
+    for i = 1, 3 do campaign.friendRosters[2].soldiers[i] = { pos = campaign.PRIORITY[i], soldier = campaign.copyData(p.deployedTroops[7 - i], 0) } end
+    lobby.openRoom(10, 3)
+    net.seats[2].ready = true
+    lobby.updateRoom()
+    lobby.pick = 2
+    shot("room_host")
+    lobby.pick = nil
+    net.seats = party(3)
+    campaign.friendRosters[3] = campaign.friendRosters[2]
+    lobby.squadsAt = nil
+    lobby.updateRoom()
+    net.seats[3].ready = false
+    shot("room_three")
+    net.op, net.squads = lobby.room.op, lobby.squads
     lobby.room = nil
-    net.role, net.mySeat, net.side = "client", 2, "us"
-    shot("lobby_teammate", lobby.getPage())
+    net.role, net.mySeat, net.stage = "client", 2, "CAMPAIGN"
+    shot("room_teammate")
+    net.leader = 2
+    shot("room_gamehost")
+    net.leader, net.role, net.mySeat, net.op = 1, "host", 1, nil
+    lobby.room = { title = "CO-OP CLASSIC" }
+    shot("room_classic")
+    lobby.room = nil
+
+    -- a battle under way
+    p.coopMission, p.ui_gameStarted, p.coopOp = { seats = {}, share = 3 }, 1, { sector = 10, diff = 3 }
+    menuPage = lobby.getHubPage()
+    coopCampaignButton()
+    shot("front_underway")
+    p.coopMission, p.ui_gameStarted = nil, 0
+
+    -- our header over one of the game's screens
+    coopSquadButton()
+    shot("header_squad", function()
+        love.graphics.setColor(1, 1, 1, 0.47)
+        for c = 0, 2 do for r = 0, 1 do love.graphics.rectangle("fill", 50 + c * 225, 185 + r * 245, 200, 220) end end
+    end)
     love.event.quit()
 end

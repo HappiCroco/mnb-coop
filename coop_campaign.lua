@@ -25,15 +25,23 @@
 --   the host builds the mission squad from everyone's (arrangeSquad);
 --   after the mission the host sends each player their soldiers back ("results"),
 --   and soldiers who stayed home get half the average XP the fielded ones gained.
--- A player who leaves mid-mission: their soldiers become NPCs holding position and
--- nothing that happens to them counts (no results are sent back).
+-- A soldier who falls is gone for good, whoever's he is and however the mission ends (1.6.0):
+-- the host tells his player the moment he dies ("kia"), and his place on the roster goes to a
+-- recruit. Every soldier has a coopUid; what comes back from a mission is matched by it, never by
+-- the place on the roster alone.
+-- A player who leaves mid-mission: their soldiers pull out, and nothing that happens to the
+-- living ones counts (no results are sent back).
 -- =============================================================================
 local campaign = {}
 local store = require("includes/mods/mnb_coop/coop_store")
+local ops = require("includes/mods/mnb_coop/coop_operations") -- sectors and difficulties
 
 campaign.store = store
 campaign.active = false
 campaign.profile = nil -- the co-op profile table while active (even while `player` is a battle mirror)
+-- While a teammate's campaign is played on this machine (THE GAME HOST, further down): who he is
+-- { id, name }, and this player's own co-op profile, which waits here.
+campaign.guest, campaign.own = nil, nil
 -- co-op Classic's own profile (section further down); its redirect shares the machinery below
 campaign.classic = { active = false }
 
@@ -50,7 +58,10 @@ end
 -- The co-op save the game's `path` means right now, or nil (then it is the file itself).
 local function partFor(path)
     if not (campaign.active or campaign.classic.active) or type(path) ~= "string" then return nil end
-    return REDIRECT[path]
+    local part = REDIRECT[path]
+    -- (a teammate's campaign being played here: never into this player's own save)
+    if campaign.guest and (part == "campaign" or part == "backup") then return "guest" end
+    return part
 end
 
 -- QuarterMaster tells mods (QM.Events) about the game's saves from its own load and write;
@@ -157,9 +168,9 @@ function campaign.hasSave()
     return store.has("campaign")
 end
 
-local function writeSaveFile(p)
+local function writeSaveFile(p, part)
     local data = serialize(p)
-    if data then store.set("campaign", data) end
+    if data then store.set(part or "campaign", data) end
 end
 
 -- The co-op profile from disk, or a brand-new one with fresh rookies (the game's
@@ -184,7 +195,14 @@ function campaign.loadProfile(base)
     end)
     if type(updated) == "table" then p = updated end
     p.coopCampaign = 1
-    campaign.normalize(p)
+    campaign.mendMemorial(p)
+    -- A save with a mission still open keeps its squad as it is: the first six are everyone's,
+    -- not this player's roster. (Before 1.6 they became the host's here, teammates' soldiers
+    -- and all, and his own who had stayed home were gone.)
+    if type(p.coopMission) ~= "table" then
+        campaign.normalize(p)
+        campaign.replaceFallen(p)
+    end
     return p, fresh
 end
 
@@ -203,6 +221,9 @@ function campaign.enter()
     copySettings(realPlayer, p)
     p.gameState = 1
     campaign.page = 1
+    -- the game was closed on the mission report: that mission is over, its soldiers go home
+    if type(p.coopMission) == "table" and not campaign.underWay(p) then campaign.settleMission() end
+    ops.rollMissing(p) -- each difficulty's battle conditions, saved now: reopening doesn't change them
     campaign.save()
     print("[mnb_coop] co-op profile " .. (fresh and "started" or "opened") .. ", day " .. tostring(p.dayz))
     return true
@@ -220,21 +241,22 @@ end
 function campaign.save()
     campaign.track()
     if not campaign.active or type(campaign.profile) ~= "table" then return end
-    writeSaveFile(campaign.profile)
+    writeSaveFile(campaign.profile, campaign.guest and "guest" or nil)
 end
 
--- Runs fn(profile) on this player's co-op profile, open or not, and saves it.
+-- Runs fn(profile) on this player's OWN co-op profile, open or not, and saves it.
 function campaign.withProfile(fn)
     campaign.track()
-    local p = campaign.active and campaign.profile or campaign.loadProfile(player)
+    local p = campaign.own or campaign.active and campaign.profile or campaign.loadProfile(player)
     if type(p) ~= "table" then return end
     asPlayer(p, fn, p)
-    if campaign.active then campaign.save() else writeSaveFile(p) end
+    if campaign.active and not campaign.own then campaign.save() else writeSaveFile(p) end
 end
 
 -- Leave co-op: save it and give the real profile back.
 function campaign.exit()
     if not campaign.active then return end
+    campaign.closeGuest()
     campaign.track()
     campaign.setPage(1)
     campaign.save()
@@ -263,19 +285,21 @@ end
 function campaign.update()
     campaign.classic.update()
     campaign.track()
-    -- results that arrived while watching the battle: apply once back in the menus
-    if campaign.pendingResults and not (mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing) then
-        campaign.applyPendingResults()
-    end
+    campaign.watchRoster() -- a teammate's soldiers changed: the host needs to know
     if #campaign.pendingCareer > 0 and not (mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing) then
         campaign.applyPendingCareer()
     end
     if not campaign.active then return end
+    -- a teammate's campaign was played here and its battle and report are over: back to our own
+    local battle = mnbCoop and mnbCoop.battle
+    if campaign.guest and player.gameState ~= 0 and (tonumber(menuPage) or 0) ~= 0 and not (battle and battle.DEBRIEF_PAGES[menuPage]) then
+        campaign.closeGuest()
+    end
     if not campaign.onSquadPage() then campaign.setPage(1) end
     -- no main menu while co-op is open: every "back to the main menu" lands on the co-op page,
     -- or on the lobby when Career or Squad was opened from there
     local lobby = mnbCoop and mnbCoop.lobby
-    if menuPage == 1 and lobby then menuPage = (lobby.backPage or lobby.getHubPage)() end
+    if menuPage == 1 and lobby then menuPage = lobby.backPage() end
 end
 
 -- The game saves on quit; with the redirect on, that save lands in the co-op files.
@@ -524,6 +548,47 @@ local function isAlive(t)
     return type(t) == "table" and (tonumber(t.health) or 0) > 0 and (tonumber(t.dead) or 0) == 0
 end
 
+campaign.isAlive = isAlive
+
+-- The memorial (player.cimetery) of profile p: this soldier, once. The game writes the day
+-- and the place itself when he dies in its battle (urb_engine.lua:42220).
+local function bury(p, s, day, place)
+    p.cimetery = type(p.cimetery) == "table" and p.cimetery or {}
+    for _, g in ipairs(p.cimetery) do
+        if g == s or (s.coopUid and type(g) == "table" and g.coopUid == s.coopUid) then return end
+    end
+    s.dead, s.health = 1, math.min(0, tonumber(s.health) or 0)
+    s.dateOfDeath = tonumber(s.dateOfDeath) or tonumber(day) or tonumber(p.dayz) or 1
+    s.locationOfDeath = type(s.locationOfDeath) == "string" and s.locationOfDeath or place or "the front"
+    p.cimetery[#p.cimetery + 1] = s
+end
+
+-- Headstones without a day or a place: the memorial's mouse-over joins them into a text and
+-- would stop the game (urb_engine.lua:8625). Teammates' dead were buried without one before 1.6.
+function campaign.mendMemorial(p)
+    if type(p.cimetery) ~= "table" then return end
+    for _, s in ipairs(p.cimetery) do
+        if type(s) == "table" then
+            s.dateOfDeath = tonumber(s.dateOfDeath) or 1
+            if type(s.locationOfDeath) ~= "string" then s.locationOfDeath = "the front" end
+        end
+    end
+end
+
+-- The dead on the roster go to the memorial and a recruit takes each one's place. Returns their names.
+function campaign.replaceFallen(p)
+    local lost = {}
+    for i = 1, 6 do
+        local s = p.deployedTroops[i]
+        if type(s) == "table" and not isAlive(s) then
+            lost[#lost + 1] = tostring(s.name or "?")
+            bury(p, s)
+            p.deployedTroops[i] = asPlayer(p, newSoldier)
+        end
+    end
+    return lost
+end
+
 -- fields only a mission uses; a soldier going home or abroad loses them
 local BATTLE_TAGS = { "coopSeat", "coopOwner", "coopXpBefore", "coopNew", "coopNpc", "coopCapNoted", "selected" }
 local function untag(s)
@@ -671,6 +736,28 @@ function campaign.normalize(p)
 end
 
 -- ---------------------------------------------------------------- host: missions
+-- In a saved battle, slot seat 1 means the soldiers of the save's owner: this player. In a
+-- teammate's campaign played here (campaign.guest) nobody's are: every seat is a guest's.
+local function isOwnersSeat(seat) return seat == 1 and not campaign.guest end
+
+-- A message for the player in `seat`. In a teammate's campaign the player of this machine gets the
+-- same ones as everybody else, without the network.
+local function tell(seat, msg)
+    if seat == 1 and campaign.guest then return campaign.onHostMessage(msg) end
+    net.sendTo(seat, msg)
+end
+
+-- What a host says about this player's soldiers and career. True if it was one of those.
+function campaign.onHostMessage(msg)
+    if msg.t == "results" then campaign.applyResults(msg) -- my soldiers, when the mission ends
+    elseif msg.t == "kia" then campaign.onFallen(msg) -- one of them died in the battle
+    elseif msg.t == "front" then campaign.onFront(msg) -- a win: the sector on my map too
+    elseif msg.t == "career" then campaign.queueCareer(msg) -- my career XP from the battle
+    elseif msg.t == "campaign" then campaign.applyCampaign(msg) -- the battle was fought on my campaign
+    else return false end
+    return true
+end
+
 campaign.friendRosters = {} -- seat -> { steamId, soldiers = { {pos, soldier}, ... } }
 
 -- "roster" from a client: the soldiers they would bring, in their order
@@ -685,10 +772,37 @@ function campaign.onClientMessage(seat, msg)
             list[#list + 1] = { pos = math.floor(pos), soldier = sanitize(e.soldier) }
         end
     end
-    campaign.friendRosters[seat] = { steamId = net.seats[seat] and net.seats[seat].steamId, soldiers = list }
+    campaign.friendRosters[seat] = { steamId = net.seats[seat] and net.seats[seat].steamId, soldiers = list, finished = msg.finished == true }
     log("seat %d sent %d soldiers", seat, #list)
+    pcall(campaign.reseat) -- back in a battle that still has their soldiers: theirs to command again
     pcall(campaign.fillFreeSlots) -- joined during a mission: in as reinforcements, if a slot is free
     return true
+end
+
+-- Who in the lobby hasn't secured the whole map yet (names; a teammate whose roster isn't here
+-- yet counts). MASTER opens when nobody is left: the soldiers lost in it are lost for good, so nobody
+-- is taken there before they have seen the rest.
+function campaign.unfinished()
+    local out, p = {}, campaign.own or campaign.profile
+    if type(p) ~= "table" or not ops.finished(p) then
+        -- (with another game host it is him who reads this)
+        out[1] = net.role == "host" and net.leader ~= 1 and net.seats[1] and net.seats[1].name or "you"
+    end
+    if net.role == "host" then
+        for seat = 2, net.MAX_SEATS do
+            local s, fr = net.seats[seat], campaign.friendRosters[seat]
+            if s and not (fr and fr.finished and fr.steamId == s.steamId) then out[#out + 1] = s.name or ("player " .. seat) end
+        end
+    end
+    return out
+end
+
+-- Why a mission on difficulty d can't start for this lobby, or nil.
+function campaign.closedFor(d)
+    if not ops.diff(d).finished then return nil end
+    local who = campaign.unfinished()
+    if #who == 0 then return nil end
+    return "Opens when everyone here has secured all " .. #ops.SECTORS .. " sectors. Still to do it: " .. table.concat(who, ", ") .. "."
 end
 
 local function priorityIndex(pos)
@@ -705,11 +819,7 @@ function campaign.arrangeSquad()
     campaign.setPage(1)
     campaign.normalize(p)
     local troops = p.deployedTroops
-    -- a soldier who died stays on the roster until replaced: a recruit takes his
-    -- place now (the game does the same for the squad at mission start)
-    for i = 1, 6 do
-        if not isAlive(troops[i]) then troops[i] = asPlayer(p, newSoldier) end
-    end
+    campaign.replaceFallen(p) -- (settling did it already; a save from before 1.6 may still have some)
     local roster = {}
     for i = 1, 6 do roster[i] = table.remove(troops, 1) end
 
@@ -722,9 +832,11 @@ function campaign.arrangeSquad()
 
     local usedIds = {}
     for _, t in ipairs(troops) do if type(t) == "table" and t.id then usedIds[t.id] = true end end
-    local slots, slotSeats, slotPos, slotOwners = {}, {}, {}, {}
+    local slots, slotSeats, slotPos, slotOwners, slotUids, slotFirst = {}, {}, {}, {}, {}, {}
     local function add(s, seat, pos)
         s.coopSquad, s.coopSeat, s.coopPos = 1, seat, pos
+        if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
+        slotUids[#slotUids + 1], slotFirst[#slotFirst + 1] = s.coopUid, s.coopUid
         s.coopXpBefore = tonumber(s.xp) or 0
         if not s.id or usedIds[s.id] then s.id = randNbr(9999999999) end
         usedIds[s.id] = true
@@ -735,21 +847,23 @@ function campaign.arrangeSquad()
         slotOwners[#slotOwners + 1] = sitting and (sitting.steamId or sitting.name) or nil
     end
 
-    -- the host's: the top of its roster; the rest stay home
-    local going = {}
-    for k = 1, share do
-        local pos = PRIORITY[k]
-        going[pos] = true
-        add(roster[pos], 1, pos)
+    -- the host's: the top of its roster; the rest stay home. (A teammate's campaign: the six in it are
+    -- stand-ins, and the host's own come the way everyone else's do, openGuest.)
+    local going, home = {}, {}
+    if not campaign.guest then
+        for k = 1, share do
+            local pos = PRIORITY[k]
+            going[pos] = true
+            add(roster[pos], 1, pos)
+        end
+        for pos = 1, 6 do if not going[pos] then home[pos] = roster[pos] end end
     end
-    local home = {}
-    for pos = 1, 6 do if not going[pos] then home[pos] = roster[pos] end end
 
     -- each teammate's: the top of the roster they sent
     local missionSeats = {}
     for _, seat in ipairs(seats) do
         missionSeats[seat] = net.seats[seat] and (net.seats[seat].steamId or net.seats[seat].name) or true
-        if seat ~= 1 then
+        if not isOwnersSeat(seat) then
             local fr = campaign.friendRosters[seat]
             local list = {}
             if fr and fr.steamId == (net.seats[seat] and net.seats[seat].steamId) then
@@ -778,37 +892,163 @@ function campaign.arrangeSquad()
     for i = #slots, 1, -1 do table.insert(troops, 1, slots[i]) end
     p.coopHome = home
     p.coopSlotSeats, p.coopSlotPos, p.coopSlotOwners = slotSeats, slotPos, slotOwners
+    p.coopSlotUids, p.coopSlotFirst = slotUids, slotFirst -- who stands in each slot now / who it was given to
     p.coopSquadTarget = #slots
-    -- the share stays fixed for the whole mission; gainz is the mission's own day for the
-    -- XP cap (postMissionAdmin moves gainz on before it gives the journal XP)
-    p.coopMission = { seats = missionSeats, share = share, gainz = tonumber(p.gainz) or 1 }
+    -- the share and the level cap stay fixed for the whole mission; fallen = the uids of the dead told about
+    p.coopMission = { seats = missionSeats, share = share, fallen = {},
+        cap = type(p.coopOp) == "table" and ops.diff(p.coopOp.diff).cap or nil }
     print(string.format("[mnb_coop] mission squad: %d soldiers, %d each for %d player(s)", #slots, share, #seats))
 end
 
--- After a mission (host): own soldiers back on the roster, teammates' soldiers sent
--- back to them. Runs when the host leaves the mission-end page (and, if the game
--- was closed there, before the next mission). Safe to call twice.
+-- ---------------------------------------------------------------- a battle under way
+-- A battle saved and left (BACK TO LOBBY, the game closed): the next start carries it on
+-- as it stands. Before 1.6 the squad was dealt out again then, and recruits stood in for
+-- everyone who had fallen in it.
+function campaign.underWay(p)
+    p = p or campaign.profile
+    return type(p) == "table" and type(p.coopMission) == "table" and (tonumber(p.ui_gameStarted) or 0) ~= 0
+end
+
+-- The seats of a battle's slots, for who sits where now (a slot belongs to a person). Seat 0:
+-- that person isn't here, and the host commands his soldiers (coop_squad.ownerOf).
+function campaign.reseat()
+    local p = campaign.profile
+    if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
+    local seats, owners = p.coopSlotSeats or {}, p.coopSlotOwners or {}
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        if seats[i] and not isOwnersSeat(seats[i]) and owners[i] then
+            local now = 0
+            for seat = campaign.guest and 1 or 2, net.MAX_SEATS do
+                local s = net.seats[seat]
+                if s and (s.steamId or s.name) == owners[i] then
+                    now = seat
+                    p.coopMission.seats = p.coopMission.seats or {}
+                    p.coopMission.seats[seat] = owners[i]
+                end
+            end
+            seats[i] = now
+        end
+    end
+    -- those who are here hear of everyone they lost while they were away (twice does no harm)
+    for seat = campaign.guest and 1 or 2, net.MAX_SEATS do
+        local s = net.seats[seat]
+        for _, f in ipairs(s and p.coopMission.lost or {}) do
+            if f.owner == (s.steamId or s.name) then campaign.tellFallen(seat, f.uid) end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- host: the fallen
+-- His body: the game puts the soldier itself on the memorial when he dies, also when it gives his
+-- slot to a replacement in the same moment (death, urb_engine.lua:42220-42249).
+local function bodyOf(p, uid)
+    for i = #(p.cimetery or {}), 1, -1 do
+        local g = p.cimetery[i]
+        if type(g) == "table" and g.coopUid == uid then return g end
+    end
+end
+
+-- The person a slot's soldiers belong to, if they are in this mission and here: their seat.
+local function seatHere(p, i)
+    local seat = (p.coopSlotSeats or {})[i]
+    if seat == 1 and campaign.guest then return 1 end -- (the player of this machine: always here)
+    if not seat or seat == 1 or net.role ~= "host" or not net.seats[seat] then return nil end
+    local want = p.coopMission.seats and p.coopMission.seats[seat]
+    local s = net.seats[seat]
+    return (want == nil or want == true or (s.steamId or s.name) == want) and seat or nil
+end
+
+local function plainSoldier(s)
+    local c = copyData(s, 0)
+    for _, tag in ipairs(BATTLE_TAGS) do c[tag] = nil end
+    return c
+end
+
+function campaign.tellFallen(seat, uid)
+    local p = campaign.profile
+    local body = bodyOf(p, uid)
+    tell(seat, { t = "kia", uid = uid, soldier = body and plainSoldier(body) or nil, day = p.dayz })
+end
+
+-- Every battle frame: a squad soldier who died is told to his player at once. It is final
+-- then: leaving, a crash or a lost mission doesn't bring him back.
+function campaign.watchCasualties()
+    local p = campaign.profile
+    if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" or type(p.coopSlotUids) ~= "table" then return end
+    local troops, uids, mission = p.deployedTroops, p.coopSlotUids, p.coopMission
+    mission.fallen = mission.fallen or {}
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t, uid = troops[i], uids[i]
+        if type(t) == "table" and t.coopNpc ~= 1 and t.faction == "allied" and uid then
+            local replaced = t.coopUid ~= uid
+            if (replaced or not isAlive(t)) and not mission.fallen[uid] then
+                mission.fallen[uid] = true
+                if not replaced then bury(p, t) end -- (the game did, unless another mod killed him)
+                local owner, seat = (p.coopSlotOwners or {})[i], seatHere(p, i)
+                if not isOwnersSeat((p.coopSlotSeats or {})[i]) and owner then
+                    mission.lost = mission.lost or {}
+                    mission.lost[#mission.lost + 1] = { uid = uid, owner = owner }
+                end
+                if seat then campaign.tellFallen(seat, uid) end
+                log("slot %d: %s fell", i, uid)
+            end
+            if replaced then -- the game's replacement: a soldier of his own from here on
+                if type(t.coopUid) ~= "string" then t.coopUid = newUid() end
+                uids[i] = t.coopUid
+                t.coopXpBefore = t.coopXpBefore or tonumber(t.xp) or 0
+            end
+        end
+    end
+end
+
+-- The moment a mission ends (and, at the latest, when it is settled): each teammate's
+-- soldiers as they came out of it, once. Before 1.6 this waited for the host to leave the
+-- mission report, and a host who closed the game there never sent it.
+function campaign.sendResults()
+    local p = campaign.profile
+    if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" or p.coopMission.sent then return end
+    campaign.watchCasualties()
+    p.coopMission.sent = true
+    local results, first = {}, p.coopSlotFirst or {}
+    for i = 1, math.min(tonumber(p.coopSquadTarget) or 6, #p.deployedTroops) do
+        local t, seat = p.deployedTroops[i], seatHere(p, i)
+        if seat and type(t) == "table" and t.coopNpc ~= 1 and t.faction == "allied" then
+            results[seat] = results[seat] or {}
+            results[seat][#results[seat] + 1] = { pos = (p.coopSlotPos or {})[i], first = first[i], soldier = plainSoldier(t) }
+        end
+    end
+    for seat, list in pairs(results) do
+        tell(seat, { t = "results", soldiers = list, day = p.dayz, cap = p.coopMission.cap })
+        -- our copy of their roster too, until the new one is here: nobody who fell goes out again
+        local roster = campaign.friendRosters[seat]
+        for _, e in ipairs(list) do
+            for k = #(roster and roster.soldiers or {}), 1, -1 do
+                if roster.soldiers[k].soldier.coopUid == (e.first or e.soldier.coopUid) then
+                    if isAlive(e.soldier) then roster.soldiers[k].soldier = copyData(e.soldier, 0) else table.remove(roster.soldiers, k) end
+                end
+            end
+        end
+        log("results to seat %d: %d soldiers", seat, #list)
+    end
+end
+
+-- After a mission (host): own soldiers back on the roster, the fallen replaced. Runs when the
+-- host leaves the mission-end page (and, if the game was closed there, before the next
+-- mission). Safe to call twice. Returns the names of the host's dead.
 function campaign.settleMission()
     campaign.track()
     local p = campaign.profile
     if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
+    campaign.sendResults()
     local troops = p.deployedTroops
     local k = math.min(tonumber(p.coopSquadTarget) or 6, #troops)
     local seats, poss = p.coopSlotSeats or {}, p.coopSlotPos or {}
-    local results, back, gains = {}, {}, {}
+    local back, gains = {}, {}
     for i = 1, k do
         local t = troops[i]
-        if type(t) == "table" and t.coopNpc ~= 1 and t.faction == "allied" then
-            local seat, pos = seats[i] or 1, poss[i]
-            if seat == 1 then
-                if pos then
-                    back[pos] = t
-                    if t.coopXpBefore and isAlive(t) then gains[#gains + 1] = (tonumber(t.xp) or 0) - t.coopXpBefore end
-                end
-            else
-                results[seat] = results[seat] or {}
-                results[seat][#results[seat] + 1] = { pos = pos, soldier = t }
-            end
+        if type(t) == "table" and t.coopNpc ~= 1 and t.faction == "allied" and isOwnersSeat(seats[i] or 1) and poss[i] then
+            back[poss[i]] = t
+            if t.coopXpBefore and isAlive(t) then gains[#gains + 1] = (tonumber(t.xp) or 0) - t.coopXpBefore end
         end
     end
     for i = k, 1, -1 do table.remove(troops, i) end
@@ -830,29 +1070,64 @@ function campaign.settleMission()
         if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
         table.insert(troops, pos, s)
     end
-
-    -- teammates who are still here (the same person in that seat) get theirs back
-    for seat, list in pairs(results) do
-        local want = p.coopMission.seats and p.coopMission.seats[seat]
-        local s = net.seats[seat]
-        if net.role == "host" and s and (want == true or want == nil or (s.steamId or s.name) == want) then
-            local out = {}
-            for _, e in ipairs(list) do
-                local c = copyData(e.soldier, 0)
-                for _, tag in ipairs(BATTLE_TAGS) do c[tag] = nil end
-                out[#out + 1] = { pos = e.pos, soldier = c }
-            end
-            net.sendTo(seat, { t = "results", soldiers = out, day = p.dayz, gainz = p.coopMission.gainz })
-            log("results to seat %d: %d soldiers", seat, #out)
-        end
-    end
+    -- the host's dead are gone the same way a teammate's are (before 1.6 they stayed on the
+    -- roster, shown as going, until the next mission started)
+    local lost = campaign.replaceFallen(p)
     p.coopMission, p.coopHome = nil, nil
     p.coopSquadTarget = 6
     p.coopSlotSeats = { 1, 1, 1, 1, 1, 1 }
     p.coopSlotPos = { 1, 2, 3, 4, 5, 6 }
-    p.coopSlotOwners = {}
+    p.coopSlotOwners, p.coopSlotUids, p.coopSlotFirst = {}, nil, nil
     campaign.save()
+    if #lost > 0 and mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, "Killed in action: " .. table.concat(lost, ", ")) end
     print("[mnb_coop] mission settled: squad back on the rosters")
+    return lost
+end
+
+-- A battle under way given up: what happened in it stays, and the soldiers go home.
+function campaign.abandon()
+    local p = campaign.profile
+    if not campaign.active or not campaign.underWay(p) then return false end
+    campaign.settleMission()
+    p = campaign.profile
+    p.ui_gameStarted, p.ui_mapReset = 0, 1
+    if type(p.coopOp) == "table" then p.coopOp.field = 0 end
+    campaign.save()
+    return true
+end
+
+-- The game's end-of-mission bookkeeping ran (host). won: the map was passed. The sector goes
+-- on the host's map and on every teammate's, and everyone's soldiers are settled for them.
+function campaign.missionOver(won)
+    campaign.track()
+    local p = campaign.profile
+    if not campaign.active or type(p) ~= "table" then return end
+    local op = p.coopOp
+    local sector, secured = ops.finish(p, won)
+    if sector and won then
+        for seat = 2, net.MAX_SEATS do
+            if net.role == "host" and net.seats[seat] then net.sendTo(seat, { t = "front", sector = sector, diff = op.diff }) end
+        end
+        if campaign.guest then
+            tell(1, { t = "front", sector = sector, diff = op.diff })
+        elseif secured and mnbCoop and mnbCoop.notice then
+            pcall(mnbCoop.notice, ops.sector(sector).name .. " is secured")
+        end
+    end
+    if sector and campaign.guest then campaign.sendCampaign(p, won) end
+    campaign.sendResults()
+    campaign.save()
+end
+
+-- Teammate: a win with the host counts on your own map.
+function campaign.onFront(msg)
+    local s = ops.sector(msg.sector)
+    if not s then return end
+    local secured
+    campaign.withProfile(function(p) secured = ops.record(p, tonumber(msg.sector), msg.diff) end)
+    if mnbCoop and mnbCoop.notice then
+        pcall(mnbCoop.notice, s.name .. (secured and " is secured, on your own map too" or ": a win, on your own map too"))
+    end
 end
 
 -- Host: a player left mid-mission. Their soldiers go with
@@ -925,7 +1200,7 @@ function campaign.fillFreeSlots()
             local here = who(s) ~= nil and who(s) == owners[i]
             if here then
                 inMission[s] = (inMission[s] or 0) + 1 -- soldiers this person already has out there
-            elseif not (type(t) == "table" and t.coopLeaving == 1) then
+            elseif type(t) == "table" and t.coopNpc == 1 and t.coopLeaving ~= 1 then -- (not one the host commands for someone away)
                 free[#free + 1] = i
             end
         end
@@ -935,7 +1210,9 @@ function campaign.fillFreeSlots()
         local fr = campaign.friendRosters[seat]
         local share = tonumber(p.coopMission.share) or campaign.share() -- as at mission start, at most the free slots
         local already = inMission[seat] or 0
-        if #free > 0 and net.seats[seat] and already < share and fr then
+        -- (someone who joins a MASTER battle without having secured the map watches it)
+        local allowed = fr and (fr.finished or not (type(p.coopOp) == "table" and ops.diff(p.coopOp.diff).finished))
+        if #free > 0 and net.seats[seat] and already < share and allowed then
             -- their roster in order, minus the soldiers already out there
             local out = {}
             for i2 = 1, tonumber(p.coopSquadTarget) or 6 do
@@ -966,6 +1243,9 @@ function campaign.fillFreeSlots()
                     if type(old) == "table" then troops[#troops + 1] = old end -- the parked leaver, out of the squad
                     seats[i], poss[i] = seat, e.pos
                     owners[i] = who(seat)
+                    if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
+                    if p.coopSlotUids then p.coopSlotUids[i] = s.coopUid end
+                    if p.coopSlotFirst then p.coopSlotFirst[i] = s.coopUid end
                     n = n + 1
                 end
             end
@@ -979,24 +1259,18 @@ function campaign.fillFreeSlots()
 end
 
 -- =============================================================================
--- XP DAY CAP: no farming the easy days. On the war's
--- first day (D-Day) soldiers can't get past level 2, on the second past level 4;
--- from the third day on there is no cap. "Day" = missions won (player.gainz,
--- which also picks the map). A soldier reaches level L at 10*(L-1) XP (giveXp,
--- urb_engine.lua:14694-14730), so a cap of L keeps XP below 10*L.
+-- LEVEL CAP: no farming the easy missions. Each difficulty has the highest level a
+-- soldier can reach on it (coop_operations.DIFFS: EASY 2, NORMAL 5, HARD 8, BRUTAL none;
+-- before 1.6 it went by the war's day). A veteran above it fights along and earns nothing. A
+-- soldier reaches level L at 10*(L-1) XP (giveXp, urb_engine.lua:14694-14730), so a
+-- cap of L keeps XP below 10*L.
 -- =============================================================================
-campaign.CAPS = { [1] = 2, [2] = 4 }
 
-function campaign.levelCap(gainz)
-    return campaign.CAPS[math.floor(tonumber(gainz) or 1)] or 11
-end
-
--- the day whose cap applies right now (host / alone): the open mission's, else the save's
-function campaign.currentGainz()
+-- the cap that applies right now: the results being applied, else the mission's
+function campaign.currentCap()
+    if campaign.applyingCap then return campaign.applyingCap end
     local p = campaign.profile
-    if type(p) ~= "table" then return 99 end
-    if type(p.coopMission) == "table" and p.coopMission.gainz then return p.coopMission.gainz end
-    return tonumber(p.gainz) or 1
+    return type(p) == "table" and type(p.coopMission) == "table" and tonumber(p.coopMission.cap) or 11
 end
 
 -- How much of `xp` a soldier may still earn under a cap (0 when he's at it).
@@ -1008,17 +1282,71 @@ function campaign.cappedXp(dude, xp, cap)
     return math.min(xp, top - have)
 end
 
+-- =============================================================================
+-- ASSIST XP: a veteran's soldiers make most of the hits, so a newcomer's would hardly level.
+-- A hit is worth damage/10 XP, divided by the shooter's level (soldierHit, urb_engine.lua:21980;
+-- cqc, 17482). Each standing soldier of the OTHER players near the shooter gets ASSIST_SHARE
+-- of that worth, divided by his own level. The shooter loses nothing, his own player's
+-- other soldiers get nothing, and the difficulty's level cap counts as for any XP.
+-- =============================================================================
+campaign.ASSIST_SHARE = 0.10
+campaign.ASSIST_RANGE = 2000 -- px, the game's own "in the fight" distance (isInFightBubble)
+local hitBy = nil            -- the soldier whose hit the game is working out right now
+
+-- soldierHit and cqc, wrapped. who: finds the shooter from the first argument (a troop id).
+function campaign.wrapHit(orig, who)
+    return function(a, ...)
+        if not campaign.active or net.role ~= "host" or net.playerCount() < 2 then return orig(a, ...) end
+        local before = hitBy
+        hitBy = a
+        if who then hitBy = who(a) end
+        local r = { pcall(orig, a, ...) }
+        hitBy = before
+        if not r[1] then error(r[2], 0) end
+        return unpack(r, 2)
+    end
+end
+
+-- groupXp (the Campaign Star award): everybody gets XP from that hit already, so no assists
+function campaign.wrapGroupXp(orig)
+    return function(...)
+        hitBy = nil
+        return orig(...)
+    end
+end
+
+-- xp: what the hit gave the shooter
+function campaign.assist(shooter, xp)
+    local squad = mnbCoop and mnbCoop.squad
+    local seat = squad and squad.ownerOf(shooter)
+    if not seat or xp <= 0 then return end
+    local worth = xp * math.max(1, tonumber(shooter.level) or 1) * campaign.ASSIST_SHARE
+    for _, t in ipairs(player.deployedTroops) do
+        local owner = squad.ownerOf(t)
+        if owner and owner ~= seat and (t.health or 0) > 10 and (t.dead or 0) == 0 and t.coopGone ~= 1 then
+            local dx, dy = (t.x or 0) - (shooter.x or 0), (t.y or 0) - (shooter.y or 0)
+            if dx * dx + dy * dy <= campaign.ASSIST_RANGE ^ 2 then
+                giveXp(t, worth / math.max(1, tonumber(t.level) or 1))
+            end
+        end
+    end
+end
+
 -- Wraps the game's giveXp (installed from mnb_coop_main). Only in the co-op
 -- campaign; Classic and the single-player campaign are untouched.
 function campaign.wrapGiveXp(realGiveXp)
     return function(dude, xp, ...)
         if campaign.active and type(dude) == "table" and dude.faction == "allied" and type(xp) == "number"
             and type(player) == "table" and player.gameType ~= 1 then
-            local cap = campaign.levelCap(campaign.applyingGainz or campaign.currentGainz())
+            if dude == hitBy then
+                hitBy = nil -- once per hit
+                campaign.assist(dude, xp) -- before his own cap: a veteran who earns nothing still helps the others
+            end
+            local cap = campaign.currentCap()
             local allowed = campaign.cappedXp(dude, xp, cap)
             if allowed < xp and dude.coopCapNoted ~= 1 and player.gameState == 0 then
                 dude.coopCapNoted = 1 -- once per soldier per mission
-                pcall(floatyText, dude, "XP capped: level " .. cap .. " on this day")
+                pcall(floatyText, dude, "XP capped: level " .. cap .. " on this difficulty")
             end
             if allowed <= 0 then return end
             return realGiveXp(dude, allowed, ...)
@@ -1158,9 +1486,207 @@ function campaign.restart(kind)
     campaign.showPickedSide(result) -- (a blank career shows the US side)
     player = result
     campaign.profile = result
+    ops.rollMissing(result)
     campaign.save()
     print("[mnb_coop] restart: " .. kind)
     return true
+end
+
+-- =============================================================================
+-- THE GAME HOST: A TEAMMATE'S CAMPAIGN, PLAYED ON THIS MACHINE
+-- Two kinds of host. The server host is this machine: everyone connects to it and the battle
+-- runs on it (best for the player with the best line to the others). The game host is whose
+-- campaign is played: their map, picks, battle conditions, START, commander abilities and
+-- ribbons. Usually one person; the server host can make any teammate the game host (net.leader).
+--   Picking a mission: the game host's machine sends a sheet, what a battle needs of their
+--   campaign (campaign.sheet), never their save: the server host checks it value by value.
+--   START: openGuest() makes a profile from it, a blank one with the sheet's values, and puts
+--   it in the place of this player's own, which waits in campaign.own. Everyone's soldiers,
+--   this player's too, come and go the way teammates' always do (roster, kia, results).
+--   The end: the win goes on everyone's map ("front"), and what the battle gave the game host
+--   goes back to him ("campaign": ribbons, ability uses, grades, new conditions).
+--   A battle left half way, or lost, stays here (coop_store part "guest") until he is the game host
+--   on this machine again: nobody else has it.
+-- =============================================================================
+local SKILL_SLOTS = 12 -- (newProfile, urb_engine.lua:4599)
+local GRADES = { "maneuveringCareer", "aggressionCareer", "fireCareer", "tacticCareer" }
+
+local function sendable(list, keep)
+    local out = {}
+    for i, v in ipairs(type(list) == "table" and list or {}) do out[i] = keep(v) end
+    return out
+end
+
+-- Teammate: what the server host needs to play this campaign.
+function campaign.sheet(p)
+    return { front = copyData(ops.progress(p), 0), bc = copyData(ops.rollMissing(p), 0),
+        rank = p.rank, experience = p.experience, winStreak = p.winStreak, noCasWin = p.noCasWin,
+        ribs = sendable(p.ribs, tonumber),
+        skill = sendable(p.skill, function(s) return { id = s.id, rarity = s.rarity, use = s.use, timer = s.timer } end) }
+end
+
+local function whole(v, lo, hi)
+    v = tonumber(v) or lo
+    return v >= lo and math.floor(math.min(v, hi)) or lo -- (nan and infinities too)
+end
+
+-- Server host: a sheet from the network, only values the game itself makes.
+function campaign.cleanSheet(s)
+    if type(s) ~= "table" then return nil end
+    local out = { coopFront = ops.cleanProgress(s.front), coopBc = ops.cleanConditions(s.bc), rank = whole(s.rank, 0, 13),
+        experience = whole(s.experience, 0, 1e9), winStreak = whole(s.winStreak, 0, 1e5), noCasWin = whole(s.noCasWin, 0, 1e5),
+        ribs = {}, skill = {} }
+    local has = {}
+    for i, r in ipairs(type(s.ribs) == "table" and s.ribs or {}) do
+        r = whole(r, 0, 1e5)
+        if i <= 400 and not has[r] and rawget(_G, "ribName_" .. r) then
+            has[r] = true
+            out.ribs[#out.ribs + 1] = r
+        end
+    end
+    for i = 1, SKILL_SLOTS do
+        local k = type(s.skill) == "table" and type(s.skill[i]) == "table" and s.skill[i] or {}
+        local id = whole(k.id, 0, 1000)
+        local name = id > 0 and rawget(_G, "skillText_" .. id)
+        out.skill[i] = name and { name = name, id = id, rarity = whole(k.rarity, 1, 10), use = whole(k.use, 0, 10), timer = whole(k.timer, 0, 1800) }
+            or { name = "", id = 0, rarity = 0, use = 0, timer = 0 }
+    end
+    return out
+end
+
+-- The battlefield kept here of the game host `id`, or nil.
+local guestSeen = {} -- { stamp, p }: the file is read once, not every time somebody asks
+function campaign.guestSave(id)
+    local now = store.stamp()
+    if guestSeen.stamp ~= now then guestSeen = { stamp = now, p = store.table("guest") } end
+    local p = guestSeen.p
+    return id and type(p) == "table" and p.coopGuest == id and p or nil
+end
+
+-- the person in a seat, as slots and saves name them
+function campaign.personIn(seat)
+    local s = net.seats[seat]
+    return s and (s.steamId or s.name) or nil
+end
+
+-- A teammate's campaign in the place of this player's own. sheet: cleanSheet's, or nil to open
+-- the battle of his that is kept here as it stands.
+function campaign.openGuest(seat, sheet)
+    if campaign.guest or not campaign.enter() then return false end
+    local id = campaign.personIn(seat)
+    campaign.save()
+    local own = campaign.profile
+    local p = store.table("guest")
+    if type(p) ~= "table" or p.coopGuest ~= id then p = nil end
+    if not id or not (p or sheet) then return false end
+    if p then
+        p.bloop = own.bloop or 0
+        p = asPlayer(p, function()
+            updateProfile(player)
+            return player
+        end)
+        copySettings(own, p)
+    else
+        p = blankProfile(own)
+    end
+    if type(p) ~= "table" then return false end
+    p.coopGuest, p.gameState, p.gameType = id, 1, 0
+    if sheet and not campaign.underWay(p) then
+        -- other conditions than the lost battle's (he rerolled them): a new field
+        local op = p.coopOp
+        if type(op) == "table" and table.concat(sheet.coopBc[op.diff] or {}, ",") ~= table.concat(type(p.coopBc) == "table" and p.coopBc[op.diff] or {}, ",") then op.field = 0 end
+        for k, v in pairs(sheet) do p[k] = copyData(v, 0) end
+        p.cimetery = {}
+        p.lastRib, p.lastRankTold = #p.ribs, p.rank -- (no pop-ups for what he has had for long)
+        p.coopRibsBefore = copyData(p.ribs, 0)
+        for _, k in ipairs(GRADES) do p[k] = {} end
+    end
+    campaign.own, campaign.guest = own, { id = id, name = net.seats[seat].name }
+    campaign.profile, player = p, p
+    ops.rollMissing(p)
+    -- this player's soldiers, the way a teammate's roster arrives
+    local list = {}
+    for k = 1, 3 do
+        local s = campaign.cardSoldier(own, PRIORITY[k])
+        if type(s) == "table" then list[#list + 1] = { pos = PRIORITY[k], soldier = plainSoldier(s) } end
+    end
+    campaign.friendRosters[1] = { steamId = net.seats[1] and net.seats[1].steamId, soldiers = list, finished = ops.finished(own) }
+    print("[mnb_coop] playing " .. tostring(campaign.guest.name) .. "'s campaign")
+    return true
+end
+
+-- Back to this player's own campaign. The battlefield stays while it can be carried on or tried again.
+function campaign.closeGuest()
+    if not campaign.guest then return end
+    campaign.track()
+    local p, own = campaign.profile, campaign.own
+    local again = type(p.coopOp) == "table" and p.coopOp.field == 1
+    if campaign.underWay(p) or again then writeSaveFile(p, "guest") else store.set("guest", nil) end
+    copySettings(p, own)
+    campaign.guest, campaign.own = nil, nil
+    campaign.friendRosters[1] = nil
+    campaign.profile, player = own, own
+    own.gameState = 1
+    campaign.save()
+    print("[mnb_coop] back to your own co-op campaign")
+end
+
+-- The battle of the game host in `seat` that is kept here, given up.
+function campaign.abandonGuest(seat)
+    local p = campaign.guestSave(campaign.personIn(seat))
+    if not campaign.underWay(p or {}) or not campaign.openGuest(seat) then return false end
+    campaign.reseat()
+    local ok = campaign.abandon()
+    campaign.closeGuest()
+    return ok
+end
+
+-- The mission is over: what it gave the game host, if he is still here. (His career XP and the sector
+-- go to him as to everyone.)
+function campaign.sendCampaign(p, won)
+    local seat
+    for i = 2, net.MAX_SEATS do if campaign.personIn(i) == campaign.guest.id then seat = i end end
+    if not seat or net.role ~= "host" then return end
+    local had, ribs = {}, {}
+    for _, r in ipairs(p.coopRibsBefore or {}) do had[r] = true end
+    for _, r in ipairs(p.ribs or {}) do if not had[r] then ribs[#ribs + 1] = r end end
+    p.coopRibsBefore = copyData(p.ribs, 0)
+    local grades = {}
+    for i, k in ipairs(GRADES) do grades[i] = type(p[k]) == "table" and p[k][#p[k]] or 0 end
+    net.sendTo(seat, { t = "campaign", won = won or false, ribs = ribs, grades = grades, winStreak = p.winStreak, noCasWin = p.noCasWin,
+        diff = p.coopOp.diff, bc = p.coopBc,
+        skill = sendable(p.skill, function(s) return { id = s.id, use = s.use, timer = s.timer } end) })
+end
+
+-- Teammate who was the game host: the same, onto the own campaign. It only adds (ribbons, grades)
+-- or counts on (uses), so nothing earned elsewhere meanwhile is lost.
+function campaign.applyCampaign(msg)
+    campaign.withProfile(function(p)
+        local d = tonumber(msg.diff)
+        local bc = ops.cleanConditions(msg.bc)[d or 0]
+        if bc then ops.rollMissing(p)[d] = bc end
+        p.ribs = type(p.ribs) == "table" and p.ribs or {}
+        local has = {}
+        for _, r in ipairs(p.ribs) do has[r] = true end
+        for i, r in ipairs(type(msg.ribs) == "table" and msg.ribs or {}) do
+            r = whole(r, 0, 1e5)
+            if i <= 50 and not has[r] and rawget(_G, "ribName_" .. r) then
+                has[r] = true
+                p.ribs[#p.ribs + 1] = r
+            end
+        end
+        for i, k in ipairs(GRADES) do
+            p[k] = type(p[k]) == "table" and p[k] or {}
+            p[k][#p[k] + 1] = whole(type(msg.grades) == "table" and msg.grades[i], 0, 100)
+        end
+        p.winStreak, p.noCasWin = whole(msg.winStreak, 0, 1e5), whole(msg.noCasWin, 0, 1e5)
+        for i, s in ipairs(type(p.skill) == "table" and p.skill or {}) do
+            local now = type(msg.skill) == "table" and msg.skill[i]
+            if type(now) == "table" and tonumber(now.id) == s.id and s.id ~= 0 then
+                s.use, s.timer = whole(now.use, 0, 10), whole(now.timer, 0, 1800)
+            end
+        end
+    end)
 end
 
 -- (the older call: freshStart = everything, else the war)
@@ -1196,20 +1722,20 @@ end
 -- teammate's soldier who starts far from the host's own soldiers is put
 -- beside them.
 function campaign.placeExtras(dday)
-    if not campaign.active then return end
+    if not campaign.active or campaign.resuming then return end -- (a battle carried on: everyone stays where he was)
     local troops = player.deployedTroops
     if not dday then
         local seats = (campaign.profile or player).coopSlotSeats or {}
         local sum, n = 0, 0
         for i = 1, 6 do
             local t = troops[i]
-            if type(t) == "table" and (seats[i] or 1) == 1 and tonumber(t.x) then sum, n = sum + t.x, n + 1 end
+            if type(t) == "table" and isOwnersSeat(seats[i] or 1) and tonumber(t.x) then sum, n = sum + t.x, n + 1 end
         end
-        local homeX = n > 0 and sum / n or nil
+        local homeX = n > 0 and sum / n or campaign.guest and 300 or nil -- (300: where the game makes a soldier)
         local k = 0
         for i = 1, coopSquadMax() do
             local t = troops[i]
-            if homeX and type(t) == "table" and (seats[i] or 1) ~= 1 and (not tonumber(t.x) or math.abs(t.x - homeX) > 600) then
+            if homeX and type(t) == "table" and not isOwnersSeat(seats[i] or 1) and (not tonumber(t.x) or math.abs(t.x - homeX) > 600) then
                 k = k + 1
                 t.x = math.floor(homeX) + randNbr(80) - 40
                 t.y = 300 + ((k * 47) % 260)
@@ -1237,59 +1763,137 @@ end
 
 -- ---------------------------------------------------------------- client: rosters
 -- The top of this player's roster goes to the host (as many as the biggest share a
--- teammate can have: 3). Sent on joining, after sorting, and after results.
+-- teammate can have: 3). Sent on joining, after results, and whenever it changed (watchRoster).
+local rosterSent, rosterLooked = nil, 0
+
+-- Where roster card `pos` of profile p is kept: its squad slot, or, while the save holds a
+-- battle of this player's own, that battle's slot or the soldiers who stayed home.
+local function cardPlace(p, pos)
+    if type(p.coopMission) ~= "table" then return p.deployedTroops, pos end
+    local seats, poss = p.coopSlotSeats or {}, p.coopSlotPos or {}
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        if (seats[i] or 1) == 1 and poss[i] == pos then return p.deployedTroops, i end
+    end
+    p.coopHome = type(p.coopHome) == "table" and p.coopHome or {}
+    return p.coopHome, pos
+end
+
+-- the soldier on roster card `pos` (1..6)
+function campaign.cardSoldier(p, pos)
+    local list, k = cardPlace(p, pos)
+    return list[k]
+end
+
+local function rosterStamp(p)
+    local out = {}
+    for i = 1, 6 do
+        local s = campaign.cardSoldier(p, i)
+        out[i] = "-"
+        if type(s) == "table" then
+            out[i] = table.concat({ tostring(s.coopUid), tostring(s.name), tostring(s.xp), tostring(s.level), tostring(s.spec),
+                tostring(type(s.weapon) == "table" and s.weapon.tag), type(s.perks) == "table" and #s.perks or 0 }, ",")
+        end
+    end
+    out[7] = tostring(ops.finished(p))
+    return table.concat(out, ";")
+end
+
+-- Once a second, on a teammate's machine with the co-op save open: the host's copy of the
+-- roster is out of date (sorted, renamed, promoted, a restart). Before 1.6 only some changes
+-- were sent: after a New squad the host still fielded the old soldiers, and the results put them
+-- back on the roster and buried the new ones.
+function campaign.watchRoster()
+    if net.role ~= "client" or not campaign.active or (mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing) then return end
+    local now = love.timer.getTime()
+    if now - rosterLooked < 1 then return end
+    rosterLooked = now
+    if rosterStamp(campaign.profile) ~= rosterSent then campaign.sendRoster() end
+end
+
 function campaign.sendRoster()
     if net.role ~= "client" then return end
     campaign.withProfile(function(p)
+        rosterSent = rosterStamp(p)
         local list = {}
         for k = 1, 3 do
             local pos = PRIORITY[k]
-            local s = p.deployedTroops[pos]
+            local s = campaign.cardSoldier(p, pos)
             if type(s) == "table" then list[#list + 1] = { pos = pos, soldier = copyData(s, 0) } end
         end
-        net.sendToHost({ t = "roster", soldiers = list })
+        net.sendToHost({ t = "roster", soldiers = list, finished = ops.finished(p) })
         log("sent my top %d soldiers to the host", #list)
     end)
 end
 
--- "results" from the host: kept until this machine is back from the battle view.
-function campaign.queueResults(msg)
-    if type(msg.soldiers) ~= "table" then return end
-    campaign.pendingResults = msg
-    if not (mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing) then campaign.applyPendingResults() end
+-- the roster card whose soldier has this in field `key` (coopUid, coopFor), or nil
+local function cardWith(p, key, uid)
+    if type(uid) ~= "string" then return nil end
+    for pos = 1, 6 do
+        local s = campaign.cardSoldier(p, pos)
+        if type(s) == "table" and s[key] == uid then return pos end
+    end
 end
 
-function campaign.applyPendingResults()
-    local msg = campaign.pendingResults
-    campaign.pendingResults = nil
-    if type(msg) ~= "table" then return end
+-- Card `pos` fell: the memorial, and a recruit in his place who remembers whose it was
+-- (the game may have sent a replacement into the battle, who then gets that place: applyResults).
+local function cardFell(p, pos, body, day)
+    local list, k = cardPlace(p, pos)
+    local old = list[k]
+    if type(body) == "table" then body.coopUid = old.coopUid end
+    bury(p, type(body) == "table" and body or old, day)
+    local recruit = newSoldier()
+    recruit.coopFor = old.coopUid
+    list[k] = recruit
+    return tostring(old.name or "?")
+end
+
+-- "kia" from the host: one of this player's soldiers died in the battle, now. Saved at once,
+-- also while watching (the save isn't the mirror).
+function campaign.onFallen(msg)
+    if type(msg.uid) ~= "string" then return end
+    local name
     campaign.withProfile(function(p)
-        local troops = p.deployedTroops
-        p.cimetery = p.cimetery or {}
+        local pos = cardWith(p, "coopUid", msg.uid)
+        if pos then name = cardFell(p, pos, type(msg.soldier) == "table" and sanitize(msg.soldier) or nil, msg.day) end
+    end)
+    if name then
+        print("[mnb_coop] killed in action: " .. name)
+        campaign.sendRoster()
+    end
+end
+
+-- "results" from the host when the mission ends: this player's soldiers as they came out of
+-- it. Matched by coopUid: a soldier who isn't on this roster (any more) is ignored, and nobody
+-- is buried for standing on a card where the host had somebody else.
+function campaign.applyResults(msg)
+    if type(msg) ~= "table" or type(msg.soldiers) ~= "table" then return end
+    campaign.withProfile(function(p)
         local fielded, gains = {}, {}
-        for _, e in ipairs(msg.soldiers) do
-            local pos = type(e) == "table" and tonumber(e.pos)
-            if pos and pos >= 1 and pos <= 6 and type(e.soldier) == "table" then
-                pos = math.floor(pos)
-                fielded[pos] = true
-                local old, s = troops[pos], sanitize(e.soldier)
-                -- the soldier who went out was replaced on the field: he fell
-                if isAlive(old) and old.coopUid ~= s.coopUid then
-                    old.dead, old.health = 1, 0
-                    old.dateOfDeath = old.dateOfDeath or msg.day or p.dayz
-                    p.cimetery[#p.cimetery + 1] = old
-                end
-                if isAlive(s) then
-                    if type(old) == "table" and old.coopUid == s.coopUid then
-                        gains[#gains + 1] = (tonumber(s.xp) or 0) - (tonumber(old.xp) or 0)
+        for n, e in ipairs(msg.soldiers) do
+            if n > 6 then break end
+            if type(e) == "table" and type(e.soldier) == "table" then
+                local s = sanitize(e.soldier)
+                local pos = cardWith(p, "coopUid", s.coopUid)
+                if pos then
+                    local list, k = cardPlace(p, pos)
+                    fielded[pos] = true
+                    if isAlive(s) then
+                        gains[#gains + 1] = (tonumber(s.xp) or 0) - (tonumber(list[k].xp) or 0)
+                        list[k] = untag(s)
+                    else
+                        cardFell(p, pos, s, msg.day)
                     end
-                    if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
-                    troops[pos] = untag(s)
-                else
-                    -- killed in action: on the memorial; a recruit takes the place
-                    s.dateOfDeath = s.dateOfDeath or msg.day or p.dayz
-                    p.cimetery[#p.cimetery + 1] = s
-                    troops[pos] = newSoldier()
+                elseif isAlive(s) and type(e.first) == "string" then
+                    -- a replacement the game sent into the battle: the place of the one who fell
+                    pos = cardWith(p, "coopUid", e.first)
+                    if pos then cardFell(p, pos, nil, msg.day) end
+                    pos = pos or cardWith(p, "coopFor", e.first)
+                    if pos then
+                        local list, k = cardPlace(p, pos)
+                        fielded[pos] = true
+                        if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
+                        list[k] = untag(s)
+                    end
                 end
             end
         end
@@ -1297,21 +1901,93 @@ function campaign.applyPendingResults()
         for _, g in ipairs(gains) do sum = sum + g end
         local half = #gains > 0 and math.floor(sum / #gains / 2) or 0
         if half >= 1 then
-            -- home soldiers' half follows the day cap of the host's mission, not this save's day
-            local cap = campaign.levelCap(msg.gainz or 99)
-            campaign.applyingGainz = msg.gainz or 99
+            -- home soldiers' half follows the level cap of the host's mission
+            local cap = tonumber(msg.cap) or 11
+            campaign.applyingCap = cap
             for pos = 1, 6 do
-                local s = troops[pos]
-                if not fielded[pos] and isAlive(s) then
+                local s = campaign.cardSoldier(p, pos)
+                if not fielded[pos] and isAlive(s) and not s.coopFor then
                     local amount = campaign.cappedXp(s, half, cap)
                     if amount > 0 then pcall(giveXp, s, amount) end
                 end
             end
-            campaign.applyingGainz = nil
+            campaign.applyingCap = nil
         end
-        print(string.format("[mnb_coop] mission results: %d soldiers back, home soldiers +%d XP", #msg.soldiers, half))
+        for pos = 1, 6 do
+            local s = campaign.cardSoldier(p, pos)
+            if type(s) == "table" then s.coopFor = nil end
+        end
+        print(string.format("[mnb_coop] mission results: %d soldiers back, home soldiers +%d XP", #gains, half))
     end)
     campaign.sendRoster()
+end
+
+-- ---------------------------------------------------------------- who goes
+-- Two roster cards trade places: the first ones (PRIORITY) go on the mission, the rest stay home.
+function campaign.swapCards(a, b)
+    if a == b then return false end
+    campaign.withProfile(function(p)
+        local la, ka = cardPlace(p, a)
+        local lb, kb = cardPlace(p, b)
+        if type(p.coopMission) == "table" or type(la[ka]) ~= "table" or type(lb[kb]) ~= "table" then return end
+        la[ka], lb[kb] = lb[kb], la[ka]
+    end)
+    if net.role == "client" then campaign.sendRoster() end
+    return true
+end
+
+-- What a soldier's card shows, few and small values (it travels on the lobby update).
+function campaign.card(s)
+    if type(s) ~= "table" then return nil end
+    return { name = tostring(s.name or "?"):sub(1, 24), level = tonumber(s.level) or 1, spec = type(s.spec) == "string" and s.spec or "",
+        gun = type(s.weapon) == "table" and tostring(s.weapon.tag or "") or "", face = { tonumber(s.eyes) or 1, tonumber(s.nose) or 1, tonumber(s.mouth) or 1, tonumber(s.hair) or 1 } }
+end
+
+function campaign.cleanCard(c)
+    if type(c) ~= "table" then return nil end
+    local out = { name = tostring(c.name or "?"):gsub("%c", " "):sub(1, 24), level = math.max(1, math.min(11, math.floor(tonumber(c.level) or 1))) }
+    out.spec = type(c.spec) == "string" and rawget(_G, "spec_" .. c.spec) and c.spec or ""
+    out.gun = type(c.gun) == "string" and rawget(_G, "side_" .. c.gun) and c.gun or ""
+    out.face = {}
+    for i, part in ipairs({ "eyes", "nose", "mouth", "hair" }) do
+        local n = type(c.face) == "table" and tonumber(c.face[i]) or 1
+        out.face[i] = rawget(_G, "face_" .. part .. n) and n or 1
+    end
+    return out
+end
+
+-- Host: the cards of the soldiers each seat would bring now, for the ready room: { [seat] = { card... } }.
+-- In a battle that is carried on: the ones standing in it. saved: that battle, when it is another
+-- game host's, kept here (campaign.guestSave).
+function campaign.goingCards(saved)
+    local out, p = {}, saved or campaign.profile
+    if not campaign.active or type(p) ~= "table" then return out end
+    local share = campaign.share()
+    local under = saved or net.leader == 1 and campaign.underWay(p)
+    for seat = 1, net.role == "host" and net.MAX_SEATS or 1 do
+        if seat == 1 or net.seats[seat] then
+            local cards = {}
+            if under then
+                local want = campaign.personIn(seat)
+                for i = 1, tonumber(p.coopSquadTarget) or 6 do
+                    local mine = not saved and (p.coopSlotSeats or {})[i] == 1
+                    if isAlive(p.deployedTroops[i]) and ((seat == 1 and mine) or ((seat ~= 1 or saved) and not mine and (p.coopSlotOwners or {})[i] == want)) then
+                        cards[#cards + 1] = campaign.card(p.deployedTroops[i])
+                    end
+                end
+            elseif seat == 1 then
+                for k = 1, share do cards[k] = campaign.card(campaign.cardSoldier(p, PRIORITY[k])) end
+            else
+                local fr = campaign.friendRosters[seat]
+                local list = {}
+                for _, e in ipairs(fr and fr.soldiers or {}) do if isAlive(e.soldier) then list[#list + 1] = e end end
+                table.sort(list, function(a, b) return priorityIndex(a.pos) < priorityIndex(b.pos) end)
+                for k = 1, math.min(share, #list) do cards[k] = campaign.card(list[k].soldier) end
+            end
+            out[seat] = cards
+        end
+    end
+    return out
 end
 
 -- ---------------------------------------------------------------- career XP
@@ -1328,7 +2004,7 @@ end
 
 -- Host, after the game's end-of-battle bookkeeping: tell every teammate what it gave.
 function campaign.sendCareer(kind, xp, wave, side)
-    if net.role ~= "host" or net.playerCount() < 2 then return end
+    if (net.role ~= "host" or net.playerCount() < 2) and not campaign.guest then return end
     xp = math.floor(tonumber(xp) or 0)
     if xp <= 0 and kind ~= "classic" then return end
     for seat = 2, net.MAX_SEATS do
@@ -1337,6 +2013,8 @@ function campaign.sendCareer(kind, xp, wave, side)
                 side = kind == "classic" and sideOf(side) or nil })
         end
     end
+    -- (a teammate's campaign: the game gave it to his copy here, so our own career is owed it too)
+    if campaign.guest then tell(1, { t = "career", kind = kind, xp = math.max(0, xp), wave = 0 }) end
     log("career: %s +%d XP sent to the teammates", kind, xp)
 end
 
@@ -1540,16 +2218,13 @@ function campaign.squadRelease(x, y, button)
     drag = nil
     if not campaign.active or menuPage ~= 3 then return true end
     local to = cardAt(x, y)
-    local troops = campaign.profile and campaign.profile.deployedTroops
-    if not to or to == from or type(troops) ~= "table" then
+    if not to or to == from or type(campaign.profile) ~= "table" or type(campaign.profile.coopMission) == "table" then
         pcall(function() iconBad:clone():play() end)
         return true
     end
-    troops[from], troops[to] = troops[to], troops[from]
+    campaign.swapCards(from, to)
     if soldierHighLight == from then soldierHighLight = to elseif soldierHighLight == to then soldierHighLight = from end
     pcall(function() iconGood:clone():play() end)
-    campaign.save()
-    if net.role == "client" then campaign.sendRoster() end
     return true
 end
 
@@ -1558,6 +2233,12 @@ function campaign.drawSquadTags()
     local font = nonoFont or love.graphics.getFont()
     love.graphics.setFont(font)
     local players = campaign.playersNow()
+    if campaign.underWay() then -- (these six are the battle's squad, teammates' soldiers too)
+        love.graphics.setColor(0.85, 0.85, 0.85, 1)
+        love.graphics.print("A battle is under way: this is the squad that is in it.", 50, 655)
+        love.graphics.setColor(1, 1, 1, 1)
+        return
+    end
     for c = 1, 3 do
         for r = 1, 2 do
             local slot = (c - 1) * 2 + r
@@ -1570,8 +2251,8 @@ function campaign.drawSquadTags()
         end
     end
     local share = campaign.share(players)
-    local hint = "Right-drag a card onto another to swap. You bring " .. share .. (share == 1 and " soldier" or " soldiers") ..
-        " (" .. players .. (players == 1 and " player" or " players") .. "); the rest stay home and get half the XP."
+    local hint = "You bring " .. share .. (share == 1 and " soldier" or " soldiers") .. " with " .. players ..
+        (players == 1 and " player" or " players") .. ": pick them in the ready room, or right-drag a card onto another here."
     love.graphics.setColor(0, 0, 0, 1)
     love.graphics.print(hint, 51, 656)
     love.graphics.setColor(0.85, 0.85, 0.85, 1)

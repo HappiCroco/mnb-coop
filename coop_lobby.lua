@@ -1,89 +1,59 @@
 -- =============================================================================
--- CO-OP LOBBY (main menu)
--- "Multiplayer" on the main menu's bottom bar opens this page. It is laid out
--- like the game's own main menu so it feels native:
---   top left        the party: four player cards (avatar, name, showcase, ready)
---   header line     lobby status, where the main menu shows the campaign date
---   right of cards  HOST and JOIN, which become READY once you're in a lobby
---   column 1        CAREER and SQUAD on the co-op profile, where the main menu and the
---                   co-op page have them (same place on every screen)
---   column 2        the CONNECTION tile (like COMMUNITY): address box + red links
---                   (CLOSE / LEAVE LOBBY is the last one)
---   columns 3-5     CO-OP CAMPAIGN, CO-OP CLASSIC, CO-OP OPTIONS picture tiles
---   bottom bar      Back
+-- CO-OP SCREENS (remade for 1.6.0)
+-- "Multiplayer" on the main menu's bottom bar opens them. Three screens of our own, drawn
+-- over the whole window with one header (coop_ui.lua has the look):
+--   LOBBY       who is here, connecting, and the two modes
+--   CAMPAIGN    the map of the front: pick a sector and a difficulty (coop_operations, coop_map)
+--   READY ROOM  the mission, who everyone brings, READY and START
+-- The header also lies over the game's own screens while co-op is open (Career, Squad, the
+-- Classic modes), with the same tabs, so you can go from any of them to any other.
+--
 -- Buttons are the game's own Button objects (hit zones + tooltips); drawing is ours.
 -- qm.toml calls lobby.registerButtons() just before the menu's mouse-over pass and
--- lobby.draw() just before the menu tooltip is drawn, so tooltips stay on top.
+-- lobby.draw() just before the menu tooltip is drawn (our screens draw their own tooltip).
 -- =============================================================================
 local net = require("includes/mods/mnb_coop/coop_net")
 local profile = require("includes/mods/mnb_coop/coop_profile")
 local campaign = require("includes/mods/mnb_coop/coop_campaign")
 local modcheck = require("includes/mods/mnb_coop/coop_mods")
+local ops = require("includes/mods/mnb_coop/coop_operations")
+local map = require("includes/mods/mnb_coop/coop_map")
+local ui = require("includes/mods/mnb_coop/coop_ui")
 
 local lobby = {}
 
--- main menu palette
-local RED, LIGHT, WHITE, BLACK, PANEL = { 101, 24, 24 }, { 211, 211, 211 }, { 255, 255, 255 }, { 0, 0, 0 }, { 102, 102, 102 }
-local DIM = { 150, 150, 150 }
-
--- party cards (top left, above the header line)
-local BOX, BOX_GAP, BOX_X, BOX_Y = 86, 14, 30, 12
--- connection tile (column 2) and the address box inside its picture frame
-local TILE = { x = 275, y = 185, w = 280, h = 465 }
-local FRAME = { x = 300, y = 210, w = 230, h = 150 }
-local FIELD = { x = 310, y = 248, w = 210, h = 30 }
--- red links in the connection tile, like DISCORD / WIKI / NEWS / VIDEOS
-local LINK_Y = { 425, 470, 515, 560, 605 }
--- the main menu's CAREER / SQUAD spot, used on the lobby and on the co-op page alike
-local CAREER = { 50, 185, 200, 220 }
-local SQUAD = { 50, 430, 200, 220 }
--- the ready room: the players panel and the big READY / START tile
-local ROOM_LIST = { 50, 185, 730, 465 }
-local ROOM_BIG = { 805, 185, 425, 465 }
--- which side co-op Classic plays (German Side): between the player cards and the game's title
--- (x 500), about where the main menu has its own switch
-local SIDE = { us = { 340, 38, 145, 32 }, german = { 340, 76, 145, 32 } }
-local CAREER_TIP ="Your co-op career: ranks, ribbons and records,\nco-op campaign and co-op Classic together"
-local SQUAD_TIP = "Your six soldiers. Right-drag a card onto another to sort:\nthe top row goes on the next mission, the rest stay home."
-
 lobby.page = nil    -- menuPage number of the lobby
+lobby.hubPage = nil -- ... of the campaign map
+lobby.roomPage = nil -- ... of the ready room
 lobby.bottomX = nil -- where "Multiplayer" sits on the main menu bar
 lobby.fieldFocus = false
 lobby.address = nil -- address typed to JOIN
 lobby.lanIp = nil
-lobby.flash = nil   -- short confirmation shown in the frame ("Copied")
+lobby.flash = nil   -- short confirmation shown in the connection panel ("Copied")
 lobby.flashAt = -10
+lobby.steam = nil   -- coop_steam, set by mnb_coop_main
 
-local function fade() return uiFade or 255 end
-
-local function rgba(c, a) return love.math.colorFromBytes(c[1], c[2], c[3], a or fade()) end
-
--- The main menu's text style: a 1 px black outline on four sides, then the colour.
-local function outlined(text, x, y, w, align, font, color)
-    font = font or bigFont
-    -- one-line labels that don't fit step down a font size instead of wrapping
-    if not text:find("\n") and font:getWidth(text) > w then
-        if font == bigFont and cardFont and cardFont:getWidth(text) <= w then
-            font = cardFont
-        elseif nonoFont then
-            font = nonoFont
-        end
-    end
-    love.graphics.setFont(font)
-    love.graphics.setColor(1, 1, 1, 1) -- coloured text is multiplied by the current colour
-    local black = { rgba(BLACK) }
-    align = align or "left"
-    love.graphics.printf({ black, text }, x - 1, y, w, align)
-    love.graphics.printf({ black, text }, x + 1, y, w, align)
-    love.graphics.printf({ black, text }, x, y - 1, w, align)
-    love.graphics.printf({ black, text }, x, y + 1, w, align)
-    love.graphics.printf({ { rgba(color or WHITE) }, text }, x, y, w, align)
-end
-
-local function hovered(x, y, w, h)
-    local mx, my = love.mouse.getPosition()
-    return mx > x and mx < x + w and my > y and my < y + h
-end
+-- ---------------------------------------------------------------- places on the screens
+local CHIP = { x = 1240 - 3 * 200 + 8, y = 18, w = 192, h = 58, step = 200 } -- the party, top right, on every screen
+local TABS_Y, TABS_H = 92, 32
+-- lobby
+local CARD = { x = 40, y = ui.TOP, w = 258, h = 336, step = 270, lead = 270, leadH = 28 } -- lead: the game host strip
+local CONN = { x = 860, y = ui.TOP, w = 380, h = 336 }
+local FIELD = { x = CONN.x + 20, y = CONN.y + 62, w = CONN.w - 40, h = 34 }
+local MODE = { y = 498, h = 170, camp = 40, classic = 650, w = 590 }
+local SIDE = { us = { MODE.classic + 404, MODE.y + 62, 165, 34 }, german = { MODE.classic + 404, MODE.y + 104, 165, 34 } }
+-- campaign map
+local AREA = { x = 40, y = ui.TOP, w = 212, h = 74, step = 82 }
+local MAP = { x = 264, y = ui.TOP, w = 590, h = 522 }
+local INFO = { x = 866, y = ui.TOP, w = 374, h = 522 }
+local DIFF = { x = INFO.x + 16, y = INFO.y + 276, w = 65, h = 34, step = 69 }
+local DEPLOY = { x = INFO.x + 16, y = INFO.y + 466, w = INFO.w - 32, h = 42 }
+local RESTART = { x = 40, y = 594, w = 103, h = 34, sx = 109, sy = 40 }
+-- ready room
+local BRIEF = { x = 40, y = ui.TOP, w = 300, h = 522 }
+local ROW = { x = 352, y = ui.TOP, w = 888, h = 146, step = 154 }
+local SOLDIER = { x = 208, y = 10, w = 104, h = 126, step = 111 } -- inside a row
+local BIG = { x = 352, y = 612, w = 888, h = 56 }
 
 local function click()
     pcall(function() _G["weaponInspect" .. randNbr(5)]:clone():play() end)
@@ -98,6 +68,18 @@ local function flash(text)
     lobby.flash, lobby.flashAt = text, love.timer.getTime()
 end
 
+local function notice(text)
+    if mnbCoop and mnbCoop.notice then mnbCoop.notice(text) end
+end
+
+-- Classic is the server host's to start; a campaign mission is the game host's (net.leader)
+local function canStart() return net.role == "host" or net.role == "offline" end
+local function leading() return net.role == "offline" or net.role ~= "connecting" and net.leader == net.mySeat end
+local function roomOp() return lobby.room and lobby.room.op or net.op end
+local function starting() if roomOp() then return leading() end return canStart() end -- START in the ready room is mine
+local function seatName(i) return net.seats[i] and net.seats[i].name or "the host" end
+
+-- ---------------------------------------------------------------- the address
 -- The address box holds the address to JOIN, or, while hosting, the address to SHARE.
 local function fieldText()
     if net.role == "host" then return profile.settings.shareAddress or "" end
@@ -135,16 +117,12 @@ function lobby.inviteAddress()
     if sa then return sa .. (net.joinCode and ("#" .. net.joinCode) or "") end
     return shareAddress()
 end
-lobby.steam = nil -- coop_steam, set by mnb_coop_main
-
-local function requireCode()
-    return net.isOn("joinCode", true)
-end
 
 local function clipboardAddress()
     return (love.system.getClipboardText() or ""):gsub("[^%w%.%-:_#]", ""):sub(1, 64)
 end
 
+-- ---------------------------------------------------------------- page numbers
 -- The mod menu: QuarterMaster 1.8's built-in QM.Menu, else the old standalone GMenu (QM 1.4).
 -- Both hand out page numbers (allocatePage) and have the Mod Options screen (PAGE_MOD_OPTIONS,
 -- modList, activeModIndex). Nil without either.
@@ -157,50 +135,46 @@ local function modMenu()
 end
 lobby.modMenu = modMenu
 
-function lobby.getPage()
-    if lobby.page then return lobby.page end
+local function page(field, name, fallback)
+    if lobby[field] then return lobby[field] end
     local menu = modMenu()
-    if menu and menu.allocatePage then
-        lobby.page = menu.allocatePage("mnb_coop", "lobby", nil, nil)
-    else
-        lobby.page = 140
-    end
-    return lobby.page
+    lobby[field] = menu and menu.allocatePage and menu.allocatePage("mnb_coop", name, nil, nil) or fallback
+    return lobby[field]
+end
+function lobby.getPage() return page("page", "lobby", 140) end
+-- The campaign map. While the co-op save is open, every screen that would go back to the
+-- main menu comes here or to the lobby instead (lobby.backPage).
+function lobby.getHubPage() return page("hubPage", "hub", 141) end
+function lobby.getRoomPage() return page("roomPage", "room", 142) end
+
+-- the game's own screens our header lies over while co-op is open: Career, Squad, the
+-- ability cards, the Classic modes
+local GAME_PAGES = { [2] = "career", [3] = "squad", [7] = "career", [13] = "classic" }
+
+-- which of our screens shows: "lobby", "campaign", "room", "game" (a game's one with our header), or nil
+local function screen()
+    if menuPage == nil then return nil end
+    if menuPage == lobby.page then return "lobby" end
+    if menuPage == lobby.roomPage then return "room" end
+    if campaign.active and menuPage == lobby.hubPage then return "campaign" end
+    if GAME_PAGES[menuPage] and (campaign.active or campaign.classic.active) then return "game" end
 end
 
--- The co-op page: Multiplayer > CO-OP CAMPAIGN opens it. Campaign, Squad and
--- Career on the co-op save, and Back to the Multiplayer screen. While co-op is
--- open, every screen that would go back to the main menu comes here instead.
-lobby.hubPage = nil
-function lobby.getHubPage()
-    if lobby.hubPage then return lobby.hubPage end
-    local menu = modMenu()
-    if menu and menu.allocatePage then
-        lobby.hubPage = menu.allocatePage("mnb_coop", "hub", nil, nil)
-    else
-        lobby.hubPage = 141
-    end
-    return lobby.hubPage
+-- Where the game's "back to the main menu" goes while co-op is open (coop_campaign.lua): the
+-- screen Career or Squad was opened from.
+lobby.returnPage = nil
+function lobby.backPage()
+    return lobby.returnPage or lobby.getHubPage()
 end
 
 -- ---------------------------------------------------------------- the ready room
--- READY is asked when it means something: the host picks a mode (a Classic
--- mode, or GO on a campaign mission), and if a teammate isn't ready yet the start waits in the
--- ready room instead. Everyone is pulled onto that page (net.stage rides on the lobby update),
--- teammates press READY, the host presses START, and the start the host clicked is replayed.
-lobby.roomPage = nil
-function lobby.getRoomPage()
-    if lobby.roomPage then return lobby.roomPage end
-    local menu = modMenu()
-    if menu and menu.allocatePage then
-        lobby.roomPage = menu.allocatePage("mnb_coop", "room", nil, nil)
-    else
-        lobby.roomPage = 142
-    end
-    return lobby.roomPage
-end
-
-lobby.room = nil -- host: { title, back = page to return to, start = the start to replay }
+-- READY is asked when it means something. A campaign mission always starts from here (who
+-- goes is picked here too); a Classic mode comes here only while a teammate isn't ready.
+-- Everyone is pulled onto this page (net.stage rides on the lobby update), teammates press
+-- READY, the host presses START.
+-- host: { title, back = page to return to, start = what START runs, op = the campaign mission }
+lobby.room = nil
+lobby.pick = nil -- the soldier card clicked first, for a swap (index in campaign.PRIORITY)
 
 -- Host about to start something called `title`: true if it may go now (offline, alone, or
 -- every teammate ready). Otherwise the ready room opens with `retry`, and it returns false.
@@ -213,11 +187,116 @@ function lobby.gate(title, retry)
     return false
 end
 
-local function closeRoom(page)
-    lobby.room = nil
+local function closeRoom(to)
+    lobby.room, lobby.pick = nil, nil
     net.setStage(nil)
-    if page then menuPage = page end
+    if to then menuPage = to end
     mouseOverText = ""
+end
+
+-- START on a campaign mission: the game's own start, on the sector and difficulty picked.
+function lobby.launch(op)
+    if not campaign.active or type(player) ~= "table" then return end
+    if not campaign.underWay() then
+        campaign.settleMission() -- (a mission the game was closed on)
+        ops.prepare(player, op.sector, op.diff)
+    end
+    menu_goButton()
+end
+
+-- The mission goes to the ready room.
+function lobby.openRoom(sector, diff)
+    local p = campaign.profile
+    if not canStart() or not leading() or not campaign.active or type(p) ~= "table" then return false end
+    local resume = campaign.underWay(p)
+    if resume and type(p.coopOp) == "table" then sector, diff = p.coopOp.sector, p.coopOp.diff end
+    if not ops.sector(sector) or not (resume or ops.open(p, sector)) then return false, "That sector isn't open yet" end
+    local closed = not resume and campaign.closedFor(diff)
+    if closed then return false, closed end
+    local op = ops.brief(p, sector, diff, resume)
+    net.resetReady() -- a READY is for the mission it was given to
+    lobby.room = { title = "CAMPAIGN", back = lobby.getHubPage(), op = op, start = function() lobby.launch(op) end }
+    lobby.pick, lobby.squadsAt = nil, nil
+    net.setStage("CAMPAIGN", op)
+    menuPage = lobby.getRoomPage()
+    mouseOverText = ""
+    return true
+end
+
+-- ---------------------------------------------------------------- the game host
+-- The server host's side of a teammate being the game host (coop_campaign.lua, THE GAME HOST). His
+-- machine asks; everything is checked and started here.
+
+-- DEPLOY on his map: the ready room opens for everyone. Returns why not, or nil.
+local function openFor(seat, msg)
+    local battle = mnbCoop and mnbCoop.battle
+    if lobby.room then return "The ready room is open already" end
+    if type(player) ~= "table" or player.gameState == 0 then return seatName(1) .. " is in a battle" end
+    if battle and battle.DEBRIEF_PAGES[menuPage] then return seatName(1) .. " is still reading the battle report" end
+    if not campaign.enter() then return seatName(1) .. "'s co-op save doesn't open" end
+    local sheet = campaign.cleanSheet(msg.sheet)
+    if not sheet then return "Your campaign didn't arrive, try again" end
+    local saved = campaign.guestSave(campaign.personIn(seat))
+    if not (saved and campaign.underWay(saved) and type(saved.coopOp) == "table") then saved = nil end
+    local sector, diff = tonumber(msg.sector), tonumber(msg.diff)
+    if saved then sector, diff = saved.coopOp.sector, saved.coopOp.diff end
+    if not ops.sector(sector) or not ops.DIFFS[diff or 0] then return "No such mission" end
+    if not saved then
+        if not ops.open(sheet, sector) then return "That sector isn't open yet" end
+        local closed = campaign.closedFor(diff)
+        if closed then return closed end
+    end
+    local op = ops.brief(saved or sheet, sector, diff, saved ~= nil)
+    net.resetReady()
+    lobby.room = { title = "CAMPAIGN", back = lobby.getPage(), op = op, saved = saved, leader = seat, start = function()
+        if not campaign.openGuest(seat, sheet) then return notice("That campaign couldn't be opened") end
+        lobby.launch(op)
+    end }
+    lobby.pick, lobby.squadsAt, lobby.fieldFocus = nil, nil, false
+    net.setStage("CAMPAIGN", op)
+    lobby.returnPage = lobby.getPage()
+    menuPage = lobby.getRoomPage()
+    mouseOverText = ""
+end
+
+-- Messages of the game host. True if it was one (also when it came too late to matter).
+function lobby.onClientMessage(seat, msg)
+    local t = msg.t
+    if t ~= "deploy" and t ~= "start" and t ~= "cancel" and t ~= "abandon" then return false end
+    if seat ~= net.leader then return true end
+    local room, why = lobby.room, nil
+    if t == "deploy" then
+        why = openFor(seat, msg)
+    elseif t == "start" and room and room.op then
+        why = lobby.startRoom()
+    elseif t == "cancel" and room and room.op then
+        lobby.cancelRoom()
+    elseif t == "abandon" and not room and type(player) == "table" and player.gameState ~= 0 and not campaign.guest then
+        campaign.abandonGuest(seat)
+    end
+    if why then net.sendTo(seat, { t = "note", text = why }) end
+    return true
+end
+
+-- The server host's pick, on the lobby's cards.
+function lobby.canLead(i)
+    return net.role == "host" and not net.stage and net.playerCount() > 1 and net.seats[i] ~= nil and net.leader ~= i
+end
+for i = 1, 4 do
+    _G["coopLead" .. i .. "Button"] = function()
+        if not lobby.canLead(i) then return end
+        click()
+        net.setLeader(i)
+        notice(i == 1 and "Your own campaign is played again" or seatName(i) .. " is the game host: missions are played on their campaign")
+    end
+end
+
+-- The battle under way that the map is about: this player's own, or, for the game host on a
+-- teammate's server, the one kept there. Returns { sector, diff } or nil, and true if it is kept there.
+function lobby.battleUnderWay()
+    local p = campaign.profile
+    if type(p) == "table" and campaign.underWay(p) then return type(p.coopOp) == "table" and p.coopOp or {}, false end
+    if net.role == "client" and leading() and net.resume then return net.resume, true end
 end
 
 -- The side co-op Classic plays: the host's pick (a teammate sees the host's), or nil without
@@ -241,8 +320,18 @@ function coopSide_germanButton() sideClick("german") end
 
 -- Every frame: teammates follow the host's ready room in and out; a host who lost the lobby leaves it.
 function lobby.updateRoom()
-    if net.role == "host" then net.setSide(campaign.side()) end
-    -- Back on the mod options opened from CO-OP OPTIONS: to the lobby, not the main menu
+    if net.role == "host" then
+        net.setSide(campaign.side())
+        local now = love.timer.getTime()
+        if not campaign.guest and now - (lobby.resumeAt or -10) > 1 then
+            -- a battle of the game host's kept here: his map offers it
+            lobby.resumeAt = now
+            local saved = net.leader ~= 1 and campaign.guestSave(campaign.personIn(net.leader))
+            local op = saved and campaign.underWay(saved) and saved.coopOp
+            net.setResume(type(op) == "table" and ops.brief(saved, op.sector, op.diff, true) or nil)
+        end
+    end
+    -- Back on the mod options opened from OPTIONS: to the lobby, not the main menu
     if lobby.optionsFrom then
         local menu = modMenu()
         if menuPage == 1 then
@@ -257,26 +346,34 @@ function lobby.updateRoom()
     local battle = mnbCoop and mnbCoop.battle
     if battle and battle.viewing then return end -- the battle has begun (or a report is still open)
     if lobby.room then
-        if net.role ~= "host" then
+        if net.role ~= "host" and not (lobby.room.op and net.role == "offline") then
             closeRoom(lobby.room.back)
+        elseif lobby.room.leader and lobby.room.leader ~= net.leader then
+            lobby.cancelRoom() -- the game host left: his mission goes with him
         elseif menuPage ~= room then
             -- the host left the room another way (Back, Esc, the main menu): it's closed for
             -- everyone, nobody stays in it, and the READYs given in it are gone (otherwise the
             -- next start goes straight through, skipping the ready)
             closeRoom(nil)
             net.resetReady()
+        elseif lobby.room.op and love.timer.getTime() - (lobby.squadsAt or 0) > 0.25 then
+            lobby.squadsAt = love.timer.getTime()
+            lobby.squads = campaign.goingCards(lobby.room.saved)
+            net.setSquads(lobby.squads)
         end
         return
     end
     if net.role == "client" and net.stage then
         if menuPage ~= room and not (type(player) == "table" and player.gameState == 0) then
-            lobby.fieldFocus = false
+            lobby.fieldFocus, lobby.pick = false, nil
+            if net.op and not campaign.active then campaign.enter() end -- your soldiers are picked here
+            lobby.returnPage = lobby.getPage()
             menuPage = room
             mouseOverText = ""
         end
     elseif menuPage == room then
-        -- the host started or cancelled (or we left): back to the lobby
-        menuPage = lobby.getPage()
+        -- the host started or cancelled (or we left): back to the lobby, or, for the game host, the map
+        menuPage = net.role == "client" and leading() and campaign.active and lobby.getHubPage() or lobby.getPage()
         mouseOverText = ""
     end
 end
@@ -286,71 +383,240 @@ function coopRoomReadyButton()
     net.setReady(not net.myReady())
 end
 
-function coopRoomStartButton()
+-- The room's mission starts (host). Returns why not, or nil.
+function lobby.startRoom()
     local room = lobby.room
-    if not room then return end
-    if not net.readyToStart() then return end -- it names who's missing
+    if not net.readyToStart() then return "Waiting for " .. table.concat(net.notReady(), ", ") .. " to press READY" end
+    -- (someone may have joined since the mission was picked)
+    local closed = room.op and not room.op.resume and campaign.closedFor(room.op.diff)
+    if closed then return closed end
     click()
+    local starter = net.seats[net.starter()]
+    if starter then starter.ready = true end -- (START is their READY, for the game's own start further on)
     closeRoom(room.back)
     local ok, err = pcall(room.start)
     if not ok then print("[mnb_coop] start from the ready room: " .. tostring(err)) end
 end
 
-function coopRoomCancelButton()
-    click()
+function coopRoomStartButton()
+    if not starting() then return end
+    if net.role == "client" then -- the game host, on a teammate's server
+        local missing = net.notReady()
+        if #missing > 0 then return notice("Waiting for " .. table.concat(missing, ", ") .. " to press READY") end
+        click()
+        return net.sendToHost({ t = "start" })
+    end
+    if not lobby.room then return end
+    local ready = net.allReady()
+    local why = lobby.startRoom()
+    if why and ready then notice(why) end -- (net.readyToStart names who's missing itself)
+end
+
+function lobby.cancelRoom()
     local room = lobby.room
     closeRoom(room and room.back or lobby.getPage())
     net.resetReady()
 end
 
--- ---------------------------------------------------------------- state-dependent pieces
--- Connection tile links: { label, text, tooltip }. Up to five; HOST / JOIN / CLOSE / LEAVE live here too.
-local BLANK = { "coopNothing", "", "" }
-local function links()
-    if net.role == "host" then
-        return {
-            { "coopCopy", "COPY ADDRESS", "Copy the address above to send it to your teammates (Ctrl+C)" },
-            (profile.settings.shareAddress or "") == ""
-            and { "coopPaste", "PASTE ADDRESS", "Paste your playit.gg address from the clipboard (Ctrl+V)" }
-            or { "coopLocal", "USE LOCAL ADDRESS", "Go back to your home-network address " .. (lobby.lanIp or "") },
-            net.joinCode and { "coopNewCode", "NEW CODE", "Make a new join code. Players already in stay;\nanyone with the old address can't join any more." }
-            or { "coopNothing", "", "" },
-            (lobby.steam and lobby.steam.ok)
-            and { "coopInvite", "INVITE (STEAM)", "Steam's invite window: friends who accept join this lobby.\n" ..
-                "Your friends also see Join Game on you in their Steam friends list.\n" ..
-                "Through Steam: no address, no port, no playit.gg." }
-            or { "coopHelp", "PLAY ONLINE?", "Online play: run playit.gg, make a UDP tunnel to port " .. port() ..
-            ",\npaste its address above, then COPY ADDRESS and send it to your teammates." },
-            { "coopLeave", "CLOSE LOBBY", "Close the lobby; everyone is disconnected" },
-        }
-    elseif net.role == "client" then
-        -- the info text fills the top of the tile; LEAVE sits in the last slot
-        return { BLANK, BLANK, BLANK, BLANK, { "coopLeave", "LEAVE LOBBY", "Leave this lobby" } }
-    elseif net.role == "connecting" then
-        return { BLANK, BLANK, BLANK, BLANK, { "coopLeave", "CANCEL", "Stop connecting" } }
+function coopRoomCancelButton()
+    click()
+    if net.role == "client" then return net.sendToHost({ t = "cancel" }) end
+    lobby.cancelRoom()
+end
+
+-- Who goes: click one of yours who is going and one who stays home, and they trade places. A
+-- soldier at home clicked on his own takes the last going one's place.
+local function cardClick(k)
+    local op = lobby.room and lobby.room.op or net.op
+    if not op or op.resume or not campaign.active or campaign.underWay() then return end
+    local share = campaign.share()
+    local function goes(n) return n <= share end
+    click()
+    if not lobby.pick and goes(k) then
+        lobby.pick = k
+        return
     end
+    local other = lobby.pick or share
+    lobby.pick = nil
+    if other == k then return end
+    if goes(other) == goes(k) then
+        lobby.pick = k
+        return
+    end
+    campaign.swapCards(campaign.PRIORITY[other], campaign.PRIORITY[k])
+    lobby.squadsAt = nil -- shown at once
+end
+for k = 1, 6 do _G["coopSoldier" .. k .. "Button"] = function() cardClick(k) end end
+
+-- ---------------------------------------------------------------- the campaign map
+lobby.area, lobby.sector, lobby.diffPick = 1, 1, 2
+lobby.view = nil -- what the map shows now; it glides to the area's own view
+
+local function openMap()
+    local p = campaign.profile
+    local op = type(p.coopOp) == "table" and p.coopOp or nil
+    lobby.sector = campaign.underWay(p) and op and op.sector or ops.current(p)
+    lobby.diffPick = op and ops.DIFFS[op.diff] and op.diff or lobby.diffPick
+    lobby.area = ops.sector(lobby.sector).area
+    lobby.view = nil
+end
+
+for i in ipairs(ops.AREAS) do
+    _G["coopArea" .. i .. "Button"] = function()
+        click()
+        lobby.area = i
+        -- the area's first sector still to be won, else its first
+        local pickOne
+        for k, s in ipairs(ops.SECTORS) do
+            if s.area == i and (not pickOne or (not ops.secured(campaign.profile, k) and ops.secured(campaign.profile, pickOne))) then pickOne = k end
+        end
+        lobby.sector = pickOne
+    end
+end
+for i in ipairs(ops.SECTORS) do
+    _G["coopSector" .. i .. "Button"] = function()
+        click()
+        lobby.sector = i
+    end
+end
+for d in ipairs(ops.DIFFS) do
+    _G["coopDiff" .. d .. "Button"] = function()
+        click()
+        lobby.diffPick = d
+    end
+end
+
+-- Tactical Advantage: new battle conditions for the difficulty picked (ops.reroll)
+local REROLL = { x = INFO.x + 182, y = INFO.y + 408, w = INFO.w - 198, h = 36 }
+function coopRerollButton()
+    local p = campaign.profile
+    if type(p) ~= "table" or lobby.battleUnderWay() then return end
+    if ops.reroll(p, lobby.diffPick) then
+        pcall(function() buffSound:clone():play() end)
+        campaign.save()
+    else
+        local _, _, why = ops.rerollState(p, lobby.diffPick)
+        if why then notice(why) end
+    end
+end
+
+function coopDeployButton()
+    if not leading() then return notice(seatName(net.leader) .. " picks the missions") end
+    if net.role == "client" then
+        -- the game host on a teammate's server: that machine opens the ready room and plays the battle
+        local p = campaign.profile
+        if type(p) ~= "table" then return end
+        if campaign.underWay(p) then return notice("You left a battle of your own: give it up, or host a lobby to carry it on") end
+        if not net.resume then
+            if not ops.open(p, lobby.sector) then return notice("That sector isn't open yet") end
+            local closed = campaign.closedFor(lobby.diffPick)
+            if closed then return notice(closed) end
+        end
+        click()
+        campaign.sendRoster() -- (the soldiers as they are now)
+        return net.sendToHost({ t = "deploy", sector = lobby.sector, diff = lobby.diffPick, sheet = campaign.sheet(p) })
+    end
+    local ok, why = lobby.openRoom(lobby.sector, lobby.diffPick)
+    if ok then click() elseif why then notice(why) end
+end
+
+-- giving up a battle under way takes two clicks within 3 seconds
+function coopAbandonButton()
+    click()
+    if not lobby.restartArmed("abandon") then
+        lobby.restartKind, lobby.restartAt = "abandon", love.timer.getTime()
+        return
+    end
+    lobby.restartKind = nil
+    local _, there = lobby.battleUnderWay()
+    if there then return net.sendToHost({ t = "abandon" }) end
+    campaign.abandon()
+end
+
+-- The four restarts (campaign.restart). Each needs two clicks within 3 seconds.
+lobby.RESTARTS = {
+    { kind = "war", label = "New war", done = "New war: the map starts over, your career and soldiers came along",
+        tip = "Back to Omaha Beach: every sector has to be won again.\nYour career, ribbons and soldiers stay." },
+    { kind = "career", label = "New career", done = "New career: rank, abilities and ribbons start over",
+        tip = "Your rank, XP, commander abilities, ribbons and co-op Classic rank start over.\nThe map and your soldiers stay." },
+    { kind = "squad", label = "New squad", done = "New squad: six new rookies",
+        tip = "Six new rookies replace your soldiers.\nThe map and your career stay." },
+    { kind = "fresh", label = "Fresh start", done = "Fresh start: everything starts over",
+        tip = "Everything starts over: the map, your career, your Classic rank and your soldiers." },
+}
+lobby.restartKind, lobby.restartAt = nil, 0
+
+function lobby.restartArmed(kind)
+    return lobby.restartKind == kind and love.timer.getTime() - lobby.restartAt < 3
+end
+
+local function restartClick(r)
+    click()
+    if not lobby.restartArmed(r.kind) then
+        lobby.restartKind, lobby.restartAt = r.kind, love.timer.getTime()
+        return
+    end
+    lobby.restartKind = nil
+    local ok, why = campaign.restart(r.kind)
+    notice(ok and r.done or (r.label .. ": " .. tostring(why)))
+    if ok then
+        menuPage = lobby.getHubPage()
+        openMap()
+    end
+    mouseOverText = ""
+end
+for _, r in ipairs(lobby.RESTARTS) do
+    _G["coopRestart_" .. r.kind .. "Button"] = function() restartClick(r) end
+end
+
+-- ---------------------------------------------------------------- tabs
+-- { id, label, tooltip } in order. The tab of the screen that shows is lit.
+local function tabs()
     return {
-        { "coopJoin", "JOIN", "Join the host whose address is in the box above (Enter)" },
-        { "coopHost", "HOST A LOBBY", "Open a lobby on UDP port " .. port() .. ". Up to " .. net.MAX_SEATS .. " players." },
-        { "coopPaste", "PASTE ADDRESS", "Paste the host's address from the clipboard (Ctrl+V)" },
-        { "coopClear", "CLEAR",         "Empty the address box" },
-        { "coopHelp", "HOW TO JOIN?", "Easiest: accept the host's Steam invite, or Join Game on them in your Steam friends list.\n" ..
-        "Or paste the address the host copied: steam:<numbers>#CODE works from anywhere;\n" ..
-        "192.168.0.10:47913 in the same house; a playit.gg address also still works." },
+        { "lobby", "LOBBY", "Who is here, and the two modes" },
+        { "campaign", "CAMPAIGN", "The map of the front: pick the next mission" },
+        { "classic", "CLASSIC", canStart() and "Co-op Classic: pick a mode" or "The host starts Classic", not canStart() },
+        { "squad", "SQUAD", "Your six soldiers: gear, perks, names" },
+        { "career", "CAREER", "Your co-op career: ranks, ribbons and records,\ncampaign and Classic together" },
+        { "options", "OPTIONS", "Co-op settings" },
     }
 end
 
+local function tabRects()
+    local font, x, out = ui.font("mid"), 40, {}
+    for _, t in ipairs(tabs()) do
+        local w = font:getWidth(t[2]) + 26
+        out[#out + 1] = { id = t[1], label = t[2], tip = t[3], off = t[4], x = x, y = TABS_Y, w = w, h = TABS_H }
+        x = x + w + 4
+    end
+    return out
+end
+
+function coopTab_lobbyButton()
+    if screen() == "lobby" then return end
+    click()
+    menuPage = lobby.getPage()
+    mouseOverText = ""
+end
+function coopTab_campaignButton() if screen() ~= "campaign" then coopCampaignButton() end end
+function coopTab_classicButton() if menuPage ~= 13 then coopClassicButton() end end
+function coopTab_careerButton() coopCareerButton() end
+function coopTab_squadButton() coopSquadButton() end
+function coopTab_optionsButton() coopOptionsButton() end
+
+-- ---------------------------------------------------------------- the party's cards
 local seatCard, isMe -- defined with the drawing code below
 
 local function seatTip(i)
     local s = seatCard(i)
-    if not s then return "Open seat" end
+    if not s then return net.role == "host" and "An open seat" or "" end
     local lines = { s.name }
     local show = profile.showcaseText(s.show)
     if show ~= "" then lines[#lines + 1] = show end
     if s.ping and not isMe(i) then lines[#lines + 1] = "Ping " .. math.floor(s.ping) .. " ms" end
-    if net.role ~= "offline" then lines[#lines + 1] = s.ready and "Ready" or "Not ready" end
     if net.role ~= "offline" and s.where and net.WHERE[s.where] then lines[#lines + 1] = net.WHERE[s.where][2] end
+    if net.leader ~= 1 and i == 1 then lines[#lines + 1] = "Server host: everyone is connected to them, and the battles run on their PC" end
+    if net.leader ~= 1 and i == net.leader then lines[#lines + 1] = "Game host: missions are played on their campaign, and they pick them" end
     -- the mod check: the host sees each teammate's differences, a teammate sees theirs on the host's card
     local diffs = lobby.modDiffsFor(i)
     if diffs then
@@ -374,10 +640,192 @@ local function seatTip(i)
     return table.concat(lines, "\n")
 end
 
+local function seatClick(i)
+    if net.role == "host" and not isMe(i) and net.seats[i] then
+        -- removing a player takes two clicks within 3 seconds
+        if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
+            click()
+            lobby.kickArm = nil
+            net.kick(i)
+        else
+            lobby.kickArm, lobby.kickArmAt = i, love.timer.getTime()
+        end
+        return
+    end
+    if isMe(i) then
+        click()
+        profile.loadSettings()
+        profile.nextShowcase()
+        lobby.preview = nil
+        net.refreshCard()
+    elseif net.role == "host" and lobby.steam and lobby.steam.ok then
+        coopInviteButton() -- an open seat
+    end
+end
+for i = 1, 4 do
+    _G["coopSeat" .. i .. "Button"] = function() seatClick(i) end
+    _G["coopChip" .. i .. "Button"] = function() end -- (the small ones in the header only tell)
+end
+
+-- ---------------------------------------------------------------- the connection panel
+-- Its buttons, by state: { label name, text, tooltip, x, y, w, h, look }. Places are inside CONN.
+local function connButtons()
+    local x, w, half = 20, CONN.w - 40, (CONN.w - 48) / 2
+    if net.role == "host" then
+        local list = {
+            { "coopCopy", "COPY ADDRESS", "Copy the address above to send it to your teammates (Ctrl+C)", x, 176, half, 36 },
+            (profile.settings.shareAddress or "") == ""
+            and { "coopPaste", "USE ANOTHER", "Share another address instead: paste your playit.gg one\nfrom the clipboard (Ctrl+V)", x + half + 8, 176, half, 36 }
+            or { "coopLocal", "USE MY OWN", "Back to this game's own address", x + half + 8, 176, half, 36 },
+            { "coopLeave", "CLOSE LOBBY", "Close the lobby; everyone is disconnected", x + half + 8, 218, half, 36 },
+        }
+        if net.joinCode then
+            list[#list + 1] = { "coopNewCode", "NEW CODE", "Make a new join code. Players already in stay;\nanyone with the old address can't join any more.", x, 218, half, 36 }
+        end
+        list[#list + 1] = (lobby.steam and lobby.steam.ok)
+            and { "coopInvite", "INVITE A FRIEND", "Steam's invite window: friends who accept join this lobby.\n" ..
+                "They also see Join Game on you in their Steam friends list.\nNo address, no port, no playit.gg.", x, 270, w, 46, { primary = true } }
+            or { "coopHelp", "HOW TO PLAY ONLINE", "Steam isn't available here. Run playit.gg, make a UDP tunnel to port " .. port() ..
+                ",\npaste its address with USE ANOTHER, then COPY ADDRESS and send it.", x, 270, w, 46 }
+        return list
+    elseif net.role == "client" then
+        return { { "coopLeave", "LEAVE LOBBY", "Leave this lobby", x, 270, w, 46 } }
+    elseif net.role == "connecting" then
+        return { { "coopLeave", "CANCEL", "Stop connecting", x, 270, w, 46 } }
+    end
+    return {
+        { "coopJoin", "JOIN", "Join the host whose address is in the box above (Enter)", x, 106, half, 36 },
+        { "coopPaste", "PASTE", "Paste the host's address from the clipboard (Ctrl+V)", x + half + 8, 106, half / 2 - 4, 36 },
+        { "coopClear", "CLEAR", "Empty the address box", x + half + 12 + half / 2, 106, half / 2 - 4, 36 },
+        { "coopHost", "HOST A LOBBY", "Open a lobby for up to " .. net.MAX_SEATS .. " players. Your Steam friends can join from\n" ..
+            "their friends list; others need your address (UDP port " .. port() .. ").", x, 270, w, 46, { primary = true } },
+    }
+end
+
 -- ---------------------------------------------------------------- buttons
 -- Each label X maps to the global function XButton() (the game's convention).
 local function addButton(x, y, w, h, label, tip)
     buttons[#buttons + 1] = Button.new(x, y, w, h, label, "active", true, tip or "")
+end
+
+local function sectorAt(i)
+    local s, view = ops.SECTORS[i], lobby.view or map.VIEWS[lobby.area]
+    return map.point(MAP.x, MAP.y, MAP.w, MAP.h, view, s.lon, s.lat)
+end
+
+local function registerRoom()
+    local op = lobby.room and lobby.room.op or net.op
+    if op and campaign.active and not op.resume then
+        local me = 0
+        for i = 1, net.MAX_SEATS do
+            if seatCard(i) then
+                me = me + 1
+                if isMe(i) then break end
+            end
+        end
+        local y = ROW.y + (me - 1) * ROW.step
+        local share = campaign.share()
+        for k = 1, 6 do
+            local s = campaign.cardSoldier(campaign.profile, campaign.PRIORITY[k])
+            if type(s) == "table" then
+                addButton(ROW.x + SOLDIER.x + (k - 1) * SOLDIER.step, y + SOLDIER.y, SOLDIER.w, SOLDIER.h, "coopSoldier" .. k,
+                    tostring(s.name) .. ", level " .. tostring(s.level or 1) ..
+                    ((tonumber(s.level) or 1) >= ops.diff(op.diff).cap and ops.diff(op.diff).cap < 11
+                        and ("\nEarns no XP on " .. ops.diff(op.diff).name) or "") ..
+                    (k <= share and "\nGoes. Click him, then one who stays home, to swap them" or "\nStays home (half the XP). Click to send him instead"))
+            end
+        end
+    end
+    for k, id in ipairs(op and op.bc or {}) do
+        addButton(BRIEF.x + 16, BRIEF.y + 318 + (k - 1) * 44, BRIEF.w - 32, 40, "coopNothing", tostring(rawget(_G, "conditionText_" .. id) or ""))
+    end
+    if starting() then
+        addButton(BIG.x, BIG.y, BIG.w, BIG.h, "coopRoomStart", net.allReady() and "Start for everyone" or "Waits for every teammate's READY")
+    else
+        addButton(BIG.x, BIG.y, BIG.w, BIG.h, "coopRoomReady", net.myReady() and "Take back your ready" or "Tell the others you are ready")
+    end
+    if starting() or canStart() then
+        addButton(40, 684, 90, 30, "coopRoomCancel", "Back to choosing; nobody starts")
+    else
+        addButton(40, 684, 160, 30, "coopLeave", "Leave this lobby")
+    end
+end
+
+local function registerMap()
+    local p = campaign.profile
+    for i, name in ipairs(ops.AREAS) do
+        addButton(AREA.x, AREA.y + (i - 1) * AREA.step, AREA.w, AREA.h, "coopArea" .. i, "Look at " .. name:lower():gsub("^%l", string.upper))
+    end
+    for i, s in ipairs(ops.SECTORS) do
+        local x, y = sectorAt(i)
+        if s.area == lobby.area and map.inside(MAP.x, MAP.y, MAP.w, MAP.h, x, y) then
+            addButton(x - 16, y - 16, 32, 32, "coopSector" .. i, "")
+        end
+    end
+    local under = lobby.battleUnderWay()
+    if not under then
+        for d, D in ipairs(ops.DIFFS) do
+            local names = {}
+            for k, id in ipairs(ops.shown(ops.conditions(p, lobby.sector, d))) do names[k] = tostring(rawget(_G, "conditionTitle_" .. id) or "") end
+            addButton(DIFF.x + (d - 1) * DIFF.step, DIFF.y, DIFF.w, DIFF.h, "coopDiff" .. d,
+                D.text .. "\n" .. ops.capText(d) .. ".\nConditions: " .. table.concat(names, ", ") .. (D.finished and "\n" .. (campaign.closedFor(d) or "Open: everyone here has secured the map.") or ""))
+        end
+        for k, id in ipairs(ops.shown(ops.conditions(p, lobby.sector, lobby.diffPick))) do
+            addButton(INFO.x + 16 + (k - 1) * 50, INFO.y + 404, 44, 44, "coopNothing",
+                tostring(rawget(_G, "conditionTitle_" .. id) or "") .. "\n" .. tostring(rawget(_G, "conditionText_" .. id) or ""))
+        end
+        local skill, _, why = ops.rerollState(p, lobby.diffPick)
+        if skill and ops.open(p, lobby.sector) then
+            addButton(REROLL.x, REROLL.y, REROLL.w, REROLL.h, "coopReroll",
+                "Tactical Advantage: new conditions for " .. ops.diff(lobby.diffPick).name .. (why and ("\n" .. why) or ""))
+        end
+    else
+        addButton(DEPLOY.x, DEPLOY.y - 48, DEPLOY.w, 36, "coopAbandon",
+            "The battle is over for everyone: who fell stays dead, the others come home,\nand you can pick another mission.")
+    end
+    addButton(DEPLOY.x, DEPLOY.y, DEPLOY.w, DEPLOY.h, "coopDeploy", leading() and "To the ready room, with everyone in the lobby" or (seatName(net.leader) .. " picks the missions"))
+    for i, r in ipairs(lobby.RESTARTS) do
+        addButton(RESTART.x + ((i - 1) % 2) * RESTART.sx, RESTART.y + math.floor((i - 1) / 2) * RESTART.sy, RESTART.w, RESTART.h,
+            "coopRestart_" .. r.kind, lobby.restartArmed(r.kind) and ("Click again: " .. r.label:upper() .. " now")
+            or (r.tip .. "\nThe old save is kept as a backup."))
+    end
+    addButton(40, 684, 80, 30, "coopHubBack", "Back to the lobby")
+end
+
+local function registerLobby()
+    for i = 1, net.MAX_SEATS do
+        local x, strip = CARD.x + (i - 1) * CARD.step, lobby.canLead(i)
+        addButton(x, CARD.y, CARD.w, strip and CARD.lead - 4 or CARD.h, "coopSeat" .. i, seatTip(i))
+        if strip then
+            addButton(x + 12, CARD.y + CARD.lead, CARD.w - 24, CARD.leadH, "coopLead" .. i, i == 1
+                and "Play your own campaign again"
+                or "Play " .. seatName(i) .. "'s campaign: their map, their picks, their abilities and ribbons.\nThe battle still runs on your PC, and everyone stays connected to you.")
+        end
+    end
+    if net.role == "host" or net.role == "offline" then
+        addButton(FIELD.x, FIELD.y, FIELD.w, FIELD.h, "coopField", net.role == "host"
+            and "The address your teammates type. COPY ADDRESS adds the join code."
+            or "The host's address: steam:<numbers>#CODE, an IP (192.168.0.10:47913) or a playit.gg one.\nCtrl+V pastes, Enter joins.")
+    end
+    for _, b in ipairs(connButtons()) do addButton(CONN.x + b[4], CONN.y + b[5], b[6], b[7], b[1], b[3]) end
+    -- the side switch lies on the Classic tile, whose own zone ends before it (the game clicks
+    -- every button under the mouse)
+    if lobby.side() then
+        for side, b in pairs(SIDE) do
+            addButton(b[1], b[2], b[3], b[4], "coopSide_" .. side, not canStart() and "The host picks the side"
+                or side == "german" and "Co-op Classic as the Germans, with your co-op German career"
+                or "Co-op Classic as the U.S. Army, with your co-op US career")
+        end
+        addButton(MODE.classic, MODE.y, SIDE.us[1] - MODE.classic - 8, MODE.h, "coopClassic", canStart()
+            and "Pick a Classic mode" or "The host starts the battle. You'll be pulled in when it begins.")
+    else
+        addButton(MODE.classic, MODE.y, MODE.w, MODE.h, "coopClassic", canStart()
+            and "Pick a Classic mode" or "The host starts the battle. You'll be pulled in when it begins.")
+    end
+    addButton(MODE.camp, MODE.y, MODE.w, MODE.h, "coopCampaign", leading()
+        and "The map of the front. Your own campaign is not touched."
+        or "Look at your own map. " .. seatName(net.leader) .. " picks the missions; what you win with them counts on it.")
+    addButton(40, 684, 80, 30, "coopBack", "Back to the main menu")
 end
 
 function lobby.registerButtons()
@@ -391,69 +839,19 @@ function lobby.registerButtons()
         addButton(lobby.bottomX, 686, 150, 30, "coopOpen", "Play together: host or join a co-op lobby")
         return
     end
-    if campaign.active and menuPage == lobby.getHubPage() then
-        local canStart = net.role == "host" or net.role == "offline"
-        addButton(CAREER[1], CAREER[2], CAREER[3], CAREER[4], "coopHubCareer", CAREER_TIP)
-        addButton(SQUAD[1], SQUAD[2], SQUAD[3], SQUAD[4], "coopHubSquad", SQUAD_TIP)
-        addButton(275, 185, 200, 465, "coopHubCampaign", canStart
-            and "Brief and start the next mission, for everyone in the lobby"
-            or "The host starts the missions. You'll be pulled in when the battle begins.")
-        addButton(32, 686, 80, 30, "coopHubBack", "Back to the Multiplayer screen")
-        local at = lobby.RESTART_AT
-        for i, r in ipairs(lobby.RESTARTS) do
-            addButton(at.x0 + (i - 1) * at.w, at.y, at.w - 10, 30, "coopRestart_" .. r.kind,
-                lobby.restartArmed(r.kind) and ("Click again: " .. r.label:upper() .. " now")
-                or (r.tip .. "\nThe old save is kept as a backup."))
-        end
-        return
+    local at = screen()
+    if not at then return end
+    if at ~= "room" then
+        for _, t in ipairs(tabRects()) do addButton(t.x, t.y, t.w, t.h, t.off and "coopNothing" or ("coopTab_" .. t.id), t.tip) end
     end
-    if menuPage == lobby.getRoomPage() then
+    if at ~= "lobby" then
         for i = 1, net.MAX_SEATS do
-            addButton(BOX_X + (i - 1) * (BOX + BOX_GAP), BOX_Y, BOX, BOX + 20, "coopSeat" .. i, seatTip(i))
-        end
-        if net.role == "host" then
-            addButton(ROOM_BIG[1], ROOM_BIG[2], ROOM_BIG[3], ROOM_BIG[4], "coopRoomStart", net.allReady()
-                and "Everyone is ready: start for everyone"
-                or "Waits for every teammate's READY")
-            addButton(32, 686, 80, 30, "coopRoomCancel", "Back to choosing; nobody starts")
-        else
-            addButton(ROOM_BIG[1], ROOM_BIG[2], ROOM_BIG[3], ROOM_BIG[4], "coopRoomReady",
-                net.myReady() and "Take back your ready" or "Tell the host you are ready")
-            addButton(32, 686, 160, 30, "coopLeave", "Leave this lobby")
-        end
-        return
-    end
-    if menuPage ~= lobby.getPage() then return end
-    for i = 1, net.MAX_SEATS do
-        addButton(BOX_X + (i - 1) * (BOX + BOX_GAP), BOX_Y, BOX, BOX + 20, "coopSeat" .. i, seatTip(i))
-    end
-    addButton(CAREER[1], CAREER[2], CAREER[3], CAREER[4], "coopCareer", CAREER_TIP)
-    addButton(SQUAD[1], SQUAD[2], SQUAD[3], SQUAD[4], "coopSquad", SQUAD_TIP)
-    local canStart = net.role == "host" or net.role == "offline"
-    addButton(580, 185, 200, 465, "coopCampaign", (campaign.hasSave() and "Your co-op war" or "Start your co-op war") ..
-        ": the day, the map and the next mission." ..
-        (canStart and "\nCampaign starts the next mission for everyone." or "\nThe host starts the missions.") ..
-        "\nYour own campaign is not touched.")
-    addButton(805, 185, 200, 465, "coopClassic", canStart
-        and "Co-op Classic, DEFENSE: your squads start in the middle around a radar,\nthe Germans come from both sides. Ten of them at the radar and it's over.\nPick a Classic mode next (trench and para modes play as usual).\nRank and ribbons go to your co-op career; your real Classic is not touched."
-        or "The host starts the battle. You'll be pulled in when it begins.")
-    if lobby.side() then
-        for side, b in pairs(SIDE) do
-            addButton(b[1], b[2], b[3], b[4], "coopSide_" .. side, not canStart and "The host picks the side"
-                or side == "german" and "Co-op Classic as the Germans, with your co-op German career"
-                or "Co-op Classic as the U.S. Army, with your co-op US career")
+            if seatCard(i) then addButton(CHIP.x + (i - 1) * CHIP.step, CHIP.y, CHIP.w, CHIP.h, "coopChip" .. i, seatTip(i):gsub("\nClick[^\n]*$", "")) end
         end
     end
-    addButton(1030, 185, 200, 465, "coopOptions", "Co-op settings (port, debug log)")
-    if net.role == "host" or net.role == "offline" then
-        addButton(FIELD.x, FIELD.y, FIELD.w, FIELD.h, "coopField", net.role == "host"
-            and "The address your teammates type. Your local one is shown; paste a playit.gg address here for online play."
-            or "The host's address: an IP (192.168.0.10:47913) or a playit.gg address. Ctrl+V pastes, Enter joins.")
-    end
-    for i, l in ipairs(links()) do
-        addButton(TILE.x + 30, LINK_Y[i], TILE.w - 60, 32, l[1], l[3])
-    end
-    addButton(32, 686, 80, 30, "coopBack", "Back to the main menu")
+    if at == "lobby" then registerLobby()
+    elseif at == "campaign" then registerMap()
+    elseif at == "room" then registerRoom() end
 end
 
 -- ---------------------------------------------------------------- click handlers
@@ -477,10 +875,16 @@ function coopBackButton()
     mouseOverText = ""
 end
 
+function coopHubBackButton()
+    click()
+    mouseOverText = ""
+    menuPage = lobby.getPage() -- the lobby; Back there leaves co-op
+end
+
 function coopHostButton()
     click()
     lobby.fieldFocus = false
-    net.hostGame(port(), requireCode())
+    net.hostGame(port(), net.isOn("joinCode", true))
 end
 
 function coopJoinButton()
@@ -502,12 +906,8 @@ function coopLeaveButton()
     net.leave()
 end
 
-function coopReadyButton()
-    click()
-    net.setReady(not net.myReady())
-end
-
 function coopNothingButton() end
+function coopHelpButton() end
 
 function coopFieldButton()
     lobby.fieldFocus = true
@@ -516,7 +916,7 @@ end
 function coopCopyButton()
     click()
     love.system.setClipboardText(shareAddress())
-    flash("Copied!")
+    flash("Copied: send it to your teammates")
 end
 
 function coopPasteButton()
@@ -539,15 +939,13 @@ end
 function coopLocalButton()
     click()
     setFieldText("")
-    flash("Local address")
+    flash("This game's own address")
 end
 
 function coopClearButton()
     click()
     setFieldText("")
 end
-
-function coopHelpButton() end
 
 function coopInviteButton()
     click()
@@ -556,37 +954,8 @@ function coopInviteButton()
     if not ok then flash("Steam invite: " .. tostring(why)) end
 end
 
-local function seatClick(i)
-    if net.role == "host" and not isMe(i) and net.seats[i] then
-        -- removing a player takes two clicks within 3 seconds
-        if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
-            click()
-            lobby.kickArm = nil
-            net.kick(i)
-        else
-            lobby.kickArm, lobby.kickArmAt = i, love.timer.getTime()
-        end
-        return
-    end
-    if isMe(i) then
-        click()
-        profile.loadSettings()
-        profile.nextShowcase()
-        lobby.preview = nil
-        net.refreshCard()
-    end
-end
-for i = 1, 4 do _G["coopSeat" .. i .. "Button"] = function() seatClick(i) end end
-
--- Where the game's "back to the main menu" goes while co-op is open (coop_campaign.lua):
--- the page Career or Squad was opened from, the lobby or the co-op page.
-lobby.returnPage = nil
-function lobby.backPage()
-    return lobby.returnPage or lobby.getHubPage()
-end
-
 function coopCampaignButton()
-    -- anyone opens their own co-op save; only the host (or offline) starts missions there
+    -- anyone opens their own map; only the host (or offline) starts missions
     click()
     lobby.fieldFocus = false
     local ok, why = campaign.enter()
@@ -596,88 +965,32 @@ function coopCampaignButton()
     end
     mouseOverText = ""
     lobby.returnPage = lobby.getHubPage()
-    menuPage = lobby.getHubPage() -- the co-op page
+    menuPage = lobby.getHubPage()
+    openMap()
 end
 
--- Career and Squad: the game's own screens on the co-op profile, from the lobby or the co-op page
-local function openOnCoop(screen, from)
+-- Career and Squad: the game's own screens on the co-op profile. Back returns to our screen
+-- they were opened from.
+local function openOnCoop(open)
     click()
     lobby.fieldFocus = false
-    local ok, why = campaign.enter() -- (already open from the co-op page)
+    local at = screen()
+    local from = at == "lobby" and lobby.getPage() or at == "campaign" and lobby.getHubPage() or lobby.returnPage or lobby.getPage()
+    local ok, why = campaign.enter() -- (already open on the map)
     if not ok then
         net.status = "Co-op career: " .. tostring(why)
         return
     end
     mouseOverText = ""
     lobby.returnPage = from
-    screen()
+    open()
 end
-
-function coopCareerButton() openOnCoop(menu_careerButton, lobby.getPage()) end
-function coopSquadButton() openOnCoop(menu_squadButton, lobby.getPage()) end
-function coopHubCareerButton() openOnCoop(menu_careerButton, lobby.getHubPage()) end
-function coopHubSquadButton() openOnCoop(menu_squadButton, lobby.getHubPage()) end
-
-function coopHubCampaignButton()
-    if not (net.role == "host" or net.role == "offline") then
-        if mnbCoop and mnbCoop.notice then mnbCoop.notice("Only the host starts missions") end
-        return
-    end
-    click()
-    mouseOverText = ""
-    menu_campaignButton()
-end
-
-function coopHubBackButton()
-    click()
-    mouseOverText = ""
-    menuPage = lobby.getPage() -- the Multiplayer screen; Back there leaves co-op
-end
-
--- The four restarts (campaign.restart), on the co-op page's header line: high on the screen,
--- so their tooltips have room below (on the bottom bar they ran off the screen). Each needs two clicks within 3 seconds.
-lobby.RESTARTS = {
-    { kind = "war", label = "New war", done = "New war: back to D-Day, your career and soldiers came along",
-        tip = "Back to D-Day: the day, sector and map start over.\nYour career, ribbons and soldiers stay." },
-    { kind = "career", label = "New career", done = "New career: rank, abilities and ribbons start over",
-        tip = "Your rank, XP, commander abilities, ribbons and co-op Classic rank start over.\nThe war and your soldiers stay." },
-    { kind = "squad", label = "New squad", done = "New squad: six new rookies",
-        tip = "Six new rookies replace your soldiers.\nThe war and your career stay." },
-    { kind = "fresh", label = "Fresh start", done = "Fresh start: everything starts over",
-        tip = "Everything starts over: the war, your career, your Classic rank and your soldiers." },
-}
-lobby.RESTART_AT = { x0 = 590, y = 128, w = 160 } -- (each label is w - 10 wide)
-lobby.restartKind, lobby.restartAt = nil, 0
-
-function lobby.restartArmed(kind)
-    return lobby.restartKind == kind and love.timer.getTime() - lobby.restartAt < 3
-end
-
-local function restartClick(r)
-    click()
-    if not lobby.restartArmed(r.kind) then
-        lobby.restartKind, lobby.restartAt = r.kind, love.timer.getTime()
-        return
-    end
-    lobby.restartKind = nil
-    local ok, why = campaign.restart(r.kind)
-    if mnbCoop and mnbCoop.notice then mnbCoop.notice(ok and r.done or (r.label .. ": " .. tostring(why))) end
-    if ok then menuPage = lobby.getHubPage() end
-    mouseOverText = ""
-end
-for _, r in ipairs(lobby.RESTARTS) do
-    _G["coopRestart_" .. r.kind .. "Button"] = function() restartClick(r) end
-end
--- (older names)
-function coopHubNewWarButton() restartClick(lobby.RESTARTS[1]) end
-function coopHubFreshStartButton() restartClick(lobby.RESTARTS[4]) end
+function coopCareerButton() openOnCoop(menu_careerButton) end
+function coopSquadButton() openOnCoop(menu_squadButton) end
 
 -- Co-op Classic (coop_defense.lua): the game's Classic, with the defense layout
 function coopClassicButton()
-    if not (net.role == "host" or net.role == "offline") then
-        if mnbCoop and mnbCoop.notice then mnbCoop.notice("Only the host starts battles") end
-        return
-    end
+    if not canStart() then return notice("Only the host starts battles") end
     -- READY is asked once the host picks a mode (the ready room, lobby.gate). A battle under
     -- way in the co-op Classic save is carried on at once, with no mode to pick: so it is
     -- asked here, before it starts (otherwise it skips the ready).
@@ -685,10 +998,7 @@ function coopClassicButton()
     if campaign.active then pcall(campaign.exit) end -- Classic has its own save
     -- co-op Classic runs on its own Classic profile (coop/classic), never the real one
     local ok, why = campaign.classic.enter()
-    if not ok then
-        if mnbCoop and mnbCoop.notice then mnbCoop.notice("Co-op Classic: " .. tostring(why)) end
-        return
-    end
+    if not ok then return notice("Co-op Classic: " .. tostring(why)) end
     click()
     mouseOverText = ""
     lobby.fieldFocus = false
@@ -699,25 +1009,25 @@ end
 function coopOptionsButton()
     click()
     local menu = modMenu()
-    if menu and menu.modList and menu.PAGE_MOD_OPTIONS then
-        local found = false
-        for i, id in ipairs(menu.modList) do
-            if id == "mnb_coop" then menu.activeModIndex = i found = true end
-        end
-        if not found then
-            -- the menu is there but didn't take our config.lua: say so (the log has QM's reason)
-            print("[mnb_coop] options: the mod menu has no mnb_coop entry (config.lua not loaded)")
-            net.status = "The mod menu didn't load the co-op options (see QuarterMaster's log)"
-            return
-        end
-        menuPage = menu.PAGE_MOD_OPTIONS
-        -- its Back goes to the main menu: from here it comes back to the lobby (lobby.updateRoom)
-        lobby.optionsFrom = lobby.getPage()
-        lobby.returnPage = lobby.getPage() -- (with the co-op save open, campaign.update asks this)
-        mouseOverText = ""
-    else
-        net.status = "Update QuarterMaster (1.8 or newer) to change co-op options"
+    if not (menu and menu.modList and menu.PAGE_MOD_OPTIONS) then
+        return notice("Update QuarterMaster (1.8 or newer) to change co-op options")
     end
+    local found = false
+    for i, id in ipairs(menu.modList) do
+        if id == "mnb_coop" then menu.activeModIndex = i found = true end
+    end
+    if not found then
+        -- the menu is there but didn't take our config.lua: say so (the log has QM's reason)
+        print("[mnb_coop] options: the mod menu has no mnb_coop entry (config.lua not loaded)")
+        return notice("The mod menu didn't load the co-op options (see QuarterMaster's log)")
+    end
+    -- its Back goes to the main menu: from here it comes back to our screen (lobby.updateRoom)
+    local at = screen()
+    local from = at == "campaign" and lobby.getHubPage() or lobby.getPage()
+    menuPage = menu.PAGE_MOD_OPTIONS
+    lobby.optionsFrom = from
+    lobby.returnPage = from -- (with the co-op save open, campaign.update asks this)
+    mouseOverText = ""
 end
 
 -- ---------------------------------------------------------------- keyboard
@@ -796,10 +1106,10 @@ function lobby.updatePresence()
     end
 end
 
--- ---------------------------------------------------------------- drawing
+-- ---------------------------------------------------------------- drawing: the party
 -- The card shown in seat i: the lobby's, or our own preview while offline.
 function seatCard(i)
-    if net.role == "offline" then
+    if net.role == "offline" or net.role == "connecting" then
         if i ~= 1 then return nil end
         if not lobby.preview then
             local bytes = profile.avatarBytes()
@@ -816,373 +1126,569 @@ function seatCard(i)
 end
 
 function isMe(i)
-    return i == net.mySeat or (net.role == "offline" and i == 1)
+    return i == net.mySeat or ((net.role == "offline" or net.role == "connecting") and i == 1)
 end
 
-local function drawSeat(i)
-    local x, y = BOX_X + (i - 1) * (BOX + BOX_GAP), BOX_Y
-    local s = seatCard(i)
-    -- grey card like the menu tiles, picture inside a black frame
-    love.graphics.setColor(rgba(PANEL, s and fade() or 140))
-    love.graphics.rectangle("fill", x, y, BOX, BOX)
-    if s then
-        love.graphics.setColor(rgba(WHITE))
-        if s.avatar then
-            love.graphics.draw(s.avatar, x + 4, y + 4, 0, (BOX - 8) / s.avatar:getWidth(), (BOX - 8) / s.avatar:getHeight())
-        else
-            profile.drawFace(s.face, x + 4, y + 4, BOX - 8)
-        end
-        local img = profile.showcaseImage(s.show)
-        if img then
-            local scale = math.min(30 / img:getWidth(), 30 / img:getHeight())
-            love.graphics.setColor(rgba(BLACK, 170))
-            love.graphics.rectangle("fill", x + BOX - 38, y + BOX - 38, 34, 34)
-            love.graphics.setColor(rgba(WHITE))
-            love.graphics.draw(img, x + BOX - 21, y + BOX - 21, 0, scale, scale, img:getWidth() / 2, img:getHeight() / 2)
-        end
-        if s.ready then
-            love.graphics.setColor(rgba(RED, 230))
-            love.graphics.rectangle("fill", x + 4, y + 4, BOX - 8, 18)
-            outlined("READY", x, y + 4, BOX, "center", nonoFont, WHITE)
-        end
-        -- mods to look at (coop_mods.lua): a "!" in the corner, orange to check, red serious
-        local worst = modcheck.worst(lobby.modDiffsFor(i))
-        if worst >= 2 then
-            love.graphics.setColor(rgba(worst >= 3 and { 200, 30, 30 } or { 220, 140, 20 }, 235))
-            love.graphics.rectangle("fill", x + BOX - 24, y + 24, 20, 20)
-            outlined("!", x + BOX - 24, y + 26, 20, "center", nonoFont, WHITE)
-        end
-        -- where they are (lobby, campaign, battle report...), along the card's bottom
-        local where = net.role ~= "offline" and s.where and net.WHERE[s.where]
-        if where then
-            love.graphics.setColor(rgba(BLACK, 190))
-            love.graphics.rectangle("fill", x + 4, y + BOX - 24, BOX - 8, 18)
-            outlined(where[1], x, y + BOX - 24, BOX, "center", nonoFont, s.where == "lobby" and LIGHT or WHITE)
-        end
-        if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
-            love.graphics.setColor(rgba(RED, 200))
-            love.graphics.rectangle("fill", x + 4, y + 4, BOX - 8, BOX - 8)
-            outlined("REMOVE?", x, y + BOX / 2 - 9, BOX, "center", nonoFont, WHITE)
-        end
-        local nameColor = isMe(i) and LIGHT or WHITE
-        outlined(s.name, x - 10, y + BOX + 3, BOX + 20, "center", nonoFont, nameColor)
+local function seatColor(i)
+    local c = net.SEAT_COLORS[i] or { 200, 200, 200 }
+    return { math.min(1, c[1] / 255 * 1.35), math.min(1, c[2] / 255 * 1.35), math.min(1, c[3] / 255 * 1.35) }
+end
+
+local function drawAvatar(s, x, y, size)
+    ui.color({ 0.03, 0.03, 0.03 })
+    love.graphics.rectangle("fill", x, y, size, size)
+    love.graphics.setColor(1, 1, 1, 1)
+    if s.avatar then
+        love.graphics.draw(s.avatar, x, y, 0, size / s.avatar:getWidth(), size / s.avatar:getHeight())
     else
-        outlined("OPEN", x, y + BOX / 2 - 9, BOX, "center", nonoFont, DIM)
+        profile.drawFace(s.face, x + size * 0.04, y + size * 0.12, size * 0.92)
     end
-    love.graphics.setColor(rgba(BLACK))
-    love.graphics.rectangle("line", x + 4, y + 4, BOX - 8, BOX - 8)
-    -- seat colour stripe along the bottom of a taken seat
-    if s then
-        love.graphics.setColor(rgba(net.SEAT_COLORS[i]))
-        love.graphics.rectangle("fill", x, y + BOX - 4, BOX, 4)
+end
+
+-- what a player is doing, for their card: text, colour
+local function seatState(i, s)
+    if net.role == "offline" or net.role == "connecting" then return "not in a lobby", ui.FAINT end
+    if net.stage and i ~= net.starter() then
+        if s.ready then return "READY", ui.GREEN end
+        return "NOT READY", ui.SOFT
     end
-    if hovered(x, y, BOX, BOX + 20) and s then
-        love.graphics.setColor(rgba(RED))
-        love.graphics.setLineWidth(2)
-        love.graphics.rectangle("line", x, y, BOX, BOX)
+    local where = s.where and net.WHERE[s.where]
+    return where and where[1] or "", ui.SOFT
+end
+
+-- a mod difference worth a look (coop_mods.lua): orange to check, red serious
+local function drawModFlag(i, x, y)
+    local worst = modcheck.worst(lobby.modDiffsFor(i))
+    if worst < 2 then return end
+    ui.color(worst >= 3 and ui.HOT or ui.GOLD)
+    love.graphics.rectangle("fill", x, y, 18, 18)
+    ui.line("!", x, y, 18, "center", "small", ui.BG)
+end
+
+local function drawChips()
+    for i = 1, net.MAX_SEATS do
+        local s = seatCard(i)
+        local x, y = CHIP.x + (i - 1) * CHIP.step, CHIP.y
+        if s then
+            ui.panel(x, y, CHIP.w, CHIP.h)
+            ui.color(seatColor(i))
+            love.graphics.rectangle("fill", x, y, 4, CHIP.h)
+            drawAvatar(s, x + 10, y + 7, 44)
+            ui.line(s.name, x + 62, y + 8, CHIP.w - 70, "left", { "mid", "small", "tiny" })
+            local text, color = seatState(i, s)
+            ui.line(text, x + 62, y + 33, CHIP.w - 70, "left", { "small", "tiny" }, color)
+            drawModFlag(i, x + CHIP.w - 22, y + 4)
+        elseif net.role == "host" or net.role == "client" then
+            ui.color(ui.LINE, 0.6)
+            love.graphics.setLineWidth(1)
+            love.graphics.rectangle("line", x + 0.5, y + 0.5, CHIP.w - 1, CHIP.h - 1)
+            ui.line("OPEN", x, y + 18, CHIP.w, "center", "small", ui.FAINT)
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- drawing: header and footer
+local TITLE = { lobby = "LOBBY", campaign = "THE FRONT", room = "READY ROOM", career = "CAREER", squad = "YOUR SQUAD", classic = "CLASSIC" }
+
+local function drawHeader(id, height)
+    ui.color(ui.HEADER)
+    love.graphics.rectangle("fill", 0, 0, 1280, height)
+    ui.color(ui.RED)
+    love.graphics.rectangle("fill", 40, 20, 5, 54)
+    ui.line("MUD AND BLOOD CO-OP", 56, 18, 400, "left", "small", ui.SOFT)
+    ui.line(TITLE[id] or "", 56, 34, 500, "left", { "title", "big" }, ui.TEXT)
+    if id ~= "lobby" then drawChips() end -- (the lobby has the big cards)
+    if id ~= "room" then
+        for _, t in ipairs(tabRects()) do
+            local on = t.id == id
+            local hot = not t.off and ui.hovered(t.x, t.y, t.w, t.h)
+            if on or hot then
+                ui.color(on and ui.PANEL or ui.RAISED)
+                love.graphics.rectangle("fill", t.x, t.y, t.w, t.h)
+            end
+            ui.line(t.label, t.x, t.y + 5, t.w, "center", "mid", t.off and ui.FAINT or (on or hot) and ui.TEXT or ui.SOFT)
+            ui.color(on and ui.HOT or ui.LINE)
+            love.graphics.rectangle("fill", t.x, t.y + t.h - 3, t.w, 3)
+        end
+    else
+        local op = lobby.room and lobby.room.op or net.op
+        ui.line((op and not op.resume and "Pick who goes" or "Get set") .. (starting() and ", then START." or ", then press READY. " .. seatName(net.starter()) .. " starts it."),
+            56, TABS_Y + 2, 700, "left", "mid", ui.SOFT)
+    end
+    ui.color(ui.LINE)
+    love.graphics.rectangle("fill", 0, height - 1, 1280, 1)
+end
+
+local function drawFooter(back, backW, right)
+    ui.color(ui.LINE)
+    love.graphics.rectangle("fill", 40, 676, 1200, 1)
+    ui.line(back, 40, 683, 300, "left", "big", ui.hovered(40, 684, backW, 30) and ui.HOT or ui.TEXT)
+    if right then ui.line(right, 440, 690, 800, "right", "small", ui.SOFT) end
+end
+
+-- ---------------------------------------------------------------- drawing: the lobby
+local function drawSeat(i)
+    local x, y, w, h = CARD.x + (i - 1) * CARD.step, CARD.y, CARD.w, CARD.h
+    local s = seatCard(i)
+    if not s then
+        ui.color(ui.PANEL, 0.45)
+        love.graphics.rectangle("fill", x, y, w, h)
+        local invite = net.role == "host" and lobby.steam and lobby.steam.ok
+        local hot = invite and ui.hovered(x, y, w, h)
+        ui.color(hot and ui.HOT or ui.LINE, hot and 1 or 0.7)
         love.graphics.setLineWidth(1)
+        love.graphics.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1)
+        ui.line("OPEN SEAT", x, y + h / 2 - 26, w, "center", "big", hot and ui.TEXT or ui.FAINT)
+        ui.line(invite and "click to invite a friend" or net.role == "offline" and "host a lobby to fill it" or "waiting for a teammate",
+            x, y + h / 2 + 8, w, "center", "small", ui.FAINT)
+        return
     end
-end
-
--- A picture tile like the main menu's: grey panel, red-tinted picture in a black frame,
--- outlined title near the bottom. `frame` = { x, y, w, h } of the picture.
-local function drawTile(x, y, w, h, frame, icon, title, titleY, enabled, sub)
-    local hot = enabled and hovered(x, y, w, h)
-    love.graphics.setColor(rgba(PANEL))
-    love.graphics.rectangle("fill", x, y, w, h)
-    if icon then
-        love.graphics.setColor(rgba(RED, enabled and fade() or 110))
-        love.graphics.draw(icon, frame[1], frame[2], 0, frame[3] / icon:getWidth(), frame[4] / icon:getHeight())
+    ui.panel(x, y, w, h, ui.hovered(x, y, w, h) and ui.RAISED or nil)
+    ui.color(seatColor(i))
+    love.graphics.rectangle("fill", x, y, w, 5)
+    drawAvatar(s, x + (w - 112) / 2, y + 20, 112)
+    ui.line(s.name, x + 12, y + 138, w - 24, "center", { "big", "mid", "small" })
+    local online = net.role ~= "offline" and net.role ~= "connecting"
+    local tag = isMe(i) and "YOU" or "TEAMMATE"
+    if online and i == 1 then tag = net.leader == 1 and "HOST" or "SERVER HOST"
+    elseif online and i == net.leader then tag = "GAME HOST" end
+    ui.line(tag, x, y + 170, w, "center", "small", online and i == net.leader and net.leader ~= 1 and ui.GOLD or ui.SOFT)
+    local img = profile.showcaseImage(s.show)
+    if img then ui.icon(img, x + w / 2 - 34, y + 192, 68, 42) end
+    local show = profile.showcaseText(s.show)
+    if show ~= "" then ui.line((show:match("^[^\n]*")), x + 10, y + 238, w - 20, "center", { "small", "tiny" }, ui.SOFT) end
+    if lobby.canLead(i) then
+        ui.button(x + 12, y + CARD.lead, w - 24, CARD.leadH, i == 1 and "PLAY MY CAMPAIGN" or "MAKE GAME HOST", { size = { "small", "tiny" } })
+    elseif online and net.playerCount() > 1 and i == net.leader then
+        ui.line(i == net.mySeat and "Your campaign is played" or "Their campaign is played", x, y + CARD.lead + 5, w, "center", "small", ui.GOLD)
     end
-    love.graphics.setColor(rgba(BLACK))
-    love.graphics.rectangle("line", frame[1], frame[2], frame[3], frame[4])
-    outlined(title, x, titleY, w, "center", bigFont, hot and RED or (enabled and WHITE or DIM))
-    if sub then outlined(sub, x, titleY + 32, w, "center", nonoFont, DIM) end
-end
-
--- CAREER and SQUAD, same tiles in the same place on the lobby and the co-op page
--- (and where the game's main menu has them)
-local function drawCareerSquad()
-    drawTile(CAREER[1], CAREER[2], CAREER[3], CAREER[4], { 75, 210, 150, 115 }, profileIcon1, "CAREER", 355, true)
-    -- "sort who goes" between the picture and the title
-    drawTile(SQUAD[1], SQUAD[2], SQUAD[3], SQUAD[4], { 75, 455, 150, 115 }, squadIcon1, "SQUAD", 602, true)
-    outlined("sort who goes", SQUAD[1], 578, SQUAD[3], "center", nonoFont, DIM)
+    local state, color = seatState(i, s)
+    if s.ping and not isMe(i) then state = state .. "   " .. math.floor(s.ping) .. " ms" end
+    ui.color({ 0.05, 0.046, 0.042 }, 0.8)
+    love.graphics.rectangle("fill", x + 1, y + h - 33, w - 2, 32)
+    ui.line(state, x, y + h - 26, w, "center", "small", color)
+    drawModFlag(i, x + w - 26, y + 14)
+    if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
+        ui.color(ui.RED, 0.92)
+        love.graphics.rectangle("fill", x + 1, y + 120, w - 2, 50)
+        ui.line("REMOVE? CLICK AGAIN", x, y + 134, w, "center", "mid")
+    end
 end
 
 local function drawConnection()
-    local hosting = net.role == "host"
-    love.graphics.setColor(rgba(PANEL))
-    love.graphics.rectangle("fill", TILE.x, TILE.y, TILE.w, TILE.h)
-    -- the "picture" of this tile is a dark panel with the address box and the status
-    love.graphics.setColor(rgba({ 20, 20, 20 }, 235))
-    love.graphics.rectangle("fill", FRAME.x, FRAME.y, FRAME.w, FRAME.h)
-    love.graphics.setColor(rgba(BLACK))
-    love.graphics.rectangle("line", FRAME.x, FRAME.y, FRAME.w, FRAME.h)
+    local x, y, w = CONN.x, CONN.y, CONN.w
+    ui.panel(x, y, w, CONN.h)
+    local hosting, off = net.role == "host", net.role == "offline"
+    ui.heading(hosting and "HOSTING" or off and "JOIN A LOBBY" or net.role == "client" and "CONNECTED" or "CONNECTING", x + 20, y + 16, w - 40)
+    ui.line(hosting and "Your address" or off and "The host's address" or "Host", x + 20, y + 42, w - 40, "left", "small", ui.FAINT)
 
-    local label = hosting and "YOUR ADDRESS" or (net.role == "offline" and "HOST ADDRESS" or "CONNECTED TO")
-    outlined(label, FRAME.x + 10, FRAME.y + 10, FRAME.w - 20, "left", nonoFont, LIGHT)
-
-    local editable = hosting or net.role == "offline"
-    love.graphics.setColor(rgba(editable and { 45, 45, 45 } or { 30, 30, 30 }))
+    local editable = hosting or off
+    ui.color({ 0.04, 0.037, 0.034 })
     love.graphics.rectangle("fill", FIELD.x, FIELD.y, FIELD.w, FIELD.h)
-    love.graphics.setColor(rgba((lobby.fieldFocus or (editable and hovered(FIELD.x, FIELD.y, FIELD.w, FIELD.h))) and RED or BLACK))
-    love.graphics.rectangle("line", FIELD.x, FIELD.y, FIELD.w, FIELD.h)
-    local text = fieldText()
-    if net.role == "client" or net.role == "connecting" then text = lobby.address or "" end
-    local caret = (lobby.fieldFocus and math.floor(love.timer.getTime() * 2) % 2 == 0) and "|" or ""
-    -- long addresses (playit ones) show their end, which is the part you're typing
-    local function fitted(s)
-        local font, w = cardFont, FIELD.w - 16
-        if font:getWidth(s) > w then font = nonoFont end
-        local cut = false
-        while #s > 1 and font:getWidth((cut and "..." or "") .. s) > w do s, cut = s:sub(2), true end
-        return (cut and "..." or "") .. s, font
-    end
+    ui.color((lobby.fieldFocus or (editable and ui.hovered(FIELD.x, FIELD.y, FIELD.w, FIELD.h))) and ui.HOT or ui.LINE)
+    love.graphics.setLineWidth(1)
+    love.graphics.rectangle("line", FIELD.x + 0.5, FIELD.y + 0.5, FIELD.w - 1, FIELD.h - 1)
+    local text, color = fieldText(), ui.TEXT
+    if not editable then text = net.seats[1] and net.seats[1].name or lobby.address or "" end
     if text == "" and not lobby.fieldFocus then
-        if hosting then
-            local s, font = fitted(baseAddress()) -- the join code is shown below and added by COPY
-            outlined(s, FIELD.x + 8, FIELD.y + (font == cardFont and 5 or 7), FIELD.w - 16, "left", font, WHITE)
-        else
-            outlined("click, type or paste", FIELD.x + 8, FIELD.y + 7, FIELD.w - 16, "left", nonoFont, DIM)
-        end
-    else
-        local s, font = fitted(text .. caret)
-        outlined(s, FIELD.x + 8, FIELD.y + (font == cardFont and 5 or 7), FIELD.w - 16, "left", font, WHITE)
+        text, color = hosting and baseAddress() or "click, type or paste", hosting and ui.TEXT or ui.FAINT
     end
+    if lobby.fieldFocus and math.floor(love.timer.getTime() * 2) % 2 == 0 then text = text .. "|" end
+    -- long addresses (playit ones) show their end, which is the part you're typing
+    local font = ui.font("mid")
+    if font:getWidth(text) > FIELD.w - 20 then font = ui.font("small") end
+    local cut = false
+    while #text > 1 and font:getWidth((cut and "..." or "") .. text) > FIELD.w - 20 do text, cut = text:sub(2), true end
+    ui.line((cut and "..." or "") .. text, FIELD.x + 10, FIELD.y + (FIELD.h - font:getHeight()) / 2, FIELD.w - 16, "left",
+        font == ui.font("mid") and "mid" or "small", color)
 
     local status = net.status
-    if lobby.flash and love.timer.getTime() - lobby.flashAt < 1.5 then status = lobby.flash end
-    outlined(status, FRAME.x + 10, FIELD.y + FIELD.h + 10, FRAME.w - 20, "left", nonoFont, LIGHT)
+    if lobby.flash and love.timer.getTime() - lobby.flashAt < 2 then status = lobby.flash end
     if hosting then
-        local guardText = net.joinCode and ("Join code " .. net.joinCode .. " (in the copied address)") or "Open lobby: no join code"
-        if net.blocked > 0 then guardText = guardText .. "\nTurned away: " .. net.blocked end
-        outlined(guardText, FRAME.x + 10, FIELD.y + FIELD.h + 32, FRAME.w - 20, "left", nonoFont, DIM)
-    end
-
-    -- title + info + links, like COMMUNITY / DISCORD / WIKI...
-    local title = hosting and "HOSTING" or (net.role == "client" and "IN LOBBY" or "CONNECTION")
-    outlined(title, TILE.x, 385, TILE.w, "center", bigFont, WHITE)
-    local list = links()
-    if net.role == "client" or net.role == "connecting" then
-        local info = net.role == "client" and ("Players " .. net.playerCount() .. "/" .. net.MAX_SEATS ..
-            "\n\nClick your card to change\nwhat it shows.\n\nWhen the host picks a mode,\nyou get a READY button.") or "Connecting..."
-        outlined(info, TILE.x + 20, 430, TILE.w - 40, "center", nonoFont, WHITE)
-    end
-    for i, l in ipairs(list) do
-        local hot = hovered(TILE.x + 30, LINK_Y[i], TILE.w - 60, 32)
-        outlined(l[2], TILE.x, LINK_Y[i], TILE.w, "center", bigFont, hot and WHITE or RED)
-    end
-end
-
-local function headerText()
-    local p = port()
-    if net.role == "host" then
-        return "CO-OP LOBBY, hosting on port " .. p .. ", " .. net.playerCount() .. "/" .. net.MAX_SEATS .. " players"
-    elseif net.role == "client" then
-        return "CO-OP LOBBY, " .. net.playerCount() .. "/" .. net.MAX_SEATS .. " players"
-    elseif net.role == "connecting" then
-        return "CO-OP, connecting..."
-    end
-    return "CO-OP, host a lobby or join one"
-end
-
--- The co-op page: Career and Squad stacked in column 1 (where the main menu has
--- them), the Campaign tile in column 2, and a briefing panel with your six soldiers.
-local function drawHub()
-    local p = campaign.profile or player
-    love.graphics.setFont(bigFont)
-    love.graphics.setColor(rgba({ 120, 120, 120 }))
-    love.graphics.print("CO-OP CAMPAIGN, day " .. tostring(p.dayz or 1), 30, 130)
-
-    local canStart = net.role == "host" or net.role == "offline"
-    drawCareerSquad()
-    drawTile(275, 185, 200, 465, { 300, 210, 150, 360 }, campaingIcon1, "CAMPAIGN", 590, canStart,
-        canStart and "next mission" or "host starts it")
-
-    -- briefing panel: who goes on the next mission
-    local x, y, w, h = 500, 185, 730, 465
-    love.graphics.setColor(rgba(PANEL))
-    love.graphics.rectangle("fill", x, y, w, h)
-    love.graphics.setColor(rgba({ 20, 20, 20 }, 235))
-    love.graphics.rectangle("fill", x + 25, y + 25, w - 50, h - 50)
-    love.graphics.setColor(rgba(BLACK))
-    love.graphics.rectangle("line", x + 25, y + 25, w - 50, h - 50)
-    local players = campaign.playersNow()
-    local share = campaign.share(players)
-    outlined("YOUR SQUAD", x + 45, y + 40, 300, "left", bigFont, WHITE)
-    local cap = campaign.levelCap(p.gainz)
-    outlined(players .. (players == 1 and " player" or " players") .. ", you bring " .. share ..
-        "   |   " .. (cap < 11 and ("this day: soldiers can reach level " .. cap) or "no level cap from here on"),
-        x + 45, y + 72, w - 90, "left", nonoFont, LIGHT)
-    local troops = type(p.deployedTroops) == "table" and p.deployedTroops or {}
-    for k, pos in ipairs(campaign.PRIORITY) do
-        local s = troops[pos]
-        local col, row = (k - 1) % 2, math.floor((k - 1) / 2)
-        local rx, ry = x + 45 + col * 330, y + 110 + row * 100
-        if type(s) == "table" then
-            local going = k <= share
-            love.graphics.setColor(rgba(going and { 45, 45, 45 } or { 32, 32, 32 }))
-            love.graphics.rectangle("fill", rx, ry, 310, 84)
-            love.graphics.setColor(1, 1, 1, going and 1 or 0.55)
-            profile.drawFace({ eyes = s.eyes, nose = s.nose, mouth = s.mouth, hair = s.hair }, rx + 8, ry + 8, 68)
-            outlined(tostring(s.name or "?"), rx + 86, ry + 8, 220, "left", cardFont or nonoFont, going and WHITE or DIM)
-            outlined("level " .. tostring(s.level or 1) .. "   " .. tostring(math.floor(tonumber(s.xp) or 0)) .. " XP",
-                rx + 86, ry + 36, 220, "left", nonoFont, LIGHT)
-            outlined(going and "GOING" or "HOME", rx + 86, ry + 58, 220, "left", nonoFont,
-                going and { 115, 205, 90 } or DIM)
+        ui.para(status, x + 20, y + 104, w - 40, "left", "small")
+        ui.line((net.joinCode and "Join code " .. net.joinCode .. " (the copied address has it)" or "No join code: anyone with the address can join") ..
+            (net.blocked > 0 and ("   turned away: " .. net.blocked) or ""), x + 20, y + 146, w - 40, "left", { "small", "tiny" }, ui.FAINT)
+    elseif off then
+        ui.para(status == "Offline" and "Or accept a friend's Steam invite, or Join Game on them in your Steam friends list." or status,
+            x + 20, y + 152, w - 40, "left", "small")
+        ui.heading("OR OPEN YOUR OWN", x + 20, y + 236, w - 40)
+    else
+        ui.para(status, x + 20, y + 108, w - 40, "left", "small")
+        if net.role == "client" then
+            ui.para(leading() and "You are the game host: your campaign is played. Open CAMPAIGN, pick a sector and a difficulty, and DEPLOY takes everyone to the ready room.\n\n" ..
+                "The battle runs on " .. seatName(1) .. "'s PC."
+                or "When a mission is picked you are taken to the ready room, where you choose your soldiers and press READY.\n\n" ..
+                "Until then the tabs above are yours: your map, your squad, your career.", x + 20, y + 136, w - 40, "left", "small", ui.FAINT)
         end
     end
-    outlined("Back", 50, 685, 100, "left", bigFont, hovered(32, 686, 80, 30) and RED or LIGHT)
-    -- the restarts, on the header line
-    local at = lobby.RESTART_AT
-    for i, r in ipairs(lobby.RESTARTS) do
-        local bx = at.x0 + (i - 1) * at.w
-        local armed = lobby.restartArmed(r.kind)
-        outlined(armed and "Sure? Click again" or r.label, bx, at.y + 2, at.w - 10, "right", bigFont,
-            (armed or hovered(bx, at.y, at.w - 10, 30)) and RED or DIM)
-    end
-    love.graphics.setColor(1, 1, 1, 1)
+    for _, b in ipairs(connButtons()) do ui.button(x + b[4], y + b[5], b[6], b[7], b[2], b[8]) end
 end
 
--- The ready room: who is ready, and the one big button (READY for a teammate, START for the host).
-local function drawRoom()
+local function drawMode(x, img, title, lines, enabled, hotW)
+    local y, w, h = MODE.y, MODE.w, MODE.h
+    local hot = enabled and ui.hovered(x, y, hotW or w, h)
+    ui.panel(x, y, w, h, hot and ui.RAISED or nil)
+    ui.picture(img, x + 12, y + 12, 170, h - 24, hot and ui.HOT or ui.RED, enabled and 1 or 0.5, 0.7)
+    ui.line(title, x + 202, y + 20, 200, "left", { "title", "big" }, hot and ui.HOT or (enabled and ui.TEXT or ui.FAINT))
+    for k, l in ipairs(lines) do
+        ui.line(l, x + 202, y + 68 + (k - 1) * 24, (hotW or w) - 216, "left", { "mid", "small", "tiny" }, k == 1 and ui.SOFT or ui.FAINT)
+    end
+end
+
+-- the co-op save for the Campaign tile's lines, read once while it isn't open
+local function campaignLines()
+    local p = campaign.active and campaign.profile or nil
+    if not p then
+        if lobby.savedFor ~= campaign.store.stamp() then
+            lobby.savedFor, lobby.saved = campaign.store.stamp(), campaign.store.table("campaign")
+        end
+        p = lobby.saved
+    else
+        lobby.savedFor = nil
+    end
+    if type(p) ~= "table" then return { "A new war, from Omaha Beach", "Six rookies are waiting" } end
+    local n, total = ops.securedCount(p)
+    if campaign.underWay(p) then
+        local s = type(p.coopOp) == "table" and ops.sector(p.coopOp.sector)
+        return { "A battle is under way" .. (s and ": " .. s.name or ""), n .. " of " .. total .. " sectors secured" }
+    end
+    return { "Next: " .. ops.sector(ops.current(p)).name, n .. " of " .. total .. " sectors secured" }
+end
+
+local function drawLobby()
     for i = 1, net.MAX_SEATS do drawSeat(i) end
-    local hosting = net.role == "host"
-    local title = (hosting and lobby.room and lobby.room.title) or net.stage or "CO-OP"
-    if title:find("CLASSIC", 1, true) and lobby.side() == "german" then title = title .. " AS THE GERMANS" end
-    love.graphics.setFont(bigFont)
-    love.graphics.setColor(rgba({ 120, 120, 120 }))
-    love.graphics.print(title .. ", get ready", 30, 130)
-
-    -- players panel
-    local x, y, w, h = ROOM_LIST[1], ROOM_LIST[2], ROOM_LIST[3], ROOM_LIST[4]
-    love.graphics.setColor(rgba(PANEL))
-    love.graphics.rectangle("fill", x, y, w, h)
-    love.graphics.setColor(rgba({ 20, 20, 20 }, 235))
-    love.graphics.rectangle("fill", x + 25, y + 25, w - 50, h - 50)
-    love.graphics.setColor(rgba(BLACK))
-    love.graphics.rectangle("line", x + 25, y + 25, w - 50, h - 50)
-    outlined(hosting and "WAITING FOR YOUR TEAMMATES" or "THE HOST PICKED " .. title, x + 45, y + 40, w - 90, "left", bigFont, WHITE)
-    outlined(hosting and "START unlocks once every teammate has pressed READY."
-        or "Press READY when you're set. The host starts the battle.", x + 45, y + 74, w - 90, "left", nonoFont, LIGHT)
-    local row = 0
-    for i = 1, net.MAX_SEATS do
-        local s = net.seats[i]
-        if s then
-            local ry = y + 115 + row * 80
-            row = row + 1
-            love.graphics.setColor(rgba({ 45, 45, 45 }))
-            love.graphics.rectangle("fill", x + 45, ry, w - 90, 64)
-            love.graphics.setColor(rgba(net.SEAT_COLORS[i]))
-            love.graphics.rectangle("fill", x + 45, ry, 6, 64)
-            outlined(tostring(s.name or ("Player " .. i)) .. (isMe(i) and "  (you)" or ""), x + 65, ry + 8, 400, "left", cardFont or nonoFont, WHITE)
-            local state, color
-            if i == 1 then
-                state, color = "HOST, starts it", LIGHT
-            elseif s.ready then
-                state, color = "READY", { 115, 205, 90 }
-            else
-                state, color = "not ready yet", DIM
-            end
-            outlined(state, x + 65, ry + 36, 400, "left", nonoFont, color)
+    drawConnection()
+    local lines = campaignLines()
+    if not leading() then lines[3] = seatName(net.leader) .. " picks the missions" end
+    drawMode(MODE.camp, campaingIcon1, "CAMPAIGN", lines, true)
+    local picked = lobby.side()
+    drawMode(MODE.classic, classicIcon1, "CLASSIC", { net.isOn("classicDefense", true) and "Defend the middle" or "Hold the line",
+        canStart() and "Waves until you break" or "The host starts it" }, canStart(), picked and SIDE.us[1] - MODE.classic - 8 or nil)
+    if picked then
+        ui.line("Play as", SIDE.us[1], MODE.y + 34, SIDE.us[3], "left", "small", ui.SOFT)
+        for side, b in pairs(SIDE) do
+            germanSide.drawSideButton(side, b[1], b[2], b[3], b[4], side == picked,
+                canStart() and ui.hovered(b[1], b[2], b[3], b[4]), 255, nil, ui.font("mid"), 10)
         end
     end
-
-    -- the big button
-    local bx, by, bw, bh = ROOM_BIG[1], ROOM_BIG[2], ROOM_BIG[3], ROOM_BIG[4]
-    local label, sub, lit, enabled
-    if hosting then
-        local missing = net.notReady()
-        enabled = #missing == 0
-        label, lit = "START", enabled
-        sub = enabled and "everyone is ready" or ("waiting for " .. table.concat(missing, ", "))
-    else
-        lit, enabled = net.myReady(), true
-        label = "READY"
-        sub = lit and "you're ready (click to take it back)" or "click when you're set"
-    end
-    local hot = enabled and hovered(bx, by, bw, bh)
-    love.graphics.setColor(rgba(PANEL))
-    love.graphics.rectangle("fill", bx, by, bw, bh)
-    love.graphics.setColor(rgba(lit and RED or { 20, 20, 20 }, lit and 235 or 220))
-    love.graphics.rectangle("fill", bx + 25, by + 25, bw - 50, bh - 140)
-    love.graphics.setColor(rgba(BLACK))
-    love.graphics.rectangle("line", bx + 25, by + 25, bw - 50, bh - 140)
-    outlined(label, bx, by + (bh - 140) / 2 + 10, bw, "center", bigFont, hot and (lit and WHITE or RED) or (enabled and WHITE or DIM))
-    outlined(sub, bx + 25, by + bh - 95, bw - 50, "center", nonoFont, lit and WHITE or LIGHT)
-
-    if hosting then
-        outlined("Cancel", 50, 685, 100, "left", bigFont, hovered(32, 686, 80, 30) and RED or LIGHT)
-    else
-        outlined("Leave lobby", 50, 685, 160, "left", bigFont, hovered(32, 686, 160, 30) and RED or LIGHT)
-    end
-    love.graphics.setColor(1, 1, 1, 1)
+    drawFooter("Back", 80, "Co-op " .. net.VERSION)
 end
 
-function lobby.draw()
-    if lobby.roomPage and menuPage == lobby.roomPage then
-        local ok, err = pcall(drawRoom)
-        if not ok then print("[mnb_coop] ready room: " .. tostring(err)) end
+-- ---------------------------------------------------------------- drawing: the campaign map
+local function drawAreas(p)
+    for i, name in ipairs(ops.AREAS) do
+        local x, y = AREA.x, AREA.y + (i - 1) * AREA.step
+        local on, hot = lobby.area == i, ui.hovered(AREA.x, y, AREA.w, AREA.h)
+        local open = false
+        for k, s in ipairs(ops.SECTORS) do if s.area == i and ops.open(p, k) then open = true end end
+        ui.panel(x, y, AREA.w, AREA.h, (on or hot) and ui.RAISED or nil)
+        ui.color(on and ui.HOT or ui.LINE)
+        love.graphics.rectangle("fill", x, y, on and 5 or 2, AREA.h)
+        ui.line(name, x + 16, y + 12, AREA.w - 26, "left", { "mid", "small" }, open and ui.TEXT or ui.FAINT)
+        local n, total = ops.securedCount(p, i)
+        if open then
+            ui.pips(x + 16, y + 46, n, total)
+            ui.line(n == total and "secured" or (n .. " of " .. total), x + AREA.w - 90, y + 42, 78, "right", "small", n == total and ui.GOLD or ui.SOFT)
+        else
+            ui.line("locked", x + 16, y + 42, 100, "left", "small", ui.FAINT)
+        end
+    end
+    ui.heading("START OVER", AREA.x, RESTART.y - 26, AREA.w)
+    for i, r in ipairs(lobby.RESTARTS) do
+        local armed = lobby.restartArmed(r.kind)
+        ui.button(RESTART.x + ((i - 1) % 2) * RESTART.sx, RESTART.y + math.floor((i - 1) / 2) * RESTART.sy, RESTART.w, RESTART.h,
+            armed and "Sure?" or r.label, { size = { "small", "tiny" }, on = armed, color = ui.SOFT })
+    end
+end
+
+local function glideView()
+    local to = map.VIEWS[lobby.area]
+    local v = lobby.view
+    if not v then
+        lobby.view = { lon = to.lon, lat = to.lat, span = to.span }
+        return lobby.view
+    end
+    local k = math.min(1, love.timer.getDelta() * 6)
+    v.lon, v.lat = v.lon + (to.lon - v.lon) * k, v.lat + (to.lat - v.lat) * k
+    v.span = v.span * (to.span / v.span) ^ k
+    return v
+end
+
+local function drawMap(p)
+    local x, y, w, h = MAP.x, MAP.y, MAP.w, MAP.h
+    local view = glideView()
+    map.draw(x, y, w, h, view, ui.font("tiny"))
+    love.graphics.push("all")
+    map.clip(x, y, w, h)
+    -- the way through this area, up to where the war is
+    love.graphics.setLineWidth(2)
+    for i = 2, #ops.SECTORS do
+        if ops.SECTORS[i].area == lobby.area and ops.SECTORS[i - 1].area == lobby.area then
+            local x1, y1 = sectorAt(i - 1)
+            local x2, y2 = sectorAt(i)
+            ui.color(ops.open(p, i) and ui.HOT or ui.FAINT, ops.open(p, i) and 0.75 or 0.5)
+            love.graphics.line(x1, y1, x2, y2)
+        end
+    end
+    local battle = lobby.battleUnderWay()
+    local under = battle and battle.sector
+    local pulse = 0.5 + 0.5 * math.sin(love.timer.getTime() * 3.5)
+    for i, s in ipairs(ops.SECTORS) do
+        local sx, sy = sectorAt(i)
+        local open, secured, picked = ops.open(p, i), ops.secured(p, i), lobby.sector == i
+        local mine = s.area == lobby.area
+        local r = mine and 11 or 5
+        ui.color(ui.BG)
+        love.graphics.circle("fill", sx, sy, r + 3)
+        ui.color(secured and ui.GOLD or open and ui.HOT or ui.LINE)
+        love.graphics.circle("fill", sx, sy, r)
+        if mine then
+            if not open then -- a lock
+                ui.color(ui.SOFT)
+                love.graphics.rectangle("fill", sx - 4, sy - 1, 8, 6)
+                love.graphics.setLineWidth(1.5)
+                love.graphics.arc("line", "open", sx, sy - 1, 3, math.pi, 2 * math.pi)
+            elseif secured then -- a tick
+                ui.color(ui.BG)
+                love.graphics.setLineWidth(2.5)
+                love.graphics.line(sx - 5, sy, sx - 1.5, sy + 4, sx + 5, sy - 4)
+            end
+            if picked then
+                love.graphics.setLineWidth(2)
+                ui.color(ui.TEXT)
+                love.graphics.circle("line", sx, sy, r + 5 + pulse * 2)
+            elseif (under == i) or (not under and open and not secured) then
+                love.graphics.setLineWidth(2)
+                ui.color(ui.HOT, 0.25 + 0.6 * (1 - pulse))
+                love.graphics.circle("line", sx, sy, r + 5 + pulse * 5)
+            end
+            local font = ui.font("mid")
+            local tw = font:getWidth(s.name)
+            local tx = (s.left or sx + 20 + tw > x + w - 6) and sx - 20 - tw or sx + 20
+            love.graphics.setColor(0.04, 0.04, 0.04, 0.72)
+            love.graphics.rectangle("fill", tx - 5, sy - 13, tw + 10, 26)
+            ui.line(s.name, tx, sy - 11, tw + 4, "left", "mid", (picked or ui.hovered(sx - 16, sy - 16, 32, 32)) and ui.TEXT or open and ui.SOFT or ui.FAINT)
+        end
+    end
+    love.graphics.pop()
+    ui.color(ui.LINE)
+    love.graphics.setLineWidth(1)
+    love.graphics.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1)
+    ui.line(ops.AREAS[lobby.area], x + 14, y + 10, 300, "left", { "big", "mid" }, ui.TEXT)
+end
+
+local function drawInfo(p)
+    local x, y, w = INFO.x, INFO.y, INFO.w
+    local i = lobby.sector
+    local under, there = lobby.battleUnderWay()
+    if under and ops.sector(under.sector) then i = under.sector end
+    local s, f = ops.SECTORS[i], ops.progress(p)
+    local open, secured = ops.open(p, i), ops.secured(p, i)
+    ui.panel(x, y, w, INFO.h)
+    ui.picture(ops.picture(i), x + 16, y + 16, 112, 146, ui.HOT, open and 1 or 0.4, s.crop)
+    ui.line(s.name, x + 142, y + 14, w - 156, "left", { "big", "mid", "small" })
+    ui.line(s.when, x + 142, y + 46, w - 156, "left", "small", ui.SOFT)
+    ui.pips(x + 142, y + 74, f.w[i], s.need)
+    ui.line(secured and "secured" or (f.w[i] .. " of " .. s.need .. (s.need == 1 and " mission" or " missions")),
+        x + 142 + s.need * 13 + 6, y + 70, 160, "left", "small", secured and ui.GOLD or ui.SOFT)
+    if f.b[i] > 0 then ui.line("Best: " .. ops.diff(f.b[i]).name, x + 142, y + 94, w - 156, "left", "small", ui.GOLD) end
+    for k, e in ipairs(ops.intel(i)) do
+        local yy = y + 168 + (k - 1) * 19
+        ui.line(e[1], x + 16, yy, 100, "left", "small", ui.FAINT)
+        ui.line(e[2], x + 112, yy, w - 128, "left", { "small", "tiny" }, ui.SOFT)
+    end
+    local note, closed
+    if under then
+        ui.heading("A BATTLE IS UNDER WAY", x + 16, y + 260, w - 32)
+        local mineToHost = net.role == "client" and leading() and not there
+        ui.para("It was saved " .. (there and "on " .. seatName(1) .. "'s PC " or "") .. "as it stood, with the soldiers who are in it" ..
+            (under.diff and (", on " .. ops.diff(under.diff).name) or "") .. (mineToHost and ". It is on your own PC: host a lobby yourself to carry it on, or give it up."
+            or ". Carry it on, or give it up to pick another mission."), x + 16, y + 290, w - 32, "left", "small")
+        ui.button(DEPLOY.x, DEPLOY.y - 48, DEPLOY.w, 36, lobby.restartArmed("abandon") and "Sure? Click again" or "GIVE IT UP", { size = "small", on = lobby.restartArmed("abandon") })
+    else
+        ui.heading("DIFFICULTY", x + 16, y + 252, w - 32)
+        for d, D in ipairs(ops.DIFFS) do
+            ui.button(DIFF.x + (d - 1) * DIFF.step, DIFF.y, DIFF.w, DIFF.h, D.name, { on = lobby.diffPick == d, off = not open, size = { "small", "tiny" },
+                color = campaign.closedFor(d) and ui.FAINT or nil })
+        end
+        closed = campaign.closedFor(lobby.diffPick)
+        if closed then
+            ui.para(closed, x + 16, y + 318, w - 32, "left", "small", ui.GOLD)
+        else
+            local D = ops.diff(lobby.diffPick)
+            local h = ui.para(D.text, x + 16, y + 318, w - 32, "left", "small", open and ui.SOFT or ui.FAINT)
+            ui.line(ops.capText(lobby.diffPick), x + 16, y + 320 + h, w - 32, "left", "small", open and ui.GOLD or ui.FAINT)
+        end
+        ui.heading("CONDITIONS", x + 16, y + 380, w - 32)
+        local skill, left, why = ops.rerollState(p, lobby.diffPick)
+        if skill and open then
+            ui.button(REROLL.x, REROLL.y, REROLL.w, REROLL.h, "REROLL" .. (why and "" or " (" .. left .. " left)"), { off = why ~= nil, size = { "small", "tiny" } })
+        end
+        for k, id in ipairs(ops.shown(ops.conditions(p, i, lobby.diffPick))) do
+            local bx = x + 16 + (k - 1) * 50
+            ui.color(ui.RAISED)
+            love.graphics.rectangle("fill", bx, y + 404, 44, 44)
+            ui.icon(rawget(_G, "cond" .. id), bx + 2, y + 406, 40, 40, ui.HOT, open and 1 or 0.4)
+        end
+        if not open then note = "First secure " .. ops.SECTORS[i - 1].name end
+    end
+    if note then ui.para(note, x + 172, y + 408, w - 188, "left", "small", ui.GOLD) end
+    local label = not leading() and seatName(net.leader):upper() .. " PICKS THE MISSIONS" or under and "CARRY ON" or (not open or closed) and "LOCKED" or secured and "PLAY IT AGAIN" or "DEPLOY"
+    ui.button(DEPLOY.x, DEPLOY.y, DEPLOY.w, DEPLOY.h, label, { primary = true, off = not leading() or closed or not (open or under)
+        or (under and not there and net.role == "client"), size = { "big", "mid", "small" } })
+end
+
+local function drawCampaign()
+    local p = campaign.profile
+    if type(p) ~= "table" then return end
+    drawAreas(p)
+    drawMap(p)
+    drawInfo(p)
+    local n, total = ops.securedCount(p)
+    drawFooter("Back", 80, n .. " of " .. total .. " sectors secured" .. (not leading() and "   |   your own map: wins with a teammate count on it" or ""))
+end
+
+-- ---------------------------------------------------------------- drawing: the ready room
+local function drawSoldier(card, x, y, going, mine, picked)
+    local w, h = SOLDIER.w, SOLDIER.h
+    local hot = mine and ui.hovered(x, y, w, h)
+    ui.color(going and ui.RAISED or ui.BG)
+    love.graphics.rectangle("fill", x, y, w, h)
+    local f = card.face
+    love.graphics.setColor(1, 1, 1, going and 1 or 0.45)
+    profile.drawFace({ eyes = f[1], nose = f[2], mouth = f[3], hair = f[4] }, x + (w - 66) / 2, y + 18, 66)
+    ui.icon(card.spec ~= "" and rawget(_G, "spec_" .. card.spec) or nil, x + w - 27, y + 4, 24, 24, nil, going and 1 or 0.45)
+    ui.line("LVL " .. card.level, x + 6, y + 4, 60, "left", "tiny", going and (card.level >= 5 and ui.GOLD or ui.SOFT) or ui.FAINT)
+    ui.line(card.name, x + 4, y + 80, w - 8, "center", { "small", "tiny" }, going and ui.TEXT or ui.FAINT)
+    ui.line(mine and (going and "GOING" or "AT HOME") or card.gun, x + 4, y + h - 22, w - 8, "center", "tiny", mine and going and ui.GREEN or ui.FAINT)
+    ui.color(picked and ui.GOLD or hot and ui.HOT or (mine and going) and ui.GREEN or ui.LINE)
+    love.graphics.setLineWidth(picked and 2 or 1)
+    love.graphics.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1)
+    love.graphics.setLineWidth(1)
+end
+
+local function drawBrief(op, title)
+    local x, y, w = BRIEF.x, BRIEF.y, BRIEF.w
+    ui.panel(x, y, w, BRIEF.h)
+    if not op then
+        ui.picture(classicIcon1, x + 16, y + 16, w - 32, 240, ui.HOT, 1, 0.75)
+        ui.line(title, x + 16, y + 270, w - 32, "left", { "big", "mid", "small" })
+        if lobby.side() then ui.line(lobby.side() == "german" and "As the Germans" or "As the U.S. Army", x + 16, y + 304, w - 32, "left", "mid", ui.SOFT) end
+        ui.para("The soldiers a battle starts with are shared out between the players. Whoever you hire is yours.", x + 16, y + 336, w - 32, "left", "small")
         return
     end
-    if campaign.active and menuPage == lobby.hubPage then
-        local ok, err = pcall(drawHub)
-        if not ok then print("[mnb_coop] co-op page: " .. tostring(err)) end
+    local s, D = ops.sector(op.sector), ops.diff(op.diff)
+    ui.picture(ops.picture(op.sector), x + 16, y + 16, 96, 120, ui.HOT, 1, s.crop)
+    ui.line(s.name, x + 124, y + 14, w - 136, "left", { "big", "mid", "small" })
+    ui.line(s.when, x + 124, y + 46, w - 136, "left", "small", ui.SOFT)
+    ui.line(D.name, x + 124, y + 78, w - 136, "left", "big", op.diff >= 3 and ui.HOT or ui.GOLD)
+    ui.line(ops.capText(op.diff), x + 124, y + 110, w - 136, "left", { "small", "tiny" }, ui.SOFT)
+    for k, e in ipairs(ops.intel(op.sector)) do
+        local yy = y + 148 + (k - 1) * 19
+        ui.line(e[1], x + 16, yy, 90, "left", "small", ui.FAINT)
+        ui.line(e[2], x + 104, yy, w - 118, "left", { "small", "tiny" }, ui.SOFT)
     end
-    if campaign.active and menuPage ~= lobby.page and menuPage ~= lobby.hubPage then
-        -- a reminder on every campaign screen that this is the co-op profile
-        -- one line: "CO-OP CAMPAIGN  |  6 soldiers, 3 each  |  own save, ..." (plain ASCII: game fonts)
-        local n = coopSquadMax()
-        local players = #campaign.owners()
-        local title = "CO-OP CAMPAIGN"
-        local rest = "  |  " .. n .. " soldiers" .. (players > 1 and (", " .. math.floor(n / players) .. " each") or "") ..
-            "  |  own save, your campaign is untouched  |  Back: " ..
-            (lobby.backPage() == lobby.page and "lobby" or "co-op page")
-        if mnbCoop and mnbCoop.noticeText and love.timer.getTime() - (mnbCoop.noticeAt or 0) < 3 then
-            rest = "  |  " .. mnbCoop.noticeText
+    ui.para(op.resume and "Carrying on the battle where it was left." or D.text, x + 16, y + 232, w - 32, "left", "small")
+    if #op.bc > 0 then ui.heading("CONDITIONS", x + 16, y + 292, w - 32) end
+    for k, id in ipairs(op.bc) do
+        local yy = y + 318 + (k - 1) * 44
+        ui.color(ui.RAISED)
+        love.graphics.rectangle("fill", x + 16, yy, 38, 38)
+        ui.icon(rawget(_G, "cond" .. id), x + 18, yy + 2, 34, 34, ui.HOT)
+        ui.line(tostring(rawget(_G, "conditionTitle_" .. id) or ""), x + 64, yy + 10, w - 80, "left", { "small", "tiny" }, ui.TEXT)
+    end
+end
+
+local function drawRow(i, s, y, op)
+    local x = ROW.x
+    ui.panel(x, y, ROW.w, ROW.h)
+    ui.color(seatColor(i))
+    love.graphics.rectangle("fill", x, y, 5, ROW.h)
+    drawAvatar(s, x + 18, y + 14, 68)
+    ui.line(s.name, x + 96, y + 14, 106, "left", { "mid", "small", "tiny" })
+    local starter = net.starter()
+    ui.line(i == starter and starter ~= 1 and "game host" or i == 1 and (starter ~= 1 and "server host" or "host") or isMe(i) and "you" or "teammate",
+        x + 96, y + 38, 104, "left", "small", ui.FAINT)
+    if i ~= 1 and s.ping and not isMe(i) then ui.line(math.floor(s.ping) .. " ms", x + 96, y + 58, 104, "left", "small", ui.FAINT) end
+    local text, color = "STARTS IT", ui.SOFT
+    if i ~= starter then text, color = s.ready and "READY" or "NOT READY", s.ready and ui.GREEN or ui.HOT end
+    ui.line(text, x + 18, y + ROW.h - 38, 180, "left", { "big", "mid" }, color)
+    if not op then return end
+
+    local mine = isMe(i) and campaign.active and not op.resume
+    if mine then
+        local share = campaign.share()
+        for k = 1, 6 do
+            local c = campaign.card(campaign.cardSoldier(campaign.profile, campaign.PRIORITY[k]))
+            if c then drawSoldier(c, x + SOLDIER.x + (k - 1) * SOLDIER.step, y + SOLDIER.y, k <= share, true, lobby.pick == k) end
         end
-        local font = nonoFont or love.graphics.getFont()
-        outlined(title, 30, 16, 400, "left", font, RED)
-        outlined(rest, 30 + font:getWidth(title), 16, 600, "left", font, LIGHT)
-        local pageLabel = campaign.squadPageLabel()
-        if pageLabel then
-            outlined(pageLabel, 150, 685, 230, "left", bigFont, hovered(150, 686, 230, 30) and RED or LIGHT)
+        ui.color(ui.SOFT)
+        love.graphics.rectangle("fill", x + SOLDIER.x + share * SOLDIER.step - 4.5, y + 18, 2, ROW.h - 36)
+    else
+        local cards = (lobby.room and lobby.squads or net.squads or {})[i] or {}
+        for k, c in ipairs(cards) do drawSoldier(c, x + SOLDIER.x + (k - 1) * SOLDIER.step, y + SOLDIER.y, true) end
+        if #cards == 0 then ui.line(op.resume and "Nobody of theirs is left standing" or "Their soldiers are on the way...", x + SOLDIER.x, y + 60, 400, "left", "small", ui.FAINT) end
+    end
+end
+
+local function drawRoom()
+    local op = lobby.room and lobby.room.op or net.op
+    local title = lobby.room and lobby.room.title or net.stage or "CO-OP"
+    drawBrief(op, title)
+    local row = 0
+    for i = 1, net.MAX_SEATS do
+        local s = seatCard(i)
+        if s then
+            drawRow(i, s, ROW.y + row * ROW.step, op)
+            row = row + 1
         end
     end
+    if op and not op.resume and row < 3 then
+        ui.para("The soldiers left of the line go, the others stay home and get half the XP. Click two to swap them.\nWhoever falls is gone for good.",
+            ROW.x + 4, ROW.y + row * ROW.step + 4, ROW.w - 8, "left", "small", ui.FAINT)
+    end
+    if starting() then
+        local missing = net.role ~= "offline" and net.notReady() or {}
+        ui.button(BIG.x, BIG.y, BIG.w, BIG.h, #missing == 0 and "START" or ("WAITING FOR " .. table.concat(missing, ", "):upper()),
+            { primary = true, off = #missing > 0, size = { "big", "mid" } })
+    else
+        ui.button(BIG.x, BIG.y, BIG.w, BIG.h, net.myReady() and "READY (click to take it back)" or "READY UP", { primary = not net.myReady(), size = { "big", "mid" },
+            color = net.myReady() and ui.GREEN or nil })
+    end
+    if starting() or canStart() then drawFooter("Cancel", 90) else drawFooter("Leave lobby", 160) end
+end
+
+-- ---------------------------------------------------------------- drawing: all of it
+local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom }
+
+function lobby.draw()
     if menuPage == 1 and lobby.bottomX then
         local label = "Multiplayer"
         if net.role ~= "offline" then label = label .. " (" .. net.playerCount() .. "/" .. net.MAX_SEATS .. ")" end
-        outlined(label, lobby.bottomX, 685, 300, "left", bigFont, hovered(lobby.bottomX, 686, 150, 30) and RED or LIGHT)
+        ui.line(label, lobby.bottomX, 685, 300, "left", "big", ui.hovered(lobby.bottomX, 686, 150, 30) and ui.HOT or { 0.83, 0.83, 0.83 })
         return
     end
-    if menuPage ~= lobby.page or not lobby.page then return end
-
-    for i = 1, net.MAX_SEATS do drawSeat(i) end
-    -- header line text, same place and style as the main menu's campaign date
-    love.graphics.setFont(bigFont)
-    love.graphics.setColor(rgba({ 120, 120, 120 }))
-    love.graphics.print(headerText(), 30, 130)
-
-    drawCareerSquad()
-    drawTile(580, 185, 200, 465, { 605, 210, 150, 360 }, campaingIcon1, "CO-OP CAMPAIGN", 590, true,
-        campaign.hasSave() and "your war" or "new war")
-    -- a teammate doesn't do anything in Classic on their own (the host starts it): shown closed
-    local canClassic = net.role == "host" or net.role == "offline"
-    drawTile(805, 185, 200, 465, { 830, 210, 150, 360 }, classicIcon1, "CO-OP CLASSIC", 590, canClassic,
-        canClassic and "defense" or "the host starts it")
-    local picked = lobby.side()
-    if picked then
-        outlined("Classic: play as", SIDE.us[1], 14, SIDE.us[3], "left", nonoFont, LIGHT)
-        for side, b in pairs(SIDE) do
-            germanSide.drawSideButton(side, b[1], b[2], b[3], b[4], side == picked,
-                canClassic and hovered(b[1], b[2], b[3], b[4]), fade(), nil, cardFont or nonoFont, 10)
+    local at = screen()
+    if not at then return end
+    love.graphics.push("all")
+    local depth = love.graphics.getStackDepth()
+    local ok, err = pcall(function()
+        if at == "game" then
+            drawHeader(GAME_PAGES[menuPage], 178) -- (the game's title and its line at 160 lie under it)
+            return
         end
-    end
-    drawTile(1030, 185, 200, 465, { 1055, 210, 150, 360 }, optionsIcon1, "CO-OP OPTIONS", 600, true)
-    drawConnection()
-
-    outlined("Back", 50, 685, 100, "left", bigFont, hovered(32, 686, 80, 30) and RED or LIGHT)
-    love.graphics.setColor(1, 1, 1, 1)
+        ui.color(ui.BG)
+        love.graphics.rectangle("fill", 0, 0, 1280, 720)
+        drawHeader(at, ui.HEADER_H)
+        SCREENS[at]()
+        if type(mouseOverText) == "string" and mouseOverText ~= "" then
+            ui.tooltip(mouseOverText)
+            mouseOverText = "" -- (the game would draw it again, over ours)
+        end
+    end)
+    while love.graphics.getStackDepth() > depth do love.graphics.pop() end -- (an error half way leaves some open)
+    love.graphics.pop()
+    if not ok then print("[mnb_coop] co-op screen: " .. tostring(err)) end
 end
 
 return lobby

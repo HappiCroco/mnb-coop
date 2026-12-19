@@ -10,6 +10,7 @@
 --   campaign  the co-op campaign profile (the game's saveMNB3.lua while co-op is open)
 --   backup    its backUp.lua
 --   classic   the co-op Classic save (saveMNB2.lua), the US and the German career in it
+--   guest     a teammate's campaign battle kept on this PC (coop_campaign.lua, THE GAME HOST)
 -- Your own saves are never read or written here.
 --
 --   store.get(part) -> text or nil      store.set(part, text or nil) -> ok, error
@@ -24,8 +25,9 @@ store.FILE = "saveMNBclassic.lua"
 store.OLD = { campaign = "coop/campaign/saveMNB3.lua", backup = "coop/campaign/backUp.lua", classic = "coop/classic/saveMNB2.lua" }
 store.MOVED = "coop/moved-into-save-slots.txt"
 -- if a later game version starts using FILE itself, its file is left alone and ours go here
-store.FALLBACK = { campaign = "coop/own-campaign.lua", backup = "coop/own-backup.lua", classic = "coop/own-classic.lua" }
-local PARTS = { "campaign", "backup", "classic" }
+store.FALLBACK = { campaign = "coop/own-campaign.lua", backup = "coop/own-backup.lua", classic = "coop/own-classic.lua",
+    guest = "coop/own-guest.lua" }
+local PARTS = { "campaign", "backup", "classic", "guest" }
 
 -- the file functions as they are now: coop_campaign and coop_battle wrap them later
 local fs = love.filesystem
@@ -97,7 +99,7 @@ local function importOld(into)
     if real.getInfo(store.MOVED) then return false end
     local any = false
     for _, name in ipairs(PARTS) do
-        local text = fileText(store.OLD[name])
+        local text = store.OLD[name] and fileText(store.OLD[name])
         if text and run(text) then
             into.parts[name], texts[name] = encode(text), text
             any = true
@@ -162,6 +164,9 @@ function store.set(part, text)
     texts[part] = text
     return true
 end
+
+-- changes whenever the file does
+store.stamp = stampNow
 
 function store.table(part)
     return run(store.get(part))

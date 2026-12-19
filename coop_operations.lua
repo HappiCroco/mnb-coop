@@ -1,0 +1,361 @@
+-- =============================================================================
+-- CO-OP CAMPAIGN: SECTORS AND DIFFICULTIES (1.6.0)
+-- The co-op campaign is a map you pick from, not one long calendar: 18 sectors in five
+-- areas, from Omaha Beach to the Elbe. Securing a sector opens the next one; any open one
+-- can be played again, to bring a teammate along or on a harder difficulty. Whoever takes part
+-- in a win gets the sector on their own map too.
+--
+-- The sectors are the game's own (sectorTell, mnb2.lua:6961). It picks map, weapons and
+-- special troops from player.gainz, "days won", so a mission here sets gainz to a day
+-- inside the sector and the game's code does the rest (bcChecks.lua:333 menu_goButton,
+-- mapBuild.lua:11149 generateBiome).
+--
+-- Kept in the co-op save:
+--   player.coopFront = { w = { wins per sector }, b = { hardest difficulty won } }
+--   player.coopOp    = { sector, diff, gainz, dayz, field }  the mission picked last;
+--                      field = 1: its battlefield is still there (a lost one is fought again on it)
+--   player.coopBc    = { [difficulty] = three battle conditions (ids) }  each difficulty has its own
+-- =============================================================================
+local ops = {}
+
+-- need = missions to win before it counts as secured. from/to = the game's days for it.
+-- lon/lat: where it is (coop_map.lua); left: its name goes left of it; crop: which part of its
+-- picture shows (0 top, 1 bottom).
+ops.SECTORS = {
+    { zone = 1, name = "Omaha Beach", from = 1, to = 1, need = 1, area = 1, lon = -0.87, lat = 49.38, when = "6 June 1944" },
+    { zone = 2, name = "Aure Valley", from = 2, to = 4, need = 1, area = 1, lon = -0.74, lat = 49.27, when = "June 1944" },
+    { zone = 3, name = "Hedgerows", from = 5, to = 24, need = 3, area = 1, lon = -0.93, lat = 49.16, when = "June 1944" },
+    { zone = 4, name = "St-Lo", from = 25, to = 47, need = 2, area = 1, lon = -1.15, lat = 49.07, when = "July 1944" },
+    { zone = 5, name = "Vire", from = 48, to = 61, need = 2, area = 1, lon = -0.86, lat = 48.86, when = "August 1944" },
+    { zone = 6, name = "Operation Luttich", from = 62, to = 67, need = 1, area = 1, lon = -1.02, lat = 48.66, when = "August 1944" },
+    { zone = 7, name = "Outskirts of Brest", from = 68, to = 84, need = 2, area = 2, lon = -4.08, lat = 48.47, when = "August 1944" },
+    { zone = 8, name = "Brest Fortress", from = 85, to = 104, need = 2, area = 2, lon = -4.47, lat = 48.42, left = true, when = "September 1944" },
+    { zone = 9, name = "Siegfried Line", from = 105, to = 107, need = 1, area = 3, lon = 6.03, lat = 50.98, when = "September 1944" },
+    { zone = 10, name = "Aachen", from = 108, to = 136, need = 3, area = 3, lon = 6.09, lat = 50.78, when = "October 1944" },
+    { zone = 11, name = "Hurtgen Forest", from = 137, to = 162, need = 3, area = 3, lon = 6.36, lat = 50.68, when = "November 1944" },
+    { zone = 12, name = "Rhine", from = 163, to = 184, need = 2, area = 3, lon = 6.90, lat = 51.00, when = "December 1944" },
+    { zone = 13, name = "Ardennes", from = 185, to = 215, need = 2, area = 4, lon = 5.83, lat = 50.14, when = "January 1945" },
+    { zone = 14, name = "Roer", from = 216, to = 231, need = 2, area = 4, lon = 6.38, lat = 50.91, when = "February 1945" },
+    { zone = 15, name = "Cologne Plain", from = 232, to = 261, need = 2, area = 4, lon = 6.72, lat = 51.00, when = "February 1945" },
+    { zone = 16, name = "Munchen-Gladbach", from = 262, to = 267, need = 1, area = 4, lon = 6.43, lat = 51.20, when = "March 1945" },
+    { zone = 18, name = "Heart of Germany", from = 268, to = 329, need = 3, area = 5, lon = 8.75, lat = 51.72, crop = 0.95, when = "April 1945" },
+    { zone = 19, name = "Elbe River", from = 330, to = 332, need = 1, area = 5, lon = 11.25, lat = 53.08, when = "May 1945" },
+}
+
+ops.AREAS = { "NORMANDY", "BRITTANY", "THE WEST WALL", "ARDENNES AND ROER", "INTO GERMANY" }
+
+-- men: Germans on the field, times the game's 30 (45 in an assault). tough: the game's own
+-- difficulty step (player.diff: +25 health, +15 skill, +10 XP each, ai.lua:2632-2753).
+-- ahead: days ahead of schedule (the game's merit and honour ribbons want 4 and 8, and
+-- Germans shoot a little better). cap: the level soldiers can reach there (11 = the game's top).
+ops.DIFFS = {
+    { name = "EASY", men = 0.8, tough = 0, ahead = 0, cap = 2, text = "A fifth fewer Germans. A place to learn, or to bring a new teammate along." },
+    { name = "NORMAL", men = 1, tough = 0, ahead = 4, cap = 5, text = "The campaign as the game made it." },
+    { name = "HARD", men = 1.35, tough = 1, ahead = 8, cap = 8, text = "A third more Germans, and they are tougher and shoot better." },
+    { name = "BRUTAL", men = 1.75, tough = 2, ahead = 10, cap = 11, text = "Three quarters more Germans, all veterans. Bring your best." },
+    -- the game's "masters" mode (player.diff 4: +100 health, +60 skill), the top of its new game
+    -- plus. finished: only when everyone in the lobby has secured the whole map (campaign.unfinished)
+    { name = "MASTER", men = 1.75, tough = 4, ahead = 10, cap = 11, finished = true,
+        text = "As many Germans as on BRUTAL, much tougher and better shots. For those who have won the war." },
+}
+
+local TOP_LEVEL = 11
+
+function ops.sector(i) return ops.SECTORS[tonumber(i) or 0] end
+function ops.diff(d) return ops.DIFFS[tonumber(d) or 0] or ops.DIFFS[2] end
+
+function ops.capText(d)
+    local cap = ops.diff(d).cap
+    return cap < TOP_LEVEL and ("Soldiers can reach level " .. cap) or "No level cap"
+end
+
+-- ---------------------------------------------------------------- progress
+-- The progress of profile `p`; one from before 1.6 gets it from how far its war was.
+function ops.progress(p)
+    local f = p.coopFront
+    if type(f) ~= "table" or type(f.w) ~= "table" or type(f.b) ~= "table" then
+        f = { w = {}, b = {} }
+        local day = tonumber(p.gainz) or 1
+        for i, s in ipairs(ops.SECTORS) do
+            local done = day > s.to
+            f.w[i], f.b[i] = done and s.need or 0, done and 2 or 0
+        end
+        p.coopFront = f
+    end
+    for i in ipairs(ops.SECTORS) do f.w[i], f.b[i] = tonumber(f.w[i]) or 0, tonumber(f.b[i]) or 0 end
+    return f
+end
+
+function ops.secured(p, i) return ops.progress(p).w[i] >= ops.SECTORS[i].need end
+function ops.open(p, i) return i == 1 or ops.secured(p, i - 1) or ops.progress(p).w[i] > 0 end
+
+function ops.securedCount(p, area)
+    local n, total = 0, 0
+    for i, s in ipairs(ops.SECTORS) do
+        if not area or s.area == area then
+            total = total + 1
+            if ops.secured(p, i) then n = n + 1 end
+        end
+    end
+    return n, total
+end
+
+-- the whole map secured: what MASTER asks of everyone
+function ops.finished(p)
+    local n, total = ops.securedCount(p)
+    return n == total
+end
+
+-- the sector the war is at: the first open one that isn't secured (the last one if all are)
+function ops.current(p)
+    for i in ipairs(ops.SECTORS) do
+        if ops.open(p, i) and not ops.secured(p, i) then return i end
+    end
+    return #ops.SECTORS
+end
+
+-- A mission won in sector i. Returns true if that secured it.
+function ops.record(p, i, d)
+    local s = ops.sector(i)
+    if not s then return false end
+    local f, before = ops.progress(p), ops.secured(p, i)
+    f.w[i] = math.min(s.need, f.w[i] + 1)
+    f.b[i] = math.max(f.b[i], math.max(1, math.min(#ops.DIFFS, tonumber(d) or 1)))
+    return not before and ops.secured(p, i)
+end
+
+-- ---------------------------------------------------------------- a mission
+-- The game's day for the next mission in sector i: further on with each win, the sector's
+-- last day for the one that secures it (the game gives a sector's ribbon for passing it).
+function ops.missionDay(p, i)
+    local s, w = ops.SECTORS[i], ops.progress(p).w[i]
+    if w >= s.need then return s.from + love.math.random(0, s.to - s.from) end
+    if w >= s.need - 1 then return s.to end
+    return s.from + math.floor((s.to - s.from + 1) * w / s.need)
+end
+
+local function call(name)
+    local fn = rawget(_G, name)
+    if type(fn) == "function" then
+        local ok, err = pcall(fn)
+        if not ok then print("[mnb_coop] operation, " .. name .. ": " .. tostring(err)) end
+    end
+end
+
+-- ---------------------------------------------------------------- battle conditions
+-- Each difficulty has a roll of three of its own. It stays until a mission is won on that
+-- difficulty (the game rolls new ones after every win), so losing, or winning somewhere easier,
+-- doesn't get rid of a bad one. The commander ability Tactical Advantage does (ops.reroll).
+local BC_COUNT = 74
+
+local function idsOf(list)
+    local out, seen = {}, {}
+    for k = 1, 3 do
+        local id = type(list) == "table" and list[k]
+        id = tonumber(type(id) == "table" and id.id or id)
+        if id == 70 then id = 69 end -- (Rear Echelon is for a war behind schedule: not on this map)
+        if not id or seen[id] then return nil end
+        seen[id], out[k] = true, id
+    end
+    return out
+end
+
+-- Three new ones, by the game's own roll (setNewBc, bcChecks.lua:1642), which works on `player`.
+local function roll(p)
+    local kept, out = p.bc, nil
+    if p == player and type(kept) == "table" and type(rawget(_G, "setNewBc")) == "function" then
+        for _ = 1, 20 do
+            p.bc = { {}, {}, {} }
+            if pcall(setNewBc) then out = idsOf(p.bc) end
+            if out then break end
+        end
+        p.bc = kept
+    end
+    while not out do
+        out = idsOf({ love.math.random(BC_COUNT), love.math.random(BC_COUNT), love.math.random(BC_COUNT) })
+    end
+    return out
+end
+
+-- Every difficulty has its three (rolled once, when the co-op save opens, and kept in it).
+function ops.rollMissing(p)
+    if type(p.coopBc) ~= "table" then p.coopBc = {} end
+    for d in ipairs(ops.DIFFS) do
+        p.coopBc[d] = idsOf(p.coopBc[d]) or roll(p)
+    end
+    return p.coopBc
+end
+
+-- The three that count in sector i on difficulty d.
+function ops.conditions(p, i, d)
+    local out = {}
+    for k, id in ipairs(ops.rollMissing(p)[d]) do out[k] = id end
+    if i == 1 then -- (Violence of Action never falls on the beach: setNewBc gives Warm Meal)
+        local has = {}
+        for _, id in ipairs(out) do has[id] = true end
+        for k, id in ipairs(out) do
+            if id == 1 then out[k] = has[10] and 22 or 10 end
+        end
+    end
+    return out
+end
+
+-- What the screens may show of them: No Brief hides the rest, as in the game (drawFiles.lua:3796).
+function ops.shown(ids)
+    for _, id in ipairs(ids) do if id == 62 then return { 62 } end end
+    return ids
+end
+
+-- Tactical Advantage (ability 10): new conditions for one difficulty. Returns the ability, or nil
+-- without it; uses left; and why it can't be used now, or nil.
+function ops.rerollState(p, d)
+    for _, skill in ipairs(type(p.skill) == "table" and p.skill or {}) do
+        if type(skill) == "table" and skill.id == 10 then
+            local left, op = (tonumber(skill.rarity) or 1) - (tonumber(skill.use) or 0), p.coopOp
+            local why
+            if (tonumber(skill.timer) or 0) > 0 then
+                why = ("Ready again after %d min of battle"):format(math.ceil(skill.timer / 60))
+            elseif type(op) == "table" and op.field == 1 and op.diff == d and p.ui_mapReset == 0 then
+                why = "Only before the first try: you lost a battle under these"
+            end
+            return skill, math.max(0, left), why
+        end
+    end
+end
+
+function ops.reroll(p, d)
+    local skill, left, why = ops.rerollState(p, d)
+    if not skill or left <= 0 or why then return false end
+    ops.rollMissing(p)[d] = roll(p)
+    skill.use = (tonumber(skill.use) or 0) + 1 -- (counted as the game does: reRollBcButton, urb_engine.lua:9465)
+    if skill.use >= (tonumber(skill.rarity) or 1) then skill.timer, skill.use = 1800, 0 end
+    return true
+end
+
+-- Sets the co-op profile `p` (which is the global `player` now) up for a mission in sector
+-- i on difficulty d, before the game's menu_goButton. Returns "again" when it is the one just
+-- lost: the same battlefield, the survivors reinforced, as in the game.
+function ops.prepare(p, i, d)
+    local D, op = ops.diff(d), p.coopOp
+    p.shuffleMaps = 0 -- (the option for random maps: the sector picks it here)
+    if type(op) == "table" and op.sector == i and op.diff == d and op.field == 1 and p.ui_mapReset == 0 then
+        p.gainz, p.dayz, p.diff = op.gainz, op.dayz, D.tough
+        return "again"
+    end
+    call("clearNPCs") -- the Germans left on the last field
+    call("soldierBcResetAll")
+    call("bcReset") -- the last mission's conditions
+    p.bc = {}
+    for k, id in ipairs(ops.conditions(p, i, d)) do p.bc[k] = { id = id } end
+    local day = ops.missionDay(p, i)
+    p.gainz, p.dayz, p.diff = day, math.max(1, day - D.ahead), D.tough
+    if day == 8 and p.dayz == 1 then p.dayz = 2 end -- (the game takes 8 and 1 for a broken save: drawFiles.lua:2329)
+    p.coopOp = { sector = i, diff = d, gainz = p.gainz, dayz = p.dayz, field = 1 }
+    p.ui_gameStarted, p.ui_mapReset, p.ui_tries = 0, 1, 0
+    p.endLine, p.flanking, p.currentCasualty = 12600, 0, 0
+    p.keyboardBypass = 0
+    if day == 1 then
+        -- the landing from the start, as the game resets it after a won war (urb_engine.lua:1591)
+        p.landed, p.beaching, p.beachFade, p.boatSpeed, p.freePlane = 0, 0, 8, 0, 3
+    else
+        -- as after the landing (drawFiles.lua:2100-2177)
+        p.landed, p.beaching, p.beachFade, p.boatSpeed, p.bgx = 1, 1, -12, 1, 0
+    end
+    return "new"
+end
+
+-- The difficulty's share of extra (or fewer) Germans, on top of the battle conditions': the
+-- game fills the map up to 30 + player.bcModAxisTroopBonus (resetEnemies, urb_engine.lua:40436).
+-- Called after its affectBc, which sets that number for a new field.
+function ops.addMen(p)
+    if type(p.coopOp) ~= "table" then return end
+    local base = (tonumber(p.bcModAssault) or 0) > 0 and 45 or 30
+    p.bcModAxisTroopBonus = (tonumber(p.bcModAxisTroopBonus) or 0) + math.floor(base * (ops.diff(p.coopOp.diff).men - 1) + 0.5)
+end
+
+-- After the game's end-of-mission bookkeeping. won: the map was passed. Returns the sector
+-- and whether it is now secured, or nil (no mission of ours).
+function ops.finish(p, won)
+    local op = p.coopOp
+    if type(op) ~= "table" or not ops.sector(op.sector) then return nil end
+    -- The game can end one mission twice in the same moment: a downed soldier past the finish
+    -- counts as arrived but not as squad (urb_engine.lua:6728). The win counts once.
+    if op.field ~= 1 then return nil end
+    -- the game gives the landing's ribbon for every landing: once is enough
+    local ribs = type(p.ribs) == "table" and p.ribs or {}
+    for k = #ribs, 1, -1 do
+        for j = 1, k - 1 do
+            if ribs[j] == ribs[k] then
+                table.remove(ribs, k)
+                break
+            end
+        end
+    end
+    if tonumber(p.lastRib) and p.lastRib > #ribs then p.lastRib = #ribs end
+    if not won then
+        -- (a retreat after flanking gives a new field with new conditions: urb_engine.lua:6777)
+        ops.rollMissing(p)[op.diff] = idsOf(p.bc) or p.coopBc[op.diff]
+        return op.sector, false
+    end
+    op.field = 0
+    ops.rollMissing(p)[op.diff] = roll(p) -- this difficulty's; the other three keep theirs
+    return op.sector, ops.record(p, op.sector, op.diff)
+end
+
+-- ---------------------------------------------------------------- over the network
+-- What teammates see of the mission in the ready room.
+function ops.brief(p, i, d, resume)
+    local bc = resume and idsOf(p.bc) or ops.conditions(p, i, d)
+    return { sector = i, diff = d, bc = ops.shown(bc), resume = resume or nil }
+end
+
+function ops.cleanBrief(b)
+    if type(b) ~= "table" or not ops.sector(b.sector) or not ops.DIFFS[tonumber(b.diff) or 0] then return nil end
+    local out = { sector = tonumber(b.sector), diff = tonumber(b.diff), bc = {}, resume = b.resume == true or nil }
+    for k = 1, 3 do
+        local id = type(b.bc) == "table" and tonumber(b.bc[k])
+        if id and id == math.floor(id) and rawget(_G, "cond" .. id) then out.bc[#out.bc + 1] = id end
+    end
+    return out
+end
+
+-- A game host's map and battle conditions as they arrive (campaign.cleanSheet): whole numbers
+-- in their range, and conditions the game has. What is missing is rolled like on a new save.
+function ops.cleanProgress(f)
+    local out = { w = {}, b = {} }
+    local function whole(list, i, top)
+        local n = type(list) == "table" and tonumber(list[i]) or 0
+        return n >= 0 and math.floor(math.min(n, top)) or 0 -- (nan too)
+    end
+    for i, s in ipairs(ops.SECTORS) do
+        out.w[i] = whole(type(f) == "table" and f.w, i, s.need)
+        out.b[i] = whole(type(f) == "table" and f.b, i, #ops.DIFFS)
+    end
+    return out
+end
+
+function ops.cleanConditions(list)
+    local out = {}
+    for d in ipairs(ops.DIFFS) do
+        local ids = idsOf(type(list) == "table" and list[d] or nil)
+        for _, id in ipairs(ids or {}) do
+            if not rawget(_G, "cond" .. id) then ids = nil break end
+        end
+        out[d] = ids
+    end
+    return out
+end
+
+-- the game's own intel on a sector (localisation.lua:818-990): { label, text } pairs
+function ops.intel(i)
+    local zone, out = ops.SECTORS[i].zone, {}
+    for _, e in ipairs({ { "Enemy", "enemy" }, { "Terrain", "terrain" }, { "Defences", "def" }, { "New threat", "spec" } }) do
+        local text = rawget(_G, "ui_brief_" .. e[2] .. "_desc" .. zone)
+        if type(text) == "string" then out[#out + 1] = { e[1], (text:gsub("^%s+", "")) } end
+    end
+    return out
+end
+
+function ops.picture(i) return rawget(_G, "briefing_" .. ops.SECTORS[i].zone) end
+
+return ops

@@ -106,6 +106,11 @@ hp:send("snap1", 1) hp:send("snap2", 1)
 me = C
 local a, b = TC:service(), TC:service()
 check(a and b and a.data == "snap1" and b.data == "snap2" and a.channel == 1, "two in a row, in order")
+me = H
+hp:send("places", 2, "unreliable")
+me = C
+local loose = TC:service()
+check(loose and loose.data == "places" and loose.channel == 2, "a loose packet comes through as data, not as a handshake")
 -- a stranger's data without a hi is ignored; a joiner only listens to its host
 me = X
 fake.SteamAPI_ISteamNetworkingMessages_SendMessageToUser(nil, (function() local s = ffi.new("coop_sni") s.u.steamID64 = ffi.new("uint64_t", 0) local v = ffi.new("uint64_t", 0) for d in H:gmatch("%d") do v = v * 10 + (d:byte() - 48) end s.u.steamID64 = v return s end)(), "junk", 4, 8, 0)

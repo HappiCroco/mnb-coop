@@ -7,6 +7,7 @@ pre("includes/mods/mnb_coop/coop_codec", "coop_codec.lua")
 pre("includes/mods/mnb_coop/coop_profile", "coop_profile.lua")
 pre("includes/mods/mnb_coop/coop_mods", "coop_mods.lua")
 pre("includes/mods/mnb_coop/coop_net", "coop_net.lua")
+pre("includes/mods/mnb_coop/coop_motion", "coop_motion.lua")
 pre("includes/mods/mnb_coop/coop_battle", "coop_battle.lua")
 
 local fails, passes = 0, 0
@@ -305,6 +306,93 @@ check(m.particles[1].typez ~= "muzzleFlash", "muzzle flash gone after its 0.05 s
 check(#m.waterCircles == 0, "water ripple finished")
 for _ = 1, 100 do battle.clientUpdate(0.016) end
 check(#m.particles == 1 and m.particles[1].typez == "smoke", "tracer gone after its lifetime, smoke still there")
+
+-- gore and trail drops are made on each machine (owner, 2026-12-19: a gib made the teammate's game crawl)
+do
+  local function fakeAdd(p, kind, x, y, r)
+    p.typez, p.sprite, p.x, p.y, p.rotationz, p.innerRotation = kind, kind, x, y, r, r
+    p.lifeSpan, p.alpha, p.fade, p.expand, p.shrink, p.spin, p.drift, p.scale, p.trail = 20, 255, 0, 0, 0, 0, 0, 1, ""
+    if kind:sub(1, 4) == "gib_" then p.velocity, p.drag, p.trail = 200 + love.math.random(1, 100), 3, "bloodDrip"
+    elseif kind == "fragGrenade" then p.velocity, p.drag, p.trail, p.targetx, p.targety = 300, 0, "smokeDrip", x + 500, y
+    else p.velocity, p.drag = 0, 0.1 end
+  end
+  local realAdd = rawget(_G, "addParticle")
+  addParticle = battle.wrapAddParticle(fakeAdd)
+  -- host: a gib, its drops, a grenade
+  player = hostP
+  local h = { pend = {}, seeds = {} }
+  T.setHost(h)
+  battle.hostActive = true
+  hostP.particles, hostP.topParticles = {}, {}
+  -- made before the game's particle update ran this frame: it moved since, so it goes whole
+  local early = {} addParticle(early, "spark1", 50, 50, 0) hostP.particles[#hostP.particles + 1] = early
+  local countedUpdate = battle.wrapParticleUpdate(function() end)
+  countedUpdate(0.016)
+  for i = 1, 20 do local p = {} addParticle(p, "gib_gib", 500, 600, i / 10) hostP.particles[#hostP.particles + 1] = p end
+  for _ = 1, 300 do local p = {} addParticle(p, "bloodDrip", 501, 601, 0) hostP.particles[#hostP.particles + 1] = p end
+  local g = {} addParticle(g, "fragGrenade", 100, 100, 0) hostP.particles[#hostP.particles + 1] = g
+  -- an explosion's smoke: the game gives it its own size and look right after making it (urb_engine.lua:11754)
+  local sm = {} addParticle(sm, "smoke2", 700, 300, 1) hostP.topParticles[#hostP.topParticles + 1] = sm
+  sm.scale, sm.alpha, sm.expand = 7, 75, 1.1
+  T.scanSpawns()
+  battle.hostActive = false
+  T.setHost(nil)
+  local whole = h.pend.particles or {}
+  check(#whole == 2 and whole[1].typez == "spark1" and whole[2].typez == "fragGrenade" and whole[2].trail == "smokeDrip",
+    "only the grenade (with its trail) and the spark already moved go whole (" .. #whole .. ")")
+  local s = h.seeds.particles or {}
+  check(#s == 20 and s[1][1] == "gib_gib" and s[1][2] == 500 and s[1][3] == 600 and s[1][5] == nil, "20 gore seeds, nothing changed on them (" .. #s .. ")")
+  local ts = h.seeds.topParticles or {}
+  check(#ts == 1 and ts[1][1] == "smoke2" and ts[1][5] and ts[1][5].scale == 7 and ts[1][5].alpha == 75 and ts[1][5].expand == 1.1
+    and ts[1][5].x == nil, "the smoke's seed carries what the game changed on it, nothing else")
+  local data = T.pack({ t = "snap", sp = h.pend, ps = h.seeds })
+  print("gib update bytes: " .. #data)
+  check(#data < 1200, "a gib with 300 drops fits in a small update (" .. #data .. " bytes)")
+  do -- (for comparison: the same, sent whole as before, drops with the game's fields)
+    player = hostP
+    local h2 = { pend = {}, seeds = {} }
+    T.setHost(h2)
+    for i = 1, 20 do local p = {} fakeAdd(p, "gib_gib", 500, 600, i / 10) hostP.particles[#hostP.particles + 1] = p end
+    for _ = 1, 300 do
+      local p = {} fakeAdd(p, "bloodDrip", 501 + love.math.random(1, 6), 601 + love.math.random(1, 6), love.math.random())
+      p.sprite, p.xoffset, p.yoffset, p.faction, p.nextFrame = "bloodDrip" .. love.math.random(1, 3), 5, 5, 0, ""
+      p.lifeSpan, p.alpha, p.fade, p.drift = 15, 150, love.math.random(1, 10) / 5, -4
+      hostP.particles[#hostP.particles + 1] = p
+    end
+    T.scanSpawns()
+    T.setHost(nil)
+    print("the same gib sent whole, as before: " .. #T.pack({ t = "snap", sp = h2.pend }) .. " bytes")
+  end
+  -- teammate: throws its own parts, drops its own blood
+  player = battle._mirror
+  m = battle._mirror
+  m.particles = {}
+  local got = codec.decode(data, codec.HOST_LIMITS)
+  if got.t == "z" then got = codec.decode(love.data.decompress("string", "zlib", got.z), codec.HOST_LIMITS) end
+  T.applySnap(got)
+  local parts = 0
+  for _, p in ipairs(m.particles) do if p.typez == "gib_gib" then parts = parts + 1 end end
+  check(parts == 20 and #m.particles == 22, "20 parts thrown here, the grenade and the spark as sent (" .. #m.particles .. ")")
+  check(m.particles[3].velocity >= 201, "each part flies by its own throw")
+  local tsm = m.topParticles and m.topParticles[#m.topParticles]
+  check(tsm and tsm.typez == "smoke2" and tsm.scale == 7 and tsm.alpha == 75 and tsm.x == 700, "the smoke made here, with the host's changes on it")
+  m.topParticles = {}
+  for _ = 1, 60 do battle.clientUpdate(0.016) end
+  local drops, smoke = 0, 0
+  for _, p in ipairs(m.particles) do
+    if p.typez == "bloodDrip" then drops = drops + 1 elseif p.typez == "smokeDrip" then smoke = smoke + 1 end
+  end
+  check(drops > 50, "the flying parts drop blood here (" .. drops .. ")")
+  check(smoke > 3, "the grenade trails smoke here (" .. smoke .. ")")
+  T.applySnap({ ps = { particles = { { "fragGrenade", 1, 1, 0 }, { "gib_eye", "x", 1, 0 }, { "bloodDrip", 1, 1, 0 }, "junk", 5 } } })
+  check(#m.particles == drops + smoke + 22, "seeds of what must match, of trail drops, or not numbers, are ignored")
+  -- a round that lands as loot goes when it stops: the host's ground list shows it
+  m.particles = { { typez = "liveRoundLarge3", x = 0, y = 0, lifeSpan = 200, velocity = 1, drag = 2, replaceable = 1, rotationz = 0 } }
+  battle.clientUpdate(0.016)
+  check(#m.particles == 0, "a landed round is gone from the particles (it lies on the ground as loot)")
+  addParticle = realAdd
+  m.particles = {}
+end
 
 -- saves blocked while watching
 love.filesystem.setIdentity("coopbattletest")

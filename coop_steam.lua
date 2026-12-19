@@ -225,13 +225,14 @@ end
 --   "\1hi" (joiner, repeated until answered) -> "\1ok" (host) = connected;
 --   "\1p<t>" / "\1q<t>" every second = keep-alive and round trip; "\1by" = leaving;
 --   nothing heard for net.TIMEOUT[2] = gone.
--- Data (channels 0 and 1) is sent reliable and in order, as with enet. A host only takes
+-- Data (channels 0 and 1) is sent reliable and in order, as with enet; positions (LOOSE) are not. A host only takes
 -- data from a Steam id that said hi; a joiner only from the host it called. The co-op's
 -- own guard (join code, rate limits, strikes) works on top, as with enet.
 -- =============================================================================
 local SEND_RELIABLE = 8 + 1 + 32   -- reliable, no Nagle delay, restart a broken session
 local SEND_UNRELIABLE = 1 + 32
 local CTRL = 2                     -- the handshake channel
+local LOOSE = 3                    -- packets that may be lost (coop_net's channel 2)
 local MAX_PER_PUMP = 64
 
 local acceptFrom = {}              -- steam id -> true: sessions this machine accepts (callback 1251)
@@ -268,8 +269,10 @@ end
 local Peer = {}
 Peer.__index = Peer
 
-function Peer:send(data, channel)
+-- flag "unreliable": coop_net's loose channel (2), which is CTRL here, so it goes on Steam's LOOSE
+function Peer:send(data, channel, flag)
     if self.closed then return end
+    if flag == "unreliable" then return self.T:sendRaw(self, data, LOOSE, false) end
     self.T:sendRaw(self, data, channel or 0, true)
 end
 function Peer:round_trip_time() return self.rtt end
@@ -333,7 +336,7 @@ function Transport:pump()
     self.out = self.out or ffi.new("coop_snm *[?]", MAX_PER_PUMP)
     local out = self.out
     local byes = {}
-    for _, ch in ipairs({ CTRL, 0, 1 }) do
+    for _, ch in ipairs({ CTRL, 0, 1, LOOSE }) do
         local n = lib.SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel(msgs, ch, out, MAX_PER_PUMP)
         for i = 0, n - 1 do
             local m = out[i]
@@ -372,7 +375,7 @@ function Transport:pump()
                 end
             elseif p and p.connected then
                 p.heard = now
-                self.queue[#self.queue + 1] = { type = "receive", peer = p, data = data, channel = ch }
+                self.queue[#self.queue + 1] = { type = "receive", peer = p, data = data, channel = ch == LOOSE and 2 or ch }
             end
         end
     end

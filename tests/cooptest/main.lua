@@ -169,6 +169,20 @@ do
   c1.onHostMessage, c1.option = prevHook, realOption
   pump(30) -- (anything still held comes out)
 end
+-- positions: loose packets on a channel of their own (coop_motion.lua), next to the ordered ones
+do
+  local got, prevHook = {}, c1.onHostMessage
+  c1.onHostMessage = function(msg) if msg.t == "mv" then got[#got + 1] = msg end end
+  for i = 1, 20 do
+    hostNet.broadcastLoose(codec.encode({ t = "mv", ht = i, d = ("\0\1\2"):rep(200) }))
+    pump(2)
+  end
+  pump(20)
+  local ordered = true
+  for i = 2, #got do if got[i].ht <= got[i - 1].ht then ordered = false end end
+  check(#got >= 15 and ordered and #got[1].d == 600, "loose packets arrive, never an older one after a newer (" .. #got .. " of 20)")
+  c1.onHostMessage = prevHook
+end
 -- the ready room: the host's stage reaches every teammate, and goes away again
 hostNet.setStage("CO-OP CLASSIC")
 waitSec(1.2)
@@ -180,9 +194,50 @@ c1.setSide("us")
 check(c1.side == "german", "a teammate can't set it")
 c1.setStage("hacked")
 check(c1.stage == "CO-OP CLASSIC", "a teammate can't set the stage")
+-- a campaign mission: which one, and who everyone brings (each checked on arrival)
+c1.cleanOp = function(o) return type(o) == "table" and { sector = o.sector } or nil end
+c1.cleanCard = function(c) return type(c) == "table" and { name = c.name } or nil end
+hostNet.setStage("CAMPAIGN", { sector = 10, diff = 3, bc = { 4 } })
+hostNet.setSquads({ { { name = "Marks" } }, { { name = "Ann1" }, { name = "Ann2" } } })
+waitSec(1.2)
+check(c1.op and c1.op.sector == 10 and c1.squads[1][1].name == "Marks" and #c1.squads[2] == 2, "the mission and everyone's soldiers reach the teammates")
+check(c2.op == nil, "(not without a check for them)")
 hostNet.setStage(nil)
 waitSec(1.2)
-check(c1.stage == nil and c2.stage == nil, "the ready room closes for the teammates")
+check(c1.stage == nil and c2.stage == nil and c1.op == nil and #c1.squads == 0, "the ready room closes for the teammates")
+-- the game host: whose campaign is played (the battle stays on the server host's machine)
+check(hostNet.leader == 1 and c1.leader == 1 and not hostNet.setLeader(4), "the host's own, to begin with; an empty seat can't be it")
+hostNet.setLeader(2)
+hostNet.setResume({ sector = 6, diff = 1 })
+waitSec(1.2)
+check(c1.leader == 2 and c2.leader == 2 and c1.resume and c1.resume.sector == 6, "everyone hears who it is, and of the battle kept for them")
+c2.setLeader(3)
+check(c2.leader == 2, "a teammate can't take it")
+hostNet.setStage("CAMPAIGN", { sector = 6, diff = 1, bc = {} })
+hostNet.resetReady()
+c2.setReady(true)
+waitSec(1.2)
+check(#hostNet.notReady() == 1 and hostNet.notReady()[1] == hostNet.seats[1].name and not c1.allReady(), "the server host's READY is asked, the game host's isn't")
+hostNet.setReady(true)
+waitSec(1.2)
+check(hostNet.allReady() and c1.allReady(), "both sides see everyone ready")
+do
+  local got
+  local prevHook = hostNet.onClientMessage
+  hostNet.onClientMessage = function(seat, msg) got = { seat, msg } return true end
+  local ribs, w = {}, {}
+  for i = 1, 111 do ribs[i] = i end
+  for i = 1, 18 do w[i] = 3 end
+  c1.sendToHost({ t = "deploy", sector = 10, diff = 3, sheet = { front = { w = w, b = w }, ribs = ribs, skill = { { id = 3, use = 1 } }, rank = 13 } })
+  pump(40)
+  check(got and got[1] == 2 and got[2].sector == 10 and #got[2].sheet.ribs == 111 and got[2].sheet.front.w[18] == 3, "the game host's campaign sheet arrives whole")
+  hostNet.onClientMessage = prevHook
+end
+hostNet.setStage(nil)
+hostNet.setLeader(1)
+waitSec(1.2)
+check(c1.leader == 1 and c1.resume == nil and #hostNet.notReady() == 1, "taken back: the usual rules again")
+c1.setReady(true) c2.setReady(true)
 -- where everyone is, on their cards (battle report, campaign...)
 c1.setWhere("report")
 hostNet.setWhere("campaign")
@@ -228,9 +283,11 @@ pump(60)
 check(hostNet.seats[3] == nil and c2.role == "offline" and c2.status:find("removed") ~= nil, "kick: " .. c2.status)
 
 -- leaving frees the seat
+hostNet.setLeader(2)
 c1.leave()
 pump(60)
 check(hostNet.seats[2] == nil and hostNet.playerCount() == 1, "seat freed after leave")
+check(hostNet.leader == 1, "a game host who leaves: the host's campaign again")
 
 -- ---- GUARD against strangers (raw enet, not our client)
 local enet = require("enet")

@@ -536,6 +536,160 @@ shown; the teammate's own globals come back when they leave).
 4. Never stuck: after ~15 s behind, the pause lifts with a pop-up ("<name>'s connection can't keep up").
 Later, 0.10.0: battle updates that skip lost packets (unreliable, acked deltas / per-teammate baselines) instead of
 reliable-in-order, which stalls everything behind one lost packet on a lossy line; per-teammate rates come with it.
+(1.6.0 does it for positions, the part that hurt: next section.)
+
+## Positions in packets of their own, and orders at once (1.6.0, 2026-12-19)
+Owner: "Co-op seems to lose track of where the units are very constantly, to the point that I need to use resyncing
+often"; "even if the ping is like 300, I feel like the player should have good response time".
+
+**What was wrong** (measured with `tests/synctest`: a real battle, recorded, played into a teammate's copy over pretend
+lines). The copy never drifted: whatever the ping and the loss, every unit ended where the host had it. It fell behind when
+the line couldn't carry the updates: 41 KB/s for 60 units, all in one ordered queue, most of it timers nobody sees and
+effects with 25 fields each. Then everything waited, positions too, and a resync put another 80 KB in the same queue.
+
+**Less to send** (coop_battle.lua). `holdTimer`: a unit's timers (`*Timer`, `*CoolDown`, `flagged`) go out when they start or run
+out, else once they are a second off; `effectCopy`: particles without the fields that are at their start value or read only by
+the host; numbers in effects rounded; `view` when it changes. 41 KB/s became 12, plus 10 for the positions.
+
+**Positions** (coop_motion.lua, `net.broadcastLoose`). 30 times a second, unreliable, on a channel of their own (enet holds a
+loose packet back behind the ordered ones of its channel; on Steam channel 3, since 2 is the handshake): everyone who
+moves, where they ARE, 9 bytes each, and every other unit once a second, so a wrong position mends itself. The
+ordered updates leave out a mover's x, y and rotation and bring them once he stands. The teammate's side plays them on
+a clock of their own with a shorter delay, and carries a mover on for up to 0.25 s when packets are missing. A
+connection that lets no loose packets through (`lag {m = 0}`) gets everything in the updates again, as before.
+
+**Orders at once** (`motion.ordered`, option `instantOrders`). Your own soldier walks on your screen from the click, at the game's
+speed (ai.lua:975-999), and is shown one round trip ahead of the host's news until he stops; pinned, hit or refused, he
+eases back. The game scatters a group at random within 100 px of the click, so the teammate's window picks the
+places and sends them (`spots`); the host checks and uses them, unless another mod took the order over (Wayfinder). The
+move mark shows at once, the host's copy of it is dropped. Only movement: shots, deaths and skills are the host's.
+
+| line | average error before / now | order seen after, before / now |
+|---|---|---|
+| 150 ms, 0.5% lost | 5.5 / 2.9 px | 411 / 317 ms without instant orders |
+| 300 ms, 1% lost | 9.1 / 4.4 px | 573 / 33 ms |
+| 300 ms, 3% lost | 11.7 / 5.2 px | 729 / 33 ms |
+| 150 ms, only 30 KB/s | 147 / 14 px | (24 of 60 units wrong at the end / none) |
+
+(`COOP_DIR=<another copy of the mod> MNB_HEADLESS=... lovec tests/synctest` measures that copy the same way; without the automatic
+rate, which nobody answers in the test.)
+
+**Looks made on each machine** (2026-12-19). Owner: after a gib the teammate's game "made me run super slowly"; blood
+spatter can be random and differ between players, grenades must be the same. A gib throws 20 to 35 body parts, and each
+flying part drops blood behind it (its `trail`: a 1 in 4 chance twice a frame, particlesSystem.lua:6541-6609), some 750 drops,
+each sent whole in the ordered stream: the teammate fell behind and the automatic rate slowed their updates. And effects were
+most of every update anyway (synctest FIELDS=1: explosions' sparks, specks, fireballs and smoke; missed shots' dirt). Now
+(`battle.wrapAddParticle` notes the kind each particle was made as and the fields addParticle gave it):
+- trail drops (`TRAIL`) are never sent; each machine drops its own behind whatever flies (`dropTrail` in the mover);
+- every other look goes as a seed (`ps`): kind, x, y, angle, plus whatever the game changed on it right after making it
+  (an explosion's smoke gets its own size, urb_engine.lua:11754; a vehicle's casing more speed, ai.lua:3722). Each machine
+  makes its own with the game's `addParticle`, so the flight is its own;
+- what matters goes whole as before (`WHOLE`, `WHOLE_PATTERNS`): grenades and anything flying to a spot, flares, smoke
+  screens, parachutes, papers and props, the rounds that land as loot, wreck parts. So does a particle made before the game's
+  particle update ran in that frame (`battle.wrapParticleUpdate` counts them): its own changes can't be told from the update's.
+- a round that lands as loot leaves the teammate's particles when it stops (the host's `deco` brings it; it lay there twice).
+A gib with 300 drops: 413 bytes instead of 5.2 KB (battletest).
+
+**The AI's thoughts stay home** (same day). `tests/synctest READS=1` runs the teammate's frames (drawing, the mouse on one
+soldier after another) with every field of every unit behind a watcher and lists what is sent but never read. Of those, the
+ones no drawing code, menu or mod we know reads went into `ELEM_HOSTONLY` (tacticScore, stress, seeksCover, the AI timers...,
+listed in coop_battle.lua). Panels the test doesn't open (shots, hits, combat time) and fields Modular Soldiers reads (`moving`,
+`activeShooter`) are still sent. `confused`, `retreating` and `activeShooter` are countdowns only ever asked "above zero?" on
+a teammate's side: they go out when that answer changes (`SIGN_ONLY`).
+
+Both together, the 60-second synctest battle: ordered updates 12.2 → 6.6 KB/s; on a 30 KB/s line soldiers off by 7-10 px
+instead of 9-14, no jumps.
+
+## Campaign map, remade screens, final deaths, German front line (1.6.0, 2026-12-19)
+Owner, after playing with a friend as host: soldiers the host lost were back after the mission; with all the host's
+soldiers down the Germans lost track of the teammate's; and "rework entirely the lobby", with a map to pick from
+"somewhat like Destiny 2" and difficulties that cap the level and raise the number of Germans.
+
+**Deaths.** What was wrong, all in coop_campaign.lua:
+- The host's dead stayed on the roster (and showed as GOING) until the next mission started; a teammate's were replaced
+  at once. Now `settleMission` → `replaceFallen` does it for the host too.
+- Carrying on a saved battle (BACK TO LOBBY, the game closed) dealt the squad out again: recruits stood in for the dead.
+  Now `underWay` / `reseat`: the squad stays as it is, slots find their people by Steam id, and the host commands those
+  of someone who isn't there.
+- Opening a save with a battle in it ran `normalize`, which made all six (teammates' too) the host's roster and lost the
+  ones at home. Skipped while `coopMission` is there.
+- A teammate's changes other than sorting (New squad, names, promotions) never reached the host, who then fielded the
+  old soldiers; the results put those back and buried the new ones. Found in the owner's own save: three rookies on the
+  memorial who had never fought. Now `watchRoster` sends any change, and `applyResults` matches by `coopUid` only.
+- Results went out when the host left the report, so a host who quit there never sent them, and a teammate who left
+  early kept his dead. Now `kia {uid, soldier}` at the moment of death and `results` in the postMissionAdmin wrapper
+  (`missionOver`); both are applied at once, also while watching.
+- Kept: the wounded (health 1-10) come home, the game's own rule. A fallen one's battlefield replacement (ribbons, battle
+  condition 7) takes his card: the recruit put there first remembers whose it was (`coopFor`).
+- Headstones without a place stopped the game on mouse-over (urb_engine.lua:8625): `mendMemorial`.
+
+**The Germans** (coop_frontline.lua). They steer by `alliedFrontLine()`, the furthest soldier ahead. A downed man counts
+(health > 0), and bleeding flags him (ai.lua:1883), so the host's wounded far ahead were the front line: Germans walked to
+them (axisAI2: "getting back in the fight") or held still (isInFightBubble, 2000 px) while the teammate's squad stood
+elsewhere. Two squads far apart had the same trouble with everyone standing. Now downed men don't count while anyone
+stands, and inside `soldierAI` and the vehicle AIs the front line is that of the squad nearest to the German deciding.
+Hosting teammates only; alone it is the game's rule; the defense has its own.
+
+**Sectors and difficulties** (coop_operations.lua). The game's 18 sectors in five areas, 1-3 missions each. A mission sets
+`gainz` to a day inside the sector (the last one for the mission that secures it, so the sector ribbons come) and
+`dayz` behind it by the difficulty's `ahead` (merit ribbons want 4 days, honour 8). Extra Germans go into
+`bcModAxisTroopBonus` after affectBc; `tough` is the game's player.diff. Level caps replace the old day cap. Lost: the same
+field again (the game's rule); another sector or difficulty: a fresh one. A win is recorded on every player's own map
+(`front`), also in a sector they haven't reached. The game can end a mission twice in one moment (a downed man past the
+finish): it counts once. Progress of older saves comes from how far their war was.
+
+**Battle conditions per difficulty** (owner: "choosing easy would have a set of battle conditions, medium would have
+another"). `player.coopBc[difficulty]` = three ids, rolled by the game's `setNewBc` (so a mod's conditions count), plain
+random on every difficulty. A win rolls new ones for the difficulty it was won on and leaves the other three; a loss
+keeps them (reopening the save too). The map has the game's Tactical Advantage reroll (its briefing page, where that
+ability lived, isn't used any more), for the picked difficulty, not after a lost battle under them.
+
+**Whose difficulty?** The host's pick for that mission, and nothing else: neither player's solo campaign mode counts
+(co-op has its own save), and `ops.prepare` overwrites the +1 the game gives player.diff after the Elbe. The game's modes
+are normal, hard, unfair, brutal, masters (player.diff 0-4); ours use 0, 0, 1, 2 and 4. New game plus here is MASTER
+(diff 4, BRUTAL's number of Germans), which the owner agreed opens only when everyone in the lobby has secured all 18
+sectors: a newbie is never taken there. Teammates say so with their roster (`finished`); checked when the mission is
+picked and again at START (`campaign.closedFor`). Whoever joins a MASTER battle without it watches, no soldiers in.
+
+**Assist XP** (coop_campaign.lua). Owner: without it "it would be impossible for a newbie to play with a friend. Because
+the friend would most likely steal the majority of kills". A hit is worth damage/10 XP, which the game divides by the
+shooter's level. Every standing soldier of the other players within 2000 px of the shooter gets 10% of that worth,
+divided by his own level: 100 damage by a level 11 soldier is 1 XP for a level 1 one. The shooter loses
+nothing, his own player's other soldiers get nothing, a shooter over the level cap still gives it, and the cap holds
+for those who receive. Shots (`soldierHit`) and close combat (`cqc`) only: in the game explosions give no XP, and a
+Campaign Star hit (`groupXp`) already pays everybody. Campaign only. Soldiers at home still get half the average gain of
+their OWN player's survivors: with the whole team's average, a newcomer's men at home could out-earn his men in the field.
+
+**Server host and game host** (coop_campaign.lua "THE GAME HOST", coop_lobby.lua, `net.leader`). Owner: "you have the
+server host and then you have the game host. I want the ability to change the game host so that the save or the campaign
+is from the game host, but a person could still stay as the server host because he's the perfect medium".
+- The server host is the PC everyone connects to, and it always runs the battle (moving the simulation would give up the
+  good line, which is the point). On the lobby's cards he makes any teammate the game host. That player picks sector and
+  difficulty on their own map and presses START; the server host presses READY like everybody else. Either can cancel.
+- The game host's machine sends a **sheet** on DEPLOY: map progress, battle conditions, rank, ribbons, commander
+  abilities. Never the save: a saved game can hold `delayedAction`, names of functions the game calls, so loading a
+  received one could run code. `cleanSheet` keeps known values in range and nothing else.
+- START puts a profile made from the sheet (`openGuest`) in the place of the server host's own, which waits in
+  `campaign.own`. No slot is "the host's" then: his soldiers come and go as a teammate's do, with the same messages (`tell`
+  hands him his without the network). The game's saves go to the store's "guest" part, never to his campaign.
+- At the end the sector, the soldiers and the career XP go to everyone as always, and `campaign {ribs, grades, skill uses,
+  conditions}` to the game host, whose machine adds it to his own save.
+- A battle left half way, or lost, stays on the server host's PC (one, the last game host's): he finds it on his map when he is the game
+  host there again. If he leaves in the middle, the battle goes on, and the next mission is the server host's own.
+- Pausing, Back to lobby and co-op Classic stay the server host's.
+
+**Screens** (coop_lobby.lua, coop_ui.lua, coop_map.lua). Lobby, map and ready room cover the whole window, with one
+header (party, tabs); it also lies over the game's Career, Squad and Classic screens. A campaign mission always starts
+from the ready room, where everyone picks who goes (it was a right-drag on the Squad screen, which nobody found). The
+map is drawn from coordinates traced by hand, no picture files. The game clicks every button under the mouse, so no two
+may overlap (hubtest checks it). `lovec tools/lobbyPreview` renders every screen.
+
+**Tests.** `gametest` plays the real game code headless (vanilla-src + the stand-ins of mnb-qm-mods/tools/vcBot): every
+sector won, deaths, a battle left and carried on, a lost mission, the front line. SEED=n for another run.
+
+**Open: squad size.** The owner wants more than six in the field and found 8 odd for three players, 9 for two. Idea:
+by players, 6 alone, 4 each for two (8), 3 each for three (9). `campaign.share`, the report's and the Squad screen's six
+places, and the D-Day boat are what it touches.
 
 ## Saves in QuarterMaster's slots, and held keys (1.5.0, 2026-12-19)
 - Owner: "right now the save system is pretty odd, we need to make it work with the Quartermaster save system". QM
