@@ -43,6 +43,13 @@ return {
             description = "When a teammate's game falls behind the battle (their connection can't keep up), the host sends fewer updates per second, and goes back up once they've caught up. Never above the rate chosen above.",
         },
         {
+            id = "instantOrders",
+            label = "Instant orders (teammate)",
+            type = "checkbox",
+            default = true,
+            description = "Your soldiers set off the moment you click, whatever the ping. The host still decides what happens.",
+        },
+        {
             id = "autoResync",
             label = "Automatic resync (teammate)",
             type = "checkbox",

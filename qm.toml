@@ -1,13 +1,13 @@
 # Mud and Blood Co-op. Standalone; QuarterMaster 1.8's menu (or the old GMenu) gives it an options page and page numbers.
 [manifest]
-version = "1.5.0"
+version = "1.6.0"
 priority = 80
 
 # For QuarterMaster's mod list (Mods > Browse); the game ignores it.
 [publish]
 repository = "HappiCroco/mnb-coop"
 asset = "mnb_coop.zip"
-summary = "Co-op for up to 3 players: shared campaign with your own rosters, and a Classic defense around a radar."
+summary = "Co-op for up to 3 players: a campaign map with difficulties and your own roster, and a Classic defense around a radar."
 channel = "stable"
 
 [[patches]]
@@ -42,9 +42,39 @@ name = "includes/mods/mnb_coop/coop_settings"
 
 [[patches]]
 [patches.module]
+source = "coop_operations.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_operations"
+
+[[patches]]
+[patches.module]
+source = "coop_map.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_map"
+
+[[patches]]
+[patches.module]
+source = "coop_ui.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_ui"
+
+[[patches]]
+[patches.module]
+source = "coop_frontline.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_frontline"
+
+[[patches]]
+[patches.module]
 source = "coop_campaign.lua"
 before = "main.lua"
 name = "includes/mods/mnb_coop/coop_campaign"
+
+[[patches]]
+[patches.module]
+source = "coop_motion.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_motion"
 
 [[patches]]
 [patches.module]

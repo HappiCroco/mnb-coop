@@ -2,11 +2,12 @@
 
 Play Mud and Blood together: up to 3 players, one host running the battle, everyone commanding their own soldiers.
 
-- **Co-op Campaign**: the campaign on its own co-op save. Each player brings their own six soldiers; results go back
-  to each player's save. Your single-player campaign is never touched.
+- **Co-op Campaign**: a map of the front, 18 sectors from Omaha Beach to the Elbe. The host picks a sector and a
+  difficulty, everyone brings soldiers from their own squad of six, and a win counts on everyone's map. A soldier who
+  falls is gone for good. Your single-player campaign is never touched.
 - **Co-op Classic (Defense)**: start in the middle around a radar, the Germans come from both sides. Ten Germans at the
   radar and it's over. With the [German Side](https://github.com/HappiCroco/german-side) mod the host picks U.S. Army or
-  Wehrmacht at the top of the Multiplayer screen.
+  Wehrmacht on the lobby's CLASSIC tile.
 
 Your co-op career (the war, your soldiers, your Classic rank) is part of your QuarterMaster **save slot**: each slot has
 its own, and the slot's backup, restore, copy and reset include it. Your own campaign and Classic ranks are never
@@ -24,11 +25,41 @@ QuarterMaster's Mod Options screen (QuarterMaster 1.8 or newer); without it the 
 
 ## Play
 Main menu → **Multiplayer**. The host clicks HOST A LOBBY. The game connects through Steam: teammates accept the host's
-**INVITE (STEAM)**, click **Join Game** on the host in their Steam friends list, or paste the `steam:...#CODE` address the
-host copied and click JOIN. No port forwarding or tunnel needed. (A local address like `192.168.0.10:47913`, or a
-[playit.gg](https://playit.gg) UDP tunnel, still works too.) When the host picks a mode, everyone
-lands on the ready room: teammates press **READY**, then the host presses **START**. Each card shows where that player
-is (lobby, campaign, battle report...).
+invite (**INVITE A FRIEND**), click **Join Game** on the host in their Steam friends list, or paste the
+`steam:...#CODE` address the host copied and click JOIN. No port forwarding or tunnel needed. (A local address like
+`192.168.0.10:47913`, or a [playit.gg](https://playit.gg) UDP tunnel, still works too.) Each player's card shows where
+they are (lobby, campaign, battle report...).
+
+**Campaign.** Pick a sector on the map and a difficulty, then DEPLOY. Securing a sector opens the next one; any open one
+can be played again. Everyone lands in the ready room and picks who goes: click one of your soldiers who is going, then
+one who stays home, and they trade places (six go in all, shared out between the players). Teammates press **READY**,
+the host presses **START**. A win counts on your own map too, so a friend can carry you through a sector.
+
+| Difficulty | Germans | Soldiers can reach |
+|---|---|---|
+| EASY | a fifth fewer | level 2 |
+| NORMAL | as in the game | level 5 |
+| HARD | a third more, tougher | level 8 |
+| BRUTAL | three quarters more, veterans | no cap |
+| MASTER | as many as BRUTAL, far tougher; opens when everyone in the lobby has secured all 18 sectors | no cap |
+
+**Whose campaign?** The host's, unless they click **MAKE GAME HOST** on a teammate's card in the lobby. Then that
+teammate's campaign is played: their map, picks, battle conditions, commander abilities and ribbons, and they press
+START. The battle still runs on the host's PC, so the player with the best connection can stay the host. A battle left
+half way is kept on that PC and can only be carried on there.
+
+The host's pick is the difficulty for everyone; how far you are in your own campaign doesn't matter. Each difficulty has
+its own three random battle conditions, which change when you win a mission on it.
+
+Soldiers who die are lost, the host's and everyone else's, from the moment they fall: leaving the battle doesn't bring
+them back. The wounded come home, as in the game. The ones who stayed home get half of what your own soldiers in the
+field earned on average.
+
+When a soldier hits a German, the other players' soldiers fighting near him earn some XP too (a tenth of what the hit is
+worth), so newcomers level up next to a veteran. The veteran loses nothing.
+
+Your soldiers set off the moment you click, whatever your ping (option **Instant orders**); the host still decides
+what happens to them.
 
 In the host's battle, a teammate's **Esc** (or F10, or Space) opens their own menu. If your soldiers start jumping
 around or seem to ignore your orders, pick **Resync with the host**: your game gets the whole battle from the host

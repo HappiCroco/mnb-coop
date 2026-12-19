@@ -12,7 +12,12 @@
 --   coop_campaign the co-op campaign: the game's campaign on its own save files
 --   coop_settings the host's mod settings on teammates' windows during its battle
 --   coop_store   those saves, in the one file QuarterMaster keeps with each save slot
+--   coop_operations the campaign's sectors, difficulties and progress
+--   coop_map     the campaign map, drawn
+--   coop_ui      the co-op screens' look: header, tabs, buttons
+--   coop_frontline each German goes by the squad nearest to him
 --   coop_battle  battle sync: the host's battle mirrored to clients (they watch)
+--   coop_motion  everyone's positions in packets of their own, and orders seen at once
 --   coop_squad   who owns which soldier: keys, rings, face frames, teammates' move orders
 -- =============================================================================
 local net = require("includes/mods/mnb_coop/coop_net")
@@ -30,8 +35,12 @@ local steam = require("includes/mods/mnb_coop/coop_steam")
 local cheats = require("includes/mods/mnb_coop/coop_cheats") -- F6 test panel (option testCheats)
 
 local modSettingsSync = require("includes/mods/mnb_coop/coop_settings") -- the host's mod settings in its battle
+local ops = require("includes/mods/mnb_coop/coop_operations") -- the campaign's sectors and difficulties
+local frontline = require("includes/mods/mnb_coop/coop_frontline") -- the Germans' front line, per squad
 
-mnbCoop = { settings = modSettingsSync, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
+net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
+
+mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
     squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
@@ -98,6 +107,13 @@ for _, name in ipairs({ "tankAI", "truckAI", "benzAI", "pumaAI", "bikeAI", "sdkf
     "pak36AI", "stationaryAI" }) do
     if type(rawget(_G, name)) == "function" then _G[name] = defense.wrapVehicleAI(_G[name]) end
 end
+-- Several squads on the field: each German goes by the squad nearest to him, and downed
+-- soldiers don't hold the front line (coop_frontline.lua)
+alliedFrontLine = frontline.wrapFront(alliedFrontLine)
+alliedFrontLine2 = frontline.wrapFront2(alliedFrontLine2)
+for _, name in ipairs(frontline.AI) do
+    if type(rawget(_G, name)) == "function" then _G[name] = frontline.wrapAI(_G[name]) end
+end
 -- ...and their driving rules (qm.toml patches in vehicleUpdate ask these)
 coopVehicleBacks, coopVehicleBackSign, coopVehicleBackRot = defense.vehicleBacks, defense.vehicleBackSign, defense.vehicleBackRot
 fjDrop = defense.wrapFjDrop(fjDrop)                         -- German paratroopers: both fronts
@@ -133,13 +149,13 @@ end
 -- host: teammates' orders (coop_squad) and rosters (coop_campaign)
 net.onClientMessage = function(seat, msg)
     return battle.onClientMessage(seat, msg) or squad.onClientMessage(seat, msg) or wallet.onClientMessage(seat, msg)
-        or campaign.onClientMessage(seat, msg)
+        or campaign.onClientMessage(seat, msg) or lobby.onClientMessage(seat, msg)
 end
 -- client: mission results go to the co-op save, the rest is the battle view
 local battleHostMessage = net.onHostMessage
 net.onHostMessage = function(msg)
-    if msg.t == "results" then return campaign.queueResults(msg) end
-    if msg.t == "career" then return campaign.queueCareer(msg) end -- my career XP from the host's battle
+    if campaign.onHostMessage(msg) then return end -- my soldiers, my map, my career
+    if msg.t == "note" then return mnbCoop.notice((tostring(msg.text):gsub("%c", " "):sub(1, 200))) end -- why my pick can't start
     if msg.t == "prompt" then return squad.onPrompt(msg) end -- my armed skill/item (aiming cursor)
     if msg.t == "ui" then return squad.onUi(msg) end         -- my HUD menu page after a button
     if msg.t == "wallet" then return wallet.onHostMessage(msg) end -- my own TP (Classic wallets)
@@ -318,6 +334,10 @@ function love.update(dt, ...)
     if not okw2 then print("[mnb_coop] wallets: " .. tostring(errw2)) end
     local result = coopUpdate(dt, ...)
     if campaign.active then
+        if type(player) == "table" and player.gameState == 0 then
+            local okk, errk = pcall(campaign.watchCasualties) -- who fell this frame: final, and his player is told
+            if not okk then print("[mnb_coop] casualties: " .. tostring(errk)) end
+        end
         local okl, errl = pcall(campaign.updateLeavers) -- a leaver's soldiers walk off; newcomers come in
         if not okl then print("[mnb_coop] leavers: " .. tostring(errl)) end
     end
@@ -342,11 +362,22 @@ function menu_goButton(...)
     local args = { n = select("#", ...), ... }
     if not lobby.gate("CO-OP CAMPAIGN", function() menu_goButton(unpack(args, 1, args.n)) end) then return end
     if campaign.active then
-        local ok, err = pcall(campaign.arrangeSquad)
+        -- a battle under way is carried on with the squad that is in it; a new one gets everyone's
+        campaign.resuming = campaign.underWay() or nil
+        local ok, err = pcall(campaign.resuming and campaign.reseat or campaign.arrangeSquad)
         if not ok then print("[mnb_coop] squad: " .. tostring(err)) end
     end
     local r = { coopGo(...) }
+    campaign.resuming = nil
     if type(player) == "table" and player.gameState == 0 then net.resetReady() end
+    return unpack(r)
+end
+
+-- A new field's battle conditions, then the difficulty's share of Germans (coop_operations.lua).
+local coopAffectBc = affectBc
+function affectBc(...)
+    local r = { coopAffectBc(...) }
+    if campaign.active and type(player) == "table" and player.gameType ~= 1 then pcall(ops.addMen, player) end
     return unpack(r)
 end
 
@@ -395,7 +426,8 @@ function menu_backButton(...)
         local ok, err = pcall(campaign.settleMission)
         if not ok then print("[mnb_coop] settle: " .. tostring(err)) end
         if menuPage == 1 then
-            menuPage = lobby.getPage()
+            -- the campaign map: the next mission is picked there (by another game host: the lobby)
+            menuPage = campaign.guest and lobby.getPage() or lobby.getHubPage()
             mouseOverText = ""
         end
     elseif defense.wanted and battle.DEBRIEF_PAGES[fromPage] then
@@ -467,8 +499,21 @@ end
 -- A face click on the host doesn't open a teammate's soldier's promotion panel: they choose.
 iconClick = squad.wrapIconClick(iconClick)
 
--- XP day cap in the co-op campaign (coop_campaign.lua): no farming the easy days.
+-- Looks (gore, sparks, smoke puffs, trail drops) are made on each machine, not sent whole
+-- (coop_battle.lua, TRAIL / WHOLE / seedable); the particle updates are counted for it.
+addParticle = battle.wrapAddParticle(addParticle)
+particleUpdate = battle.wrapParticleUpdate(particleUpdate)
+topParticleUpdate = battle.wrapParticleUpdate(topParticleUpdate)
+
+-- The co-op campaign's XP (coop_campaign.lua): the difficulty's level cap, and assist XP for the
+-- other players' soldiers near whoever makes a hit (shots: soldierHit, close combat: cqc).
 giveXp = campaign.wrapGiveXp(giveXp)
+groupXp = campaign.wrapGroupXp(groupXp)
+cqc = campaign.wrapHit(cqc)
+soldierHit = campaign.wrapHit(soldierHit, function(id)
+    local i = convertedId(id)
+    return i and player.deployedTroops[i]
+end)
 
 -- weaponFiring (urb_engine.lua:9607) measures the shot only when targetPointer > 0, then
 -- compares the distance anyway: a soldier aiming at a troop whose id is 0 or below crashed
@@ -517,9 +562,13 @@ end
 local coopPostMission = postMissionAdmin
 function postMissionAdmin(...)
     local before = type(player) == "table" and tonumber(player.experience) or nil
+    local won = type(player) == "table" and player.ui_mapReset == 1 -- (the game's own sign of a win, urb_engine.lua:39185)
     local r = { coopPostMission(...) }
-    if campaign.active and before and type(player) == "table" then
+    if campaign.active and before and type(player) == "table" and player.gameType ~= 1 then
         pcall(campaign.sendCareer, "campaign", (tonumber(player.experience) or 0) - before)
+        -- the sector on the map, and everyone's soldiers: settled now, not when the host leaves the report
+        local ok, err = pcall(campaign.missionOver, won)
+        if not ok then print("[mnb_coop] mission over: " .. tostring(err)) end
     end
     return unpack(r)
 end

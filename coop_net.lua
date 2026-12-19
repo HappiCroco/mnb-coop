@@ -4,7 +4,8 @@
 -- who is ready, and everyone's card data. Clients only ask; the host decides
 -- and broadcasts the result.
 --
--- Channels: 0 = reliable (lobby, later events and orders), 1 = snapshots (step 2).
+-- Channels: 0 = the lobby and orders, 1 = the battle's updates, both reliable and in order;
+-- 2 = positions, loose: a packet may be lost and nothing waits for it (coop_motion.lua).
 --
 -- The host guards itself (our own free "firewall", see GUARD below): a join code,
 -- a short deadline to say hello, per-connection rate limits, strikes for junk,
@@ -26,7 +27,7 @@ local function noteMods(diffs, who)
     end
 end
 
-net.VERSION = "1.5.0" -- co-op protocol; must match on both sides
+net.VERSION = "1.6.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -223,6 +224,15 @@ function net.broadcastRaw(data, channel, skipSeats)
     for seat, peer in pairs(seatPeer) do
         if not (skipSeats and skipSeats[seat]) then put(peer, data, channel) end
     end
+end
+
+-- Host: a small packet for everyone that may get lost, and holds nothing up (a channel of its own:
+-- enet makes a loose packet wait for the ordered ones sent before it on the same channel).
+local CHANNELS, LOOSE = 3, 2
+function net.broadcastLoose(data)
+    if #data > CHUNK then return end
+    for _, peer in pairs(seatPeer) do pcall(peer.send, peer, data, LOOSE, "unreliable") end
+    statWindow.msgsOut = statWindow.msgsOut + 1
 end
 
 -- Send what's queued now instead of at the next frame's service call.
@@ -470,6 +480,7 @@ function hostDisconnect(peer)
     local name = net.seats[seat] and net.seats[seat].name or "A player"
     net.seats[seat], peerSeat[peer], seatPeer[seat], avatarBytes[seat] = nil, nil, nil, nil
     net.modDiffs[seat] = nil
+    if net.leader == seat then net.leader, net.resume = 1, nil end -- the game host left: the campaign is ours again
     broadcast({ t = "gone", seat = seat })
     net.status = name .. " left"
     lastLobbySent = 0
@@ -506,12 +517,24 @@ local function clientReceive(msg)
     elseif msg.t == "lobby" and type(msg.seats) == "table" then
         -- what the host is getting ready to start (the ready room), or nil
         net.stage = type(msg.stage) == "string" and (msg.stage:gsub("[%c]", " "):sub(1, 40)) or nil
+        net.op = net.stage and net.cleanOp and net.cleanOp(msg.op) or nil
+        net.squads = {}
+        for i = 1, net.MAX_SEATS do
+            local cards = net.op and type(msg.squads) == "table" and msg.squads[i]
+            if type(cards) == "table" then
+                net.squads[i] = {}
+                for k = 1, math.min(6, #cards) do net.squads[i][k] = net.cleanCard and net.cleanCard(cards[k]) or nil end
+            end
+        end
         net.side = (msg.side == "us" or msg.side == "german") and msg.side or nil
         for i = 1, net.MAX_SEATS do
             local card = msg.seats[i] and cleanCard(msg.seats[i]) or nil
             if card then card.avatar = avatarImages[i] end
             net.seats[i] = card
         end
+        local leader = tonumber(msg.leader)
+        net.leader = leader and net.seats[leader] and leader or 1
+        net.resume = net.cleanOp and net.cleanOp(msg.resume) or nil
         -- my READY click is on its way to the host: show it until the host's lobby agrees
         -- (or 3 s pass), so a lobby update sent before the click doesn't flip it back
         local mine = net.mySeat and net.seats[net.mySeat]
@@ -557,7 +580,8 @@ local function reset(status)
     net.joinCode, net.blocked = nil, 0
     net.pendingReady, net.pendingReadyAt = nil, nil
     net.modDiffs = {}
-    net.stage, net.side = nil, nil
+    net.stage, net.side, net.op, net.squads = nil, nil, nil, {}
+    net.leader, net.resume = 1, nil
     net.role, net.mySeat, net.seats = "offline", nil, {}
     net.status = status or "Offline"
     if net.onReset then
@@ -576,7 +600,7 @@ function net.hostGame(port, requireCode)
     shost = okS and s or nil
     local portOk = false
     if loadEnet() then
-        local ok, h = pcall(enet.host_create, "*:" .. net.port, GUARD.MAX_PEERS, 2)
+        local ok, h = pcall(enet.host_create, "*:" .. net.port, GUARD.MAX_PEERS, CHANNELS)
         if ok and h then
             host = h
             portOk = true
@@ -680,13 +704,13 @@ function net.join(text)
     -- (A host can't tell this from its side: behind playit.gg every teammate comes from 127.0.0.1.)
     net.samePC = addr == "127.0.0.1" or addr:lower() == "localhost"
     if not loadEnet() then return false end
-    local ok, h = pcall(enet.host_create, nil, 1, 2)
+    local ok, h = pcall(enet.host_create, nil, 1, CHANNELS)
     if not ok or not h then
         net.status = "Could not start networking"
         return false
     end
     host = h
-    local ok2, peer = pcall(host.connect, host, addr .. ":" .. port, 2)
+    local ok2, peer = pcall(host.connect, host, addr .. ":" .. port, CHANNELS)
     if not ok2 or not peer then
         reset("Could not find " .. addr)
         return false
@@ -747,13 +771,21 @@ end
 -- The ready room: the host picked a mode and waits for every teammate's READY.
 -- net.stage is its title ("CO-OP CLASSIC"); it rides on the lobby update, so a teammate who joins
 -- late is pulled in too. nil = no ready room. Host only sets it.
-net.stage = nil
-function net.setStage(title)
+-- net.op: the campaign mission it is for (coop_operations.brief), or nil for Classic.
+-- net.squads: [seat] = the cards of the soldiers that player brings (coop_campaign.goingCards).
+net.stage, net.op, net.squads = nil, nil, {}
+net.cleanOp, net.cleanCard = nil, nil -- the checks of those two on arrival (coop_operations, coop_campaign; set by mnb_coop_main)
+function net.setStage(title, op)
     if net.role ~= "host" then return end
-    if net.stage ~= title then
-        net.stage = title
+    if net.stage ~= title or net.op ~= op then
+        net.stage, net.op, net.squads = title, op, {}
         lastLobbySent = 0
     end
+end
+
+-- Host, while the ready room is open: who everyone brings (sent with the next lobby update).
+function net.setSquads(squads)
+    if net.role == "host" then net.squads = squads or {} end
 end
 
 -- The side the host's co-op Classic plays (German Side: "us" or "german"; nil without it). Rides on
@@ -765,6 +797,29 @@ function net.setSide(side)
     lastLobbySent = 0
 end
 
+-- The game host: the seat whose campaign is played (their map, picks and START), 1 = the server host
+-- himself. The battle runs on the server host's machine either way (coop_campaign.lua, THE GAME HOST).
+-- net.resume: the battle of theirs saved here, as a brief (coop_operations.brief), or nil.
+-- Both ride on the lobby update. Server host only sets them.
+net.leader, net.resume = 1, nil
+function net.setLeader(seat)
+    if net.role ~= "host" or not net.seats[seat] or net.leader == seat then return false end
+    net.leader, net.resume = seat, nil
+    lastLobbySent = 0
+    return true
+end
+
+function net.setResume(op)
+    if net.role ~= "host" then return end
+    local a, b = net.resume, op
+    if (a and a.sector) == (b and b.sector) and (a and a.diff) == (b and b.diff) then return end
+    net.resume = op
+    lastLobbySent = 0
+end
+
+-- The seat that presses START for what the ready room is open for; everybody else presses READY.
+function net.starter() return net.op and net.leader or 1 end
+
 -- Host: everyone back to "not ready" (a battle just started: the next one needs a new ready).
 function net.resetReady()
     if net.role ~= "host" then return end
@@ -774,12 +829,12 @@ function net.resetReady()
     lastLobbySent = 0
 end
 
--- The teammates (not the host: starting is the host's "ready") who haven't pressed READY.
+-- The players (not the one who starts it: starting is their "ready") who haven't pressed READY.
 function net.notReady()
     local names = {}
-    for i = 2, net.MAX_SEATS do
+    for i = 1, net.MAX_SEATS do
         local s = net.seats[i]
-        if s and not s.ready then names[#names + 1] = s.name or ("Player " .. i) end
+        if s and not s.ready and i ~= net.starter() then names[#names + 1] = s.name or ("Player " .. i) end
     end
     return names
 end
@@ -892,7 +947,10 @@ function net.update()
             for seat, peer in pairs(seatPeer) do
                 if net.seats[seat] then net.seats[seat].ping = peer:round_trip_time() + net.simLag() end
             end
-            broadcast({ t = "lobby", seats = lobbyView(), stage = net.stage, side = net.side })
+            local squads = net.op and {} or nil
+            for i = 1, squads and net.MAX_SEATS or 0 do squads[i] = net.squads[i] or false end
+            broadcast({ t = "lobby", seats = lobbyView(), stage = net.stage, op = net.op, squads = squads, side = net.side,
+                leader = net.leader, resume = net.resume })
             lastLobbySent = now
         end
     end

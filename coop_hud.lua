@@ -81,6 +81,12 @@ function hud.draw()
         else
             local buf = battle.bufferMs and battle.bufferMs()
             rows[#rows + 1] = { "Battle: watching" .. (buf and (", smoothing buffer " .. buf .. " ms") or ""), 0.75, 0.85, 1 }
+            local m = battle.motion
+            if m then
+                local late = m.delayMs()
+                rows[#rows + 1] = { m.alive() and late and ("Positions: their own packets, buffer " .. late .. " ms") or "Positions: with the battle (no packets get through)",
+                    0.75, 0.85, 1 }
+            end
         end
     end
     if net.role == "host" and (net.blocked or 0) > 0 then
