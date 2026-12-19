@@ -43,6 +43,13 @@ return {
             description = "When a teammate's game falls behind the battle (their connection can't keep up), the host sends fewer updates per second, and goes back up once they've caught up. Never above the rate chosen above.",
         },
         {
+            id = "autoResync",
+            label = "Automatic resync (teammate)",
+            type = "checkbox",
+            default = true,
+            description = "When your copy of the host's battle stops matching it, your game resyncs with the host by itself.",
+        },
+        {
             id = "watchBanner",
             label = "Watching banner (teammate's screen)",
             type = "cycle",

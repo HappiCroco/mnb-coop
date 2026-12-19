@@ -534,6 +534,18 @@ shown; the teammate's own globals come back when they leave).
 Later, 0.10.0: battle updates that skip lost packets (unreliable, acked deltas / per-teammate baselines) instead of
 reliable-in-order, which stalls everything behind one lost packet on a lossy line; per-teammate rates come with it.
 
+## Automatic resync, and a stuck resync banner (1.4.2, 2026-12-18)
+- Owner: "The message resync with host stayed even after the resync". The host dropped an ask that came less than
+  `RESYNC_GAP` (5 s) after the last by its own clock; the teammate waits 5 s between asks, so a quicker trip for the
+  second ask got it dropped and `C.resync` (the "Resyncing with the host..." banner) was never cleared. The host's
+  gap is now `RESYNC_GAP_HOST` 3 s, and the teammate gives up after `RESYNC_WAIT` 10 s ("try Resync again").
+- Owner: "can we get auto resync?" Every `CHECK_EVERY` s a snap carries `ck`, a fingerprint of the host's battle
+  (`fingerprint`: troop and vehicle ids in order, whole health points of the sent (q-rounded) value, dead; fields the
+  teammate's side never smooths or changes). The teammate's `applySnap` compares its mirror (`checkFingerprint`);
+  `CHECK_MISSES` (2) misses in a row ask for a resync by themselves, at most once per `AUTO_GAP` 30 s (each resync
+  holds everyone's battle for a moment). Option `autoResync` (on). Updates are reliable and in order, so a mismatch
+  means a real fault in the mirror, not a lost packet.
+
 ## Resync hold, and Esc under QuarterMaster 2 (1.3.4, 2026-12-15)
 - Owner: "does it pause the game until it syncs?" Now the battle holds: a resync request puts the seat in `H.hold`
   (deadline `RESYNC_HOLD_MAX` 8 s); our `runTime0` wrapper skips the game's battle step while `battle.resyncHolding()`

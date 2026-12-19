@@ -127,6 +127,37 @@ local function q(v)
     return floor(v * 100 + 0.5) / 100
 end
 
+-- A short fingerprint of the battle that the host and a teammate's copy work out the same way:
+-- who is in it (ids, in order), how hurt (whole health points, of the value as sent) and who is
+-- dead, soldiers and vehicles. These fields are never smoothed or changed on the teammate's side,
+-- so after an update the copy's fingerprint is the host's, unless the copy went wrong.
+-- (owner, 2026-12-18: "can we get auto resync?")
+local function fingerprint(p)
+    local h = 0
+    local function mix(v)
+        v = floor(q(v))
+        if v ~= v or v == math.huge or v == -math.huge then v = 0 end -- (an endless number: a rule of its own)
+        h = (h * 31 + v % 1000003) % 2147483647
+    end
+    for _, name in ipairs({ "deployedTroops", "deployedVehicles" }) do
+        local list, n = p[name], 0
+        if type(list) == "table" then
+            for i = 1, #list do
+                local el = list[i]
+                if type(el) == "table" then
+                    n = n + 1
+                    mix(tonumber(el.id) or 0)
+                    mix(tonumber(el.health) or 0)
+                    mix(tonumber(el.dead) or 0)
+                end
+            end
+        end
+        mix(n)
+    end
+    return h
+end
+battle._fingerprint = fingerprint
+
 local function syncable(v)
     local t = type(v)
     return t == "number" or t == "string" or t == "boolean" or t == "table"
@@ -949,6 +980,21 @@ battle.RESYNC_GAP = 5
 -- says it has the whole battle ("resynced"), at most RESYNC_HOLD_MAX seconds, or until they
 -- leave. Not the game's own pause (that opens the host's pause screen): a banner for everyone.
 battle.RESYNC_HOLD_MAX = 8
+-- 1.4.2 (owner: "the message resync with host stayed even after the resync"): the host took a
+-- second ask as a repeat when it came less than RESYNC_GAP after the first by its own clock. The
+-- teammate's window waits RESYNC_GAP between asks, but a quicker trip for the second one made the
+-- host's gap a bit shorter, so it ignored it and the teammate's "Resyncing with the host..." stayed
+-- up for good. The host's own gap is now shorter than the teammate's, and the teammate's window
+-- gives up on an answer after RESYNC_WAIT seconds.
+battle.RESYNC_GAP_HOST = 3
+battle.RESYNC_WAIT = 10
+-- Automatic resync (1.4.2, option autoResync): the host puts the battle's fingerprint in an
+-- update every CHECK_EVERY seconds; a teammate's window whose copy misses it CHECK_MISSES times
+-- in a row asks for the whole battle itself, at most once every AUTO_GAP seconds (each resync
+-- holds the battle for everyone for a moment).
+battle.CHECK_EVERY = 1
+battle.CHECK_MISSES = 2
+battle.AUTO_GAP = 30
 
 -- Host: the name of a teammate the battle is waiting on, or nil (drops holds that ran out)
 function battle.resyncHolding()
@@ -982,7 +1028,7 @@ function battle.onClientMessage(seat, msg)
         if H and H.joiners then
             local now = love.timer.getTime()
             H.resyncAt = H.resyncAt or {}
-            if now - (H.resyncAt[seat] or -1e9) >= battle.RESYNC_GAP then
+            if now - (H.resyncAt[seat] or -1e9) >= battle.RESYNC_GAP_HOST then
                 H.resyncAt[seat] = now
                 H.joiners[seat] = true
                 H.hold = H.hold or {}
@@ -1071,6 +1117,12 @@ local function hostTick()
     msg.img = imageGlobals(H.imgSent, false)
     msg.view = viewState()
     msg.fx = hostFxMessage()
+    -- once a second, the battle's fingerprint as of this update: a teammate whose copy doesn't
+    -- match it resyncs by itself (battle.checkFingerprint)
+    if msg.ht - (H.ckAt or -1e9) >= battle.CHECK_EVERY then
+        H.ckAt = msg.ht
+        msg.ck = fingerprint(player)
+    end
     if player.gameState ~= 0 then msg.g = debriefGlobals(H.gSent, false) end -- only the mission-end pages need them
     if next(H.pend) then
         msg.sp = H.pend
@@ -1283,6 +1335,7 @@ local function applySnap(msg)
     if type(msg.g) == "table" then applyDebriefGlobals(msg.g) end
     if msg.view then applyView(msg.view) end
     if msg.fx then applyFx(msg.fx) end
+    if msg.ck ~= nil then battle.checkFingerprint(msg.ck) end
 end
 
 local function startView(msg)
@@ -1311,7 +1364,7 @@ local function startView(msg)
     C.hostName = type(msg.host) == "string" and msg.host or "Host"
     applySnap(msg)
     local again = C.resync -- (a resync this window asked for: it keeps its own camera)
-    C.resync = nil
+    C.resync, C.ckMisses = nil, 0
     if again then
         player.screenx, player.screeny = again.cx, again.cy
         player.masterScreenx, player.masterScreeny = again.mx, again.my
@@ -1707,6 +1760,13 @@ function battle.clientUpdate(dt)
     end
     pcall(updateLoopVolumes) -- engines and tracks by distance from my camera
     local now = love.timer.getTime()
+    -- a resync asked for that never came (the host not in its battle, the ask lost): the banner
+    -- goes and the menu's Resync can be used again
+    if C.resync and now - (C.resyncAskedAt or now) > battle.RESYNC_WAIT then
+        C.resync = nil
+        pcall(anounceStuff, "The host didn't send the battle: try Resync again")
+        log("resync: no answer from the host in %d s", battle.RESYNC_WAIT)
+    end
     -- which update I'm on, a few times a second: the host lowers its rate if I fall behind
     if C.lastN and now - (C.lagSentAt or 0) >= battle.LAG_REPORT then
         C.lagSentAt = now
@@ -1793,11 +1853,11 @@ end
 -- Client: throw this window's copy of the battle away and ask the host for the whole of it
 -- again (onClientMessage "resync" above). The updates still waiting here are dropped when it
 -- arrives (startView); the camera stays where it is. Returns true if it was asked.
-function battle.requestResync()
+function battle.requestResync(auto)
     if not C or battle.inDebrief() then return false end
     local now = love.timer.getTime()
     if C.resyncAskedAt and now - C.resyncAskedAt < battle.RESYNC_GAP then
-        pcall(anounceStuff, "Resync already asked: wait a few seconds")
+        if not auto then pcall(anounceStuff, "Resync already asked: wait a few seconds") end
         return false
     end
     C.resyncAskedAt = now
@@ -1806,6 +1866,26 @@ function battle.requestResync()
     pcall(net.sendToHost, { t = "resync" })
     log("asked the host for the whole battle again")
     return true
+end
+
+-- Client, on an update with the host's fingerprint (applySnap): this copy matches it, or after
+-- CHECK_MISSES misses in a row it resyncs by itself (option autoResync)
+function battle.checkFingerprint(ck)
+    if not C or C.resync or type(ck) ~= "number" or battle.inDebrief() then return end
+    if fingerprint(player) == ck then
+        C.ckMisses = 0
+        return
+    end
+    C.ckMisses = (C.ckMisses or 0) + 1
+    log("this copy doesn't match the host's battle (%d in a row)", C.ckMisses)
+    if C.ckMisses < battle.CHECK_MISSES or not net.isOn("autoResync", true) then return end
+    local now = love.timer.getTime()
+    if C.autoResyncAt and now - C.autoResyncAt < battle.AUTO_GAP then return end
+    if battle.requestResync(true) then
+        C.autoResyncAt, C.ckMisses = now, 0
+        pcall(anounceStuff, "Out of sync with the host: resyncing")
+        log("out of sync: resyncing by itself")
+    end
 end
 
 -- a click (release) while the menu is open; returns true (the click is the menu's)

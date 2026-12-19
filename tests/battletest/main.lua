@@ -227,6 +227,57 @@ rmsg = T.capture(st) rmsg.t = "snap"
 check(not (rmsg.l and rmsg.l.deployedTroops), "a ticking path timer alone sends nothing")
 wt.pathQueue, wt._pfGoalX, wt._pfGoalY, wt._pfRecheckTimer = nil, nil, nil, nil
 
+-- (1.4.2) automatic resync: the host's fingerprint in an update; a copy that misses it twice
+-- in a row asks for the whole battle
+do
+  local fp = battle._fingerprint
+  hostP.deployedTroops[#hostP.deployedTroops + 1] = troop(88, 60, 60)
+  hostP.deployedTroops[#hostP.deployedTroops + 1] = troop(99, 70, 70)
+  hostP.deployedTroops[2].health = 47.996 -- (sent rounded to 48: the fingerprint uses whole points of that)
+  player = hostP
+  rmsg = T.capture(st) rmsg.t = "snap"
+  send(rmsg)
+  check(fp(hostP) == fp(battle._mirror), "the copy's fingerprint is the host's")
+  local asked = {}
+  local realSend = net.sendToHost
+  net.sendToHost = function(m) asked[#asked + 1] = m end
+  local c = T.getClient()
+  c.resync, c.resyncAskedAt, c.autoResyncAt, c.ckMisses = nil, nil, nil, 0
+  local function snapWithCheck()
+    player = hostP
+    local m2 = T.capture(st) m2.t = "snap" m2.ck = fp(hostP)
+    send(m2)
+  end
+  snapWithCheck() snapWithCheck()
+  check(#asked == 0 and c.ckMisses == 0, "matching: nothing asked")
+  -- the copy goes wrong: a soldier missing from it
+  local mt2 = battle._mirror.deployedTroops
+  local lost = table.remove(mt2, 2)
+  snapWithCheck()
+  check(#asked == 0 and c.ckMisses == 1, "one miss: not yet (" .. tostring(c.ckMisses) .. ")")
+  snapWithCheck()
+  check(#asked == 1 and asked[1].t == "resync" and c.resync ~= nil, "two misses in a row: it resyncs by itself")
+  check(c.ckMisses == 0, "the count starts again")
+  c.resync, c.resyncAskedAt = nil, nil
+  snapWithCheck() snapWithCheck()
+  check(#asked == 1, "not again within 30 s")
+  c.autoResyncAt = nil
+  net.option = net.option or function() return nil end
+  local realIsOn = net.isOn
+  net.isOn = function(id, def) if id == "autoResync" then return false end return realIsOn(id, def) end
+  snapWithCheck() snapWithCheck()
+  check(#asked == 1, "option off: it doesn't")
+  net.isOn = realIsOn
+  table.insert(mt2, 2, lost)
+  c.resync, c.resyncAskedAt, c.autoResyncAt, c.ckMisses = nil, nil, nil, 0
+  net.sendToHost = realSend
+  hostP.deployedTroops[3], hostP.deployedTroops[2] = nil, nil
+  player = hostP
+  rmsg = T.capture(st) rmsg.t = "snap"
+  send(rmsg)
+  check(fp(hostP) == fp(battle._mirror), "back as it was")
+end
+
 -- spawn effects
 player = battle._mirror
 local before = #battle._mirror.particles
@@ -528,10 +579,14 @@ do
   h.joiners = {}
   now = now + 2
   battle.onClientMessage(2, { t = "resync" })
-  check(h.joiners[2] == nil and battle.resyncHolding() == nil, "not again within 5 s (no new hold either)")
-  now = now + 4
+  check(h.joiners[2] == nil and battle.resyncHolding() == nil, "a repeat within 3 s is ignored (no new hold either)")
+  now = now + 2.6
   battle.onClientMessage(2, { t = "resync" })
-  check(h.joiners[2] == true and battle.resyncHolding() == "Ann", "again after 5 s")
+  check(h.joiners[2] == true and battle.resyncHolding() == "Ann",
+    "her next ask, 5 s later on her clock but 4.6 s by the host's (a quicker trip), is answered (1.4.2)")
+  battle.onClientMessage(2, { t = "resynced" })
+  h.joiners = {}
+  now = now + 1.4
   now = now + 9
   check(battle.resyncHolding() == nil, "never held longer than 8 s, whatever her connection")
   now = now + 6
@@ -664,6 +719,21 @@ do
   check(sent[#sent].t == "resynced", "and the host is told, so its battle carries on (1.3.4)")
   T.startView({ t = "bfull", cam = { 4000, 0 } })
   check(player.screenx == 4000, "a new battle's full state (not asked for) brings the host's camera, as before")
+  -- (1.4.2) an ask the host never answers: the banner goes after RESYNC_WAIT, Resync works again
+  local realTime = love.timer.getTime
+  local t = realTime() + 100
+  love.timer.getTime = function() return t end
+  c = T.getClient()
+  c.queue, c.interp, c.resyncAskedAt = {}, {}, nil
+  check(battle.requestResync() and c.resync ~= nil, "asked again")
+  t = t + battle.RESYNC_WAIT - 1
+  battle.clientUpdate(0)
+  check(c.resync ~= nil, "still waiting for it a while")
+  t = t + 2
+  battle.clientUpdate(0)
+  check(c.resync == nil, "no answer: the Resyncing banner goes")
+  check(battle.requestResync(), "and Resync can be asked again")
+  love.timer.getTime = realTime
   net.sendToHost, player, battle.viewing = realSend, savedP, savedViewing
   T.setClient(savedC)
 end
