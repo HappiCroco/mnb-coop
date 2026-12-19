@@ -40,7 +40,10 @@ local SQUAD = { 50, 430, 200, 220 }
 -- the ready room: the players panel and the big READY / START tile
 local ROOM_LIST = { 50, 185, 730, 465 }
 local ROOM_BIG = { 805, 185, 425, 465 }
-local CAREER_TIP = "Your co-op career: ranks, ribbons and records,\nco-op campaign and co-op Classic together"
+-- which side co-op Classic plays (German Side): between the player cards and the game's title
+-- (x 500), about where the main menu has its own switch
+local SIDE = { us = { 340, 38, 145, 32 }, german = { 340, 76, 145, 32 } }
+local CAREER_TIP ="Your co-op career: ranks, ribbons and records,\nco-op campaign and co-op Classic together"
 local SQUAD_TIP = "Your six soldiers. Right-drag a card onto another to sort:\nthe top row goes on the next mission, the rest stay home."
 
 lobby.page = nil    -- menuPage number of the lobby
@@ -217,8 +220,28 @@ local function closeRoom(page)
     mouseOverText = ""
 end
 
+-- The side co-op Classic plays: the host's pick (a teammate sees the host's), or nil without
+-- German Side, or with one too old to draw its button here. Then there is no switch.
+function lobby.side()
+    local gs = rawget(_G, "germanSide")
+    if type(gs) ~= "table" or type(gs.drawSideButton) ~= "function" then return nil end
+    if net.role == "client" then return net.side end
+    return campaign.side()
+end
+
+local function sideClick(side)
+    if net.role == "client" or net.role == "connecting" or lobby.side() == side then return end
+    if campaign.chooseSide(side) then
+        click()
+        net.setSide(side)
+    end
+end
+function coopSide_usButton() sideClick("us") end
+function coopSide_germanButton() sideClick("german") end
+
 -- Every frame: teammates follow the host's ready room in and out; a host who lost the lobby leaves it.
 function lobby.updateRoom()
+    if net.role == "host" then net.setSide(campaign.side()) end
     -- Back on the mod options opened from CO-OP OPTIONS: to the lobby, not the main menu
     if lobby.optionsFrom then
         local menu = modMenu()
@@ -334,6 +357,15 @@ local function seatTip(i)
         lines[#lines + 1] = modcheck.summary(diffs)
         for _, l in ipairs(modcheck.lines(diffs, 6)) do lines[#lines + 1] = "  " .. l end
     end
+    -- a teammate, on the host's card: the host's mod settings that count in its battle
+    local sync = mnbCoop and mnbCoop.settings
+    if net.role == "client" and i == 1 and sync and net.isOn("hostSettings", true) then
+        local oks, list = pcall(sync.lines, 6)
+        if oks and #list > 0 then
+            lines[#lines + 1] = "The host's mod settings, used in its battle:"
+            for _, l in ipairs(list) do lines[#lines + 1] = "  " .. l end
+        end
+    end
     if isMe(i) then
         lines[#lines + 1] = "Click to change what your card shows"
     elseif net.role == "host" then
@@ -405,6 +437,13 @@ function lobby.registerButtons()
     addButton(805, 185, 200, 465, "coopClassic", canStart
         and "Co-op Classic, DEFENSE: your squads start in the middle around a radar,\nthe Germans come from both sides. Ten of them at the radar and it's over.\nPick a Classic mode next (trench and para modes play as usual).\nRank and ribbons go to your co-op career; your real Classic is not touched."
         or "The host starts the battle. You'll be pulled in when it begins.")
+    if lobby.side() then
+        for side, b in pairs(SIDE) do
+            addButton(b[1], b[2], b[3], b[4], "coopSide_" .. side, not canStart and "The host picks the side"
+                or side == "german" and "Co-op Classic as the Germans, with your co-op German career"
+                or "Co-op Classic as the U.S. Army, with your co-op US career")
+        end
+    end
     addButton(1030, 185, 200, 465, "coopOptions", "Co-op settings (port, debug log)")
     if net.role == "host" or net.role == "offline" then
         addButton(FIELD.x, FIELD.y, FIELD.w, FIELD.h, "coopField", net.role == "host"
@@ -1010,6 +1049,7 @@ local function drawRoom()
     for i = 1, net.MAX_SEATS do drawSeat(i) end
     local hosting = net.role == "host"
     local title = (hosting and lobby.room and lobby.room.title) or net.stage or "CO-OP"
+    if title:find("CLASSIC", 1, true) and lobby.side() == "german" then title = title .. " AS THE GERMANS" end
     love.graphics.setFont(bigFont)
     love.graphics.setColor(rgba({ 120, 120, 120 }))
     love.graphics.print(title .. ", get ready", 30, 130)
@@ -1130,6 +1170,14 @@ function lobby.draw()
     local canClassic = net.role == "host" or net.role == "offline"
     drawTile(805, 185, 200, 465, { 830, 210, 150, 360 }, classicIcon1, "CO-OP CLASSIC", 590, canClassic,
         canClassic and "defense" or "the host starts it")
+    local picked = lobby.side()
+    if picked then
+        outlined("Classic: play as", SIDE.us[1], 14, SIDE.us[3], "left", nonoFont, LIGHT)
+        for side, b in pairs(SIDE) do
+            germanSide.drawSideButton(side, b[1], b[2], b[3], b[4], side == picked,
+                canClassic and hovered(b[1], b[2], b[3], b[4]), fade(), nil, cardFont or nonoFont, 10)
+        end
+    end
     drawTile(1030, 185, 200, 465, { 1055, 210, 150, 360 }, optionsIcon1, "CO-OP OPTIONS", 600, true)
     drawConnection()
 

@@ -2,14 +2,14 @@
 -- changes the right profile.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_campaign", "coop_cheats" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_campaign", "coop_cheats" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 print("FAIL: " .. w) end end
 local fs = love.filesystem
-for _, f in ipairs({ "saveMNB3.lua", "saveMNB2.lua", "coop/campaign/saveMNB3.lua", "coop/classic/saveMNB2.lua" }) do fs.remove(f) end
+for _, f in ipairs({ "saveMNB3.lua", "saveMNB2.lua", "saveMNBclassic.lua", "coop/campaign/saveMNB3.lua", "coop/classic/saveMNB2.lua" }) do fs.remove(f) end
 local ser = require("includes/ser")
 
 createAlliedSoldier = function(d) d.faction = "allied" d.playerControlled = 1 d.npc = 0 d.dead = 0 end

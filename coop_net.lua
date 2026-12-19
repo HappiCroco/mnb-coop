@@ -26,7 +26,7 @@ local function noteMods(diffs, who)
     end
 end
 
-net.VERSION = "1.4.2" -- co-op protocol; must match on both sides
+net.VERSION = "1.5.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -506,6 +506,7 @@ local function clientReceive(msg)
     elseif msg.t == "lobby" and type(msg.seats) == "table" then
         -- what the host is getting ready to start (the ready room), or nil
         net.stage = type(msg.stage) == "string" and (msg.stage:gsub("[%c]", " "):sub(1, 40)) or nil
+        net.side = (msg.side == "us" or msg.side == "german") and msg.side or nil
         for i = 1, net.MAX_SEATS do
             local card = msg.seats[i] and cleanCard(msg.seats[i]) or nil
             if card then card.avatar = avatarImages[i] end
@@ -556,7 +557,7 @@ local function reset(status)
     net.joinCode, net.blocked = nil, 0
     net.pendingReady, net.pendingReadyAt = nil, nil
     net.modDiffs = {}
-    net.stage = nil
+    net.stage, net.side = nil, nil
     net.role, net.mySeat, net.seats = "offline", nil, {}
     net.status = status or "Offline"
     if net.onReset then
@@ -755,6 +756,15 @@ function net.setStage(title)
     end
 end
 
+-- The side the host's co-op Classic plays (German Side: "us" or "german"; nil without it). Rides on
+-- the lobby update too, for the teammates' Multiplayer page. Host only sets it.
+net.side = nil
+function net.setSide(side)
+    if net.role ~= "host" or net.side == side then return end
+    net.side = side
+    lastLobbySent = 0
+end
+
 -- Host: everyone back to "not ready" (a battle just started: the next one needs a new ready).
 function net.resetReady()
     if net.role ~= "host" then return end
@@ -882,7 +892,7 @@ function net.update()
             for seat, peer in pairs(seatPeer) do
                 if net.seats[seat] then net.seats[seat].ping = peer:round_trip_time() + net.simLag() end
             end
-            broadcast({ t = "lobby", seats = lobbyView(), stage = net.stage })
+            broadcast({ t = "lobby", seats = lobbyView(), stage = net.stage, side = net.side })
             lastLobbySent = now
         end
     end

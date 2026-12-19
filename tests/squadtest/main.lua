@@ -1,13 +1,14 @@
 -- Own rosters: a whole co-op mission with three players, headless.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_campaign" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_campaign" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 print("FAIL: " .. w) end end
-love.filesystem.remove("coop/campaign/saveMNB3.lua")
+for _, f in ipairs({ "saveMNBclassic.lua", "coop/campaign/saveMNB3.lua", "coop/classic/saveMNB2.lua" }) do love.filesystem.remove(f) end
+for _, f in ipairs(love.filesystem.getDirectoryItems("coop/campaign")) do love.filesystem.remove("coop/campaign/" .. f) end
 
 local nextId = 0
 randNbr = function(n) return love.math.random(1, n) end
@@ -230,12 +231,17 @@ local uid1 = T()[1].coopUid
 player.dayz, player.gainz = 9, 7
 check(campaign.newWar(), "new war from a save with a mission under way")
 check(player.coopMission == nil and player.gainz == 1 and T()[1].coopUid == uid1, "mission closed, day 1, soldiers kept")
+-- German Side: the career not showing, and which one shows, come along in a new war...
+player.gsWantSide, player.gsMirror = "german", { maxWave = 50, ribs = { 67 } }
+check(campaign.newWar() and player.gsWantSide == "german" and player.gsMirror and player.gsMirror.maxWave == 50,
+  "new war: both of German Side's careers stay")
 -- new career: rank and ribbons start over, the war and the soldiers stay
 player.dayz, player.gainz = 12, 9
 check(campaign.restart("career"), "new career")
 check(player.dayz == 12 and player.gainz == 9 and T()[1].coopUid == uid1, "new career: the war and soldiers stay")
 check((player.rank or 0) == 0 and (player.experience or 0) == 0 and #(player.ribs or {}) == 0 and (player.mnb2Rank or 0) == 0,
   "new career: rank, XP, ribbons, Classic rank start over")
+check(player.gsMirror == nil and player.gsWantSide == nil, "new career: on both of German Side's sides") -- (...and go in a new career)
 -- new squad: six rookies, the war and the career stay
 player.rank = 4
 check(campaign.restart("squad"), "new squad")

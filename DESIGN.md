@@ -103,6 +103,9 @@ Game code facts are cited as `file:line` so they can be re-checked after game up
 - Host: HOST button (port shown, plus LAN IP), picks the mode, START when everyone is ready. Join: IP field (last one
   remembered), JOIN. Leave/Kick.
 
+(Where the co-op saves are: every `coop/campaign/...` and `coop/classic/...` path below is from before 1.5.0. They are
+now in one file per QuarterMaster save slot: "Saves in QuarterMaster's slots".)
+
 ## Co-op campaign: what 9-12 soldiers need (audit 2026-11-11)
 Built so far (v0.3.x): `coop_campaign.lua` runs the game's campaign on its own profile by redirecting the save file
 names (`saveMNB3.lua`, `backUp.lua`, `saveMNB2.lua`) into `coop/campaign/` while active; leaves on main menu or quit.
@@ -533,6 +536,57 @@ shown; the teammate's own globals come back when they leave).
 4. Never stuck: after ~15 s behind, the pause lifts with a pop-up ("<name>'s connection can't keep up").
 Later, 0.10.0: battle updates that skip lost packets (unreliable, acked deltas / per-teammate baselines) instead of
 reliable-in-order, which stalls everything behind one lost packet on a lossy line; per-teammate rates come with it.
+
+## Saves in QuarterMaster's slots, and held keys (1.5.0, 2026-12-19)
+- Owner: "right now the save system is pretty odd, we need to make it work with the Quartermaster save system". QM
+  switches, backs up, restores, resets and copies a slot by a fixed list of top-level files (profiles.rs `SAVE_FILES`);
+  `coop/` is not on it, so all slots shared one co-op career and no backup had it. Asked whether co-op Classic should
+  play on your own Classic careers instead, the owner chose: a **separate co-op career, per slot**.
+- `coop_store.lua`: the three co-op saves (campaign, backUp, classic) are one file, `saveMNBclassic.lua`: a name QM has
+  carried since its first version and the game has never used, so it works with every QM release. Each part is the game's
+  own save text, zlib + base64 (704 KB of real saves = 313 KB). Written through QM's guarded `fs.write` (a `.prev` copy
+  each time); read with plain `fs.read`, since QM's guarded `fs.load` would tell mods that a save was loaded. If a later
+  game version starts using the name, its file is left alone and ours go to `coop/own-*.lua`.
+- `coop_campaign.lua`'s redirect now answers the game's save calls from the store (`COOP_FS`), and tells QM.Events about
+  those saves as QM does for the game's. The campaign and Classic share one Classic save (the campaign had an unused one
+  of its own). 1.4's files go into the first slot co-op is opened in, once, and stay as a copy
+  (`coop/moved-into-save-slots.txt`). A restart's safety copies stay plain files in `coop/`. `coop/settings.txt` (lobby
+  settings) is still one for all slots.
+- German Side's two careers in co-op ("so classic germans can also work with the saves of the german classic"):
+  - a teammate's career XP says which side the battle was (`career.side`) and goes to that career, on the profile
+    (`showingSide`) and in the Classic save. It went to whichever side the teammate had played last;
+  - a teammate with no Classic save for that side gets one with the profile's numbers (`newCareer`). Without it, the
+    first game they hosted started at rank 0 and copied that over the rank earned with others;
+  - New war keeps both careers and which one shows; New career and Fresh start clear both (`CAREER_KEYS`);
+  - "carry on" looks for a battle under way on the side that would open;
+  - in German Side 0.18.5: opening co-op Classic on the other side took the first side's best wave along.
+- Side switch on the Multiplayer page (owner: "can we switch the faction inside the multiplayer screen?"): the host's, drawn
+  with German Side's own button (`drawSideButton`, 0.18.5). One pick for the main menu and co-op
+  (`campaign.chooseSide` turns your own profile and, if open, the co-op's); the careers stay apart. Career shows the
+  picked side. Teammates see the host's pick (`net.side`, on the lobby update), and the ready room names it. Placed
+  between the cards and the title: the game's title ends at y 134 and its red line is at y 160, so nothing fits over the
+  tiles. `lovec tools/lobbyPreview` draws the page with the game's art.
+- Host's mod settings (`coop_settings.lua`). Owner: "what about mod config sync?"; I argued against writing the host's
+  over a teammate's; owner: "unless you make the setting sync separate from the user's choices, so if a crash happens
+  the game recovers it". So it is an overlay: QM keeps `QM.settings` (live, what mods read) apart from
+  `QM.Menu.savedSettings` (what it saves), and only the live table (and its copies, `modSettings` and the mirror's
+  `option_*`) gets the host's values, from startView to stopView. Nothing is written, so a crash has nothing to undo.
+  - Why it matters though the host runs the battle: some mods build buttons, prices and tooltips from settings on each
+    window (happiTweaks' weapon chests and their prices).
+  - Never taken over: `PERSONAL` (views and performance, per mod), a mod's `coopOwn` / `"coop": "any"`, `debug`, the
+    co-op's own options, text fields, and values this machine's definition of the option doesn't have (the host's
+    message is checked against it).
+  - A mod's `set` function is not called (it may write files or other options), so an option that works only through
+    one is not synced.
+  - The host sends on join and on change (looked at once a second). Option `hostSettings` (on).
+  - Tests: hostsettingstest, with QM's real menu code and a crash in the middle.
+- Held keys. Owner: "it doesn't forward CTRL bindings, so doing something like CTRL + Click doesn't work". The host replays
+  a teammate's click, and mods ask the host's keyboard then (Squad Tactics 2.2: Ctrl = move without stopping). Now every
+  click carries `keys` (Ctrl, Shift, Alt, and the id of each held keybind other mods registered with QM), and
+  `withKeys` answers `love.keyboard.isDown` and `QM.Input.isDown` from it during the replay. No mod is named, so new ones
+  work too; it replaces 1.4.1's Wayfinder special case. The host's own held keys no longer leak into teammates' orders.
+- Ctrl + 1..6 makes groups on a teammate's window in Classic, as the game does for the host.
+- Tests: storetest (QM's real save guard in front, slots switched as its launcher does), camptest, ordertest.
 
 ## Automatic resync, and a stuck resync banner (1.4.2, 2026-12-18)
 - Owner: "The message resync with host stayed even after the resync". The host dropped an ask that came less than

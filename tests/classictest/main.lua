@@ -3,13 +3,13 @@
 -- are never read or written.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_campaign" }) do package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end end
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_campaign" }) do package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end end
 createAlliedSoldier = function(d) d.faction = "allied" d.playerControlled = 1 d.npc = 0 d.dead = 0 end assignNextPerk = function() end randNbr = function() return 1 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 print("FAIL: " .. w) end end
 local fs = love.filesystem
-for _, f in ipairs({ "saveMNB3.lua", "saveMNB2.lua", "backUp.lua", "coop/campaign/saveMNB3.lua", "coop/classic/saveMNB3.lua", "coop/classic/saveMNB2.lua" }) do fs.remove(f) end
+for _, f in ipairs({ "saveMNB3.lua", "saveMNB2.lua", "backUp.lua", "saveMNBclassic.lua", "coop/campaign/saveMNB3.lua", "coop/classic/saveMNB3.lua", "coop/classic/saveMNB2.lua" }) do fs.remove(f) end
 local ser = require("includes/ser")
 
 -- the game's pieces the Classic path uses, cut down to what touches files (urb_engine.lua:39939, mnb2.lua:960)
@@ -67,13 +67,14 @@ check(mnb3Tomnb2_maxWave == 0, "the co-op profile's max wave is handed on, not t
 fakeClassicButton()
 check(player.gameType == 1 and player.name == "fresh" and player.mnb2Rank == 0 and player.totalMNB2Game == 0, "fresh Classic profile (not the real rank)")
 check(player.option_volume == 2 and player.scrollSpeed == 9, "settings carried into Classic")
-check(fs.getInfo("coop/classic/saveMNB2.lua") ~= nil and fs.getInfo("coop/campaign/saveMNB3.lua") ~= nil, "Classic save in coop/classic, campaign profile in coop/campaign")
-check(fs.getInfo("coop/classic/saveMNB3.lua") == nil, "no stand-in campaign profile any more")
-check(fs.read("saveMNB2.lua") == fs.read("coop/classic/saveMNB2.lua"), "game's read of saveMNB2 sees the co-op file")
+check(campaign.store.has("classic") and campaign.store.has("campaign") and fs.getInfo("saveMNBclassic.lua") ~= nil,
+  "Classic save and campaign profile in the co-op's save file")
+check(fs.getInfo("coop/classic/saveMNB2.lua") == nil and fs.getInfo("coop/campaign/saveMNB3.lua") == nil, "nothing in the coop folder any more")
+check(fs.read("saveMNB2.lua") == campaign.store.get("classic"), "game's read of saveMNB2 sees the co-op save")
 fakeMissionEnd()
 fakeMissionEnd()
 check(player.gameType == 0 and player.totalMNB2Game == 2 and player.mnb2Rank == 2, "ribbon counters grew on the co-op profile")
-check(fs.read("saveMNB3.lua") == fs.read("coop/campaign/saveMNB3.lua"), "the game's campaign-profile writes go to the co-op campaign save")
+check(fs.read("saveMNB3.lua") == campaign.store.get("campaign"), "the game's campaign-profile writes go to the co-op campaign save")
 -- real files untouched (read with the redirect off)
 classic.active = false
 check(fs.read("saveMNB3.lua") == real3 and fs.read("saveMNB2.lua") == real2 and fs.read("backUp.lua") == realBackup, "real saves untouched during co-op Classic")

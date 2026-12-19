@@ -392,24 +392,43 @@ squad.withOwnWaypoints(1, gameKeyUp, "lalt")
 check(T[1].targetx == 3000, "host's Alt release sends the host's")
 altMove = 0
 
--- Wayfinder's Direct Move key (pathfinding.captureOrder asks QM.Input.isDown): the teammate's,
--- not the host's
-pathfinding = { DIRECT_MOVE_ACTION = "wayfinder_direct_move" }
-local hostHolds = true
-QM = { Input = { isDown = function(a) return a == "wayfinder_direct_move" and hostHolds end } }
-local keySeen
+-- Keys held while clicking (Wayfinder's Direct Move, Squad Tactics' Ctrl = move without
+-- stopping; the mods ask QM.Input.isDown, the game love.keyboard.isDown): the teammate's, not the host's
+local DIRECT, KEEP = "wayfinder_direct_move", "squad_tactics_move_no_react"
+local heldActs, heldKeyboard = { [DIRECT] = true }, { lshift = true } -- this machine's own keyboard
+love.keyboard = love.keyboard or {}
+local realKbDown = love.keyboard.isDown
+love.keyboard.isDown = function(...)
+  for _, k in ipairs({ ... }) do if heldKeyboard[k] then return true end end
+  return false
+end
+local kbDown = love.keyboard.isDown
+QM = { Input = { actions = { { id = DIRECT, tab = "Wayfinder" }, { id = KEEP, tab = "Squad Tactics" },
+  { id = "overlay", tab = "Wayfinder", onTrigger = "x" }, { id = "grouping", tab = "vanilla" } } } }
+QM.Input.isDown = function(a) return heldActs[a] == true end
+local seen
 squad.setGameRelease(function(...)
-  keySeen = QM.Input.isDown("wayfinder_direct_move")
+  seen = { direct = QM.Input.isDown(DIRECT), keep = QM.Input.isDown(KEEP), shift = love.keyboard.isDown("lshift", "rshift"),
+    ctrl = love.keyboard.isDown("rctrl"), grouping = QM.Input.isDown("grouping") }
   return fakeRelease(...)
 end)
 squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2100, y = 100 })
 squad.hostRunOrders()
-check(keySeen == false and T[3].targetx == 2100, "host holding Direct Move doesn't make her order direct")
-hostHolds = false
-squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2200, y = 100, direct = true })
+check(not (seen.direct or seen.keep or seen.shift or seen.ctrl) and T[3].targetx == 2100, "the host's held keys don't change her order")
+heldActs, heldKeyboard = {}, {}
+squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2200, y = 100, keys = { ctrl = true, acts = { KEEP } } })
 squad.hostRunOrders()
-check(keySeen == true and T[3].targetx == 2200, "her Direct Move goes along with her order")
-check(QM.Input.isDown("wayfinder_direct_move") == false, "host's key check put back after")
+check(seen.keep and seen.ctrl and seen.grouping and not seen.direct and not seen.shift and T[3].targetx == 2200, "her Ctrl + click is a Ctrl + click on the host")
+squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2300, y = 100, keys = { acts = { DIRECT } } })
+squad.hostRunOrders()
+check(seen.direct and not seen.keep and not seen.ctrl, "her Direct Move goes along with her order")
+check(QM.Input.isDown(DIRECT) == false and love.keyboard.isDown == kbDown, "host's key checks put back after")
+squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2400, y = 100, keys = { ctrl = 1, acts = { 5, {}, ("x"):rep(99) } } })
+squad.hostRunOrders()
+check(T[3].targetx == 2400 and not seen.ctrl, "junk keys are ignored")
+squad.onClientMessage(2, { t = "move", ids = { 3 }, x = 2500, y = 100, keys = "x" })
+squad.hostRunOrders()
+check(T[3].targetx == 2500, "and so is a junk list")
 squad.setGameRelease(fakeRelease)
 
 -- ---- client side of all that (Ann watching)
@@ -430,20 +449,49 @@ check(sent[3] and sent[3].t == "cancel" and mousePrompt == 0, "Backspace cancels
 squad.clientKeypressed("h")
 check(sent[4] and sent[4].t == "halt", "H sent")
 check(squad.clientKeyreleased("lalt") and sent[5].t == "altgo", "Alt release sent")
--- her Direct Move key rides with a move order
+-- the keys she holds ride with a move order
 squad.onPrompt({ p = 0, who = 0 })
-hostHolds = true -- (her own machine's key here)
+heldActs, heldKeyboard = { [KEEP] = true, overlay = true, grouping = true }, { lctrl = true } -- (her own machine here)
 for _, t in ipairs(T) do t.selected = nil end
 T[3].selected = true
 squad.clientMousepressed(600, 300, 1)
 squad.clientMousereleased(600, 300, 1)
-check(sent[6] and sent[6].t == "move" and sent[6].direct == true, "Direct Move held: sent with the order")
-hostHolds = false
+local k = sent[6] and sent[6].keys
+check(k and sent[6].t == "move" and k.ctrl and not k.shift and #k.acts == 1 and k.acts[1] == KEEP,
+  "Ctrl held: sent with the order, and the mod key bound to it (not the press-once ones)")
+heldActs, heldKeyboard = {}, {}
 T[3].selected = true
 squad.clientMousepressed(600, 300, 1)
 squad.clientMousereleased(600, 300, 1)
-check(sent[7] and sent[7].t == "move" and sent[7].direct == nil, "not held: a plain order")
-pathfinding, QM = nil, nil
+check(sent[7] and sent[7].t == "move" and sent[7].keys == nil, "nothing held: a plain order")
+-- Ctrl + number, Classic: her own groups
+do
+  local savedType, savedPlayer3 = player.gameType, T[3].selected
+  player.gameType = 1
+  T[3].selected, T[4].selected = nil, nil
+  squad.clientKeypressed("2")
+  check(T[4].selected and not T[3].selected, "no group yet: 2 is her second soldier")
+  heldKeyboard = { rctrl = true }
+  squad.clientKeypressed("1")
+  heldKeyboard = {}
+  check(T[4].selected, "Ctrl + 1 keeps the selection")
+  squad.clientKeypressed("7")
+  squad.clientKeypressed("1")
+  check(T[4].selected and not T[3].selected, "1 selects the group: her second soldier")
+  squad.clientKeypressed("3")
+  check(not T[4].selected and not T[3].selected, "a number with no group selects nobody")
+  squad.clientKeypressed("7")
+  heldKeyboard = { lctrl = true }
+  squad.clientKeypressed("2")
+  heldKeyboard = {}
+  squad.clientKeypressed("2")
+  check(T[3].selected and T[4].selected and not T[1].selected, "both in group 2 (a soldier has one number)")
+  squad.clientKeypressed("1")
+  check(not T[3].selected and not T[4].selected, "group 1 is empty now")
+  player.gameType, T[3].selected = savedType, savedPlayer3
+end
+QM = nil
+love.keyboard.isDown = realKbDown
 -- skills panel
 T[4].promo = 0
 specID, specDisplay, skillDisplay, abilityDisplay = -99, 0, 0, 0

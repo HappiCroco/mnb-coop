@@ -125,6 +125,31 @@ function mods.mine(refresh)
     return cache
 end
 
+-- Settings that stay each player's own in co-op (coop_settings.lua), as this machine's mods say it:
+-- { modId = true (the whole mod: "coop": "any") or { optionId = true } ("coopOwn": [...]) }
+local ownCache
+function mods.ownOptions()
+    if ownCache then return ownCache end
+    ownCache = {}
+    local dir = mods.modsDir()
+    local ok, folders = pcall(function() return dir and listDir and listDir(dir .. "/*", true) end)
+    for _, folder in ipairs(ok and folders or {}) do
+        local json = readFile(dir .. "/" .. folder .. "/mod.json")
+        local id = jsonString(json, "id") or folder
+        if json and jsonString(json, "coop") == "any" then
+            ownCache[id] = true
+        else
+            local list = json and json:match('"coopOwn"%s*:%s*%[(.-)%]')
+            if list then
+                ownCache[id] = {}
+                for opt in list:gmatch('"([^"]+)"') do ownCache[id][opt] = true end
+            end
+        end
+    end
+    return ownCache
+end
+mods._forgetOwn = function() ownCache = nil end -- tests
+
 -- A received list, cleaned: only the fields above, with the types and lengths we expect.
 function mods.clean(list)
     if type(list) ~= "table" then return nil end

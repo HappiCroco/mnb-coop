@@ -1,7 +1,7 @@
 -- Every mod file must compile (LuaJIT, same as the game).
 local MOD = os.getenv("COOP_DIR")
 local bad = 0
-local files = { "coop_codec.lua", "coop_profile.lua", "coop_net.lua", "coop_campaign.lua", "coop_battle.lua",
+local files = { "coop_codec.lua", "coop_profile.lua", "coop_net.lua", "coop_store.lua", "coop_settings.lua", "coop_campaign.lua", "coop_battle.lua",
   "coop_lobby.lua", "coop_hud.lua", "coop_squad.lua", "coop_wallet.lua", "coop_defense.lua", "coop_window.lua",
   "coop_qminput.lua", "coop_mods.lua", "coop_ribbons.lua", "coop_steam.lua", "coop_cheats.lua", "mnb_coop_main.lua", "config.lua" }
 local n = 0

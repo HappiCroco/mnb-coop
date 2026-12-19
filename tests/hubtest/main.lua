@@ -1,13 +1,13 @@
 -- Renders the co-op page and registers its buttons once, with stand-ins for the game's fonts and pictures.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_campaign", "coop_lobby" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_campaign", "coop_lobby" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 print("FAIL: " .. w) end end
-love.filesystem.remove("coop/campaign/saveMNB3.lua")
+for _, f in ipairs({ "saveMNBclassic.lua", "coop/campaign/saveMNB3.lua" }) do love.filesystem.remove(f) end
 
 randNbr = function(n) return love.math.random(1, n) end
 local nid = 0
@@ -115,5 +115,54 @@ net.stage = nil
 lobby.updateRoom()
 check(menuPage == lobby.getPage(), "the room closes: the teammate is back in the lobby")
 net.role, net.mySeat, net.seats = "offline", nil, {}
+
+-- the side switch (German Side): only with that mod; the pick reaches your own profile (the main
+-- menu's switch), the co-op's, and the teammates
+local function lobbyButtons()
+  menuPage, buttons, at = lobby.getPage(), {}, {}
+  lobby.registerButtons()
+  for _, b in ipairs(buttons) do at[b.label] = b end
+  return at
+end
+check(lobbyButtons().coopSide_us == nil, "no German Side: no switch")
+isMNB2Rib = function(r) return r > 60 and r < 88 end
+menu_classicButton, op_resetClassicButton = function() end, function() end
+assert(loadfile(MOD .. "/../german-side/script_side.lua"))()
+player = { name = "real", gameType = 0, gameState = 1, maxWave = 288, mnb2Rank = 6, ribs = { 1, 67 } }
+germanSide.menuSide = "us"
+check(lobbyButtons().coopSide_us and at.coopSide_german and lobby.side() == "us", "German Side: the switch, on the main menu's pick")
+local lastCard = at["coopSeat" .. net.MAX_SEATS]
+check(at.coopSide_us.X >= lastCard.X + lastCard.width and at.coopSide_us.X + at.coopSide_us.width <= 500
+  and at.coopSide_german.Y + at.coopSide_german.height <= 130, "between the player cards and the game's title")
+ok, err = pcall(lobby.draw)
+check(ok, "the switch draws: " .. tostring(err))
+coopSide_germanButton()
+check(lobby.side() == "german" and germanSide.menuSide == "german" and player.gsWantSide == "german" and player.maxWave == 0
+  and player.gsMirror.maxWave == 288 and mnb3Tomnb2_maxWave == 0, "German: your own profile follows, the US numbers kept aside")
+check(love.filesystem.load("saveMNB3.lua")().gsWantSide == "german", "saved at once")
+coopSide_germanButton()
+check(player.gsWantSide == "german" and player.gsMirror.maxWave == 288, "the picked side again: nothing happens")
+-- with the co-op profile open (Career from the lobby): it shows that side, and switches with it
+local mine = player
+coopCareerButton()
+check(campaign.active and player ~= mine and player.gsWantSide == "german", "Career shows the picked side's co-op career")
+player.maxWave = 17
+lobbyButtons()
+coopSide_usButton()
+check(player.gsWantSide == "us" and player.gsMirror.maxWave == 17 and mine.gsWantSide == "us" and mine.maxWave == 288
+  and mnb3Tomnb2_maxWave == 288, "back to the US: both profiles, each with its own numbers")
+coopBackButton()
+check(player == mine and love.filesystem.load("saveMNB3.lua")().maxWave == 288, "and your own save is right")
+-- a teammate sees the host's side and can't change it
+net.role, net.mySeat, net.side = "client", 2, "german"
+check(lobby.side() == "german" and lobbyButtons().coopSide_us, "teammate: the host's side")
+coopSide_usButton()
+check(lobby.side() == "german" and player.gsWantSide == "us", "not theirs to change")
+ok, err = pcall(lobby.draw)
+check(ok, "teammate's page draws: " .. tostring(err))
+net.side = nil
+check(lobbyButtons().coopSide_us == nil, "a host without German Side: no switch")
+net.role, net.mySeat = "offline", nil
+love.filesystem.remove("saveMNB3.lua")
 print(("%d passed, %d failed"):format(passes, fails))
 love.event.quit(fails == 0 and 0 or 1)
