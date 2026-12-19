@@ -1381,6 +1381,7 @@ local function startView(msg)
     buttons = {}
     mouseOverText = ""
     pause = 0
+    if battle.onStartView then pcall(battle.onStartView) end
     log("watching the host's battle")
 end
 

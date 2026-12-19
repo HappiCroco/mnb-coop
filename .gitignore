@@ -1,5 +1,6 @@
 # Never commit game files, QM dumps/logs or built zips
 game-dump/
+tools/lobbyPreview/*.png
 dump/
 log/
 dist/

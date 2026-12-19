@@ -5,8 +5,9 @@
 -- never read or written while it runs.
 --
 -- How: while co-op is active, every love.filesystem call that names one of the
--- game's save files is redirected into coop/campaign/. The game's own code then
--- loads and saves the co-op profile without knowing it.
+-- game's save files goes to the co-op's saves instead (coop_store.lua: one file,
+-- which QuarterMaster keeps per save slot and backs up with it). The game's own code
+-- then loads and saves the co-op profile without knowing it.
 --   enter(): keep the real `player` in memory, switch the redirect on, load the
 --            co-op profile (or make a new one with fresh rookies), and show the
 --            game's main menu on it (Career, Squad, Campaign...).
@@ -28,18 +29,17 @@
 -- nothing that happens to them counts (no results are sent back).
 -- =============================================================================
 local campaign = {}
+local store = require("includes/mods/mnb_coop/coop_store")
 
+campaign.store = store
 campaign.active = false
-campaign.DIR = "coop/campaign"
 campaign.profile = nil -- the co-op profile table while active (even while `player` is a battle mirror)
 -- co-op Classic's own profile (section further down); its redirect shares the machinery below
-campaign.classic = { active = false, DIR = "coop/classic" }
+campaign.classic = { active = false }
 
-local REDIRECT = {
-    ["saveMNB3.lua"] = campaign.DIR .. "/saveMNB3.lua",
-    ["backUp.lua"] = campaign.DIR .. "/backUp.lua",
-    ["saveMNB2.lua"] = campaign.DIR .. "/saveMNB2.lua",
-}
+-- the game's save file -> the co-op save that stands in for it (coop_store.lua). The campaign
+-- and Classic share them, as the game's own do: one co-op career shows both.
+local REDIRECT = { ["saveMNB3.lua"] = "campaign", ["backUp.lua"] = "backup", ["saveMNB2.lua"] = "classic" }
 
 local fs = love.filesystem
 local realFs = {}
@@ -47,26 +47,72 @@ for _, name in ipairs({ "write", "load", "getInfo", "read", "remove", "exists", 
     if type(fs[name]) == "function" then realFs[name] = fs[name] end
 end
 
--- The folder the game's save files go to right now (never both at once), or nil.
-local function redirectDir()
-    if campaign.active then return campaign.DIR end
-    if campaign.classic.active then return campaign.classic.DIR end
-    return nil
+-- The co-op save the game's `path` means right now, or nil (then it is the file itself).
+local function partFor(path)
+    if not (campaign.active or campaign.classic.active) or type(path) ~= "string" then return nil end
+    return REDIRECT[path]
 end
 
-local function mapPath(path)
-    local dir = redirectDir()
-    if dir and type(path) == "string" and REDIRECT[path] then
-        -- co-op Classic keeps only its Classic save (saveMNB2) in its own folder: the campaign
-        -- profile it reads and writes is the co-op campaign's, so one co-op career shows both
-        if dir == campaign.classic.DIR and path ~= "saveMNB2.lua" then dir = campaign.DIR end
-        return dir .. "/" .. path
-    end
-    return path
+-- QuarterMaster tells mods (QM.Events) about the game's saves from its own load and write;
+-- the co-op ones don't pass there, so they are told here.
+local function tellQm(what, path)
+    local qm = rawget(_G, "QM")
+    local events = type(qm) == "table" and qm.Events
+    if type(events) == "table" and type(events[what]) == "function" then pcall(events[what], path) end
 end
+
+local function plain(data, size)
+    if type(data) ~= "string" then data = data:getString() end
+    return size and data:sub(1, size) or data
+end
+
+-- What each file function does for a co-op save.
+local COOP_FS = {
+    write = function(part, path, data, size)
+        local ok, err = store.set(part, plain(data, size))
+        if ok then tellQm("saved", path) end
+        return ok, err
+    end,
+    append = function(part, _, data, size) return store.set(part, (store.get(part) or "") .. plain(data, size)) end,
+    load = function(part, path)
+        local text = store.get(part)
+        if not text then return nil, path .. ": no co-op save" end
+        local chunk, err = loadstring(text, "@coop/" .. path)
+        if chunk then tellQm("loading", path) end
+        return chunk, err
+    end,
+    read = function(part, path, size)
+        local text = store.get(part)
+        if not text then return nil, path .. ": no co-op save" end
+        text = type(size) == "number" and text:sub(1, size) or text
+        return text, #text
+    end,
+    getInfo = function(part)
+        local text = store.get(part)
+        return text and { type = "file", size = #text, modtime = os.time() } or nil
+    end,
+    exists = function(part) return store.has(part) end,
+    remove = function(part)
+        if not store.has(part) then return false end
+        return (store.set(part, nil))
+    end,
+    newFileData = function(part, path)
+        local text = store.get(part)
+        if not text then return nil, path .. ": no co-op save" end
+        return realFs.newFileData(text, path)
+    end,
+    lines = function(part) return (store.get(part) or ""):gmatch("[^\r\n]+") end,
+    -- (the game opens no save this way; never hand out the real one)
+    newFile = function(_, path) return nil, path .. ": a co-op save has no file of its own" end,
+}
 
 for name, fn in pairs(realFs) do
-    fs[name] = function(path, ...) return fn(mapPath(path), ...) end
+    fs[name] = function(path, ...)
+        local part = partFor(path)
+        -- (newFileData(text, name) makes data out of a text: not a file)
+        if part and not (name == "newFileData" and select("#", ...) > 0) then return COOP_FS[name](part, path, ...) end
+        return fn(path, ...)
+    end
 end
 
 local realPlayer = nil
@@ -108,28 +154,18 @@ local function asPlayer(p, fn, ...)
 end
 
 function campaign.hasSave()
-    return realFs.getInfo(REDIRECT["saveMNB3.lua"]) ~= nil
-end
-
-local function readSaveFile()
-    if not realFs.getInfo(REDIRECT["saveMNB3.lua"]) then return nil end
-    local ok, chunk = pcall(realFs.load, REDIRECT["saveMNB3.lua"])
-    if not (ok and type(chunk) == "function") then return nil end
-    local ok2, data = pcall(chunk)
-    if ok2 and type(data) == "table" then return data end
-    return nil
+    return store.has("campaign")
 end
 
 local function writeSaveFile(p)
-    pcall(fs.createDirectory, campaign.DIR)
     local data = serialize(p)
-    if data then pcall(realFs.write, REDIRECT["saveMNB3.lua"], data) end
+    if data then store.set("campaign", data) end
 end
 
 -- The co-op profile from disk, or a brand-new one with fresh rookies (the game's
 -- newProfile, which works on the global `player`). `base` gives the startup flags.
 function campaign.loadProfile(base)
-    local p = readSaveFile()
+    local p = store.table("campaign")
     local fresh = false
     if not p then
         p = asPlayer({}, function()
@@ -157,13 +193,13 @@ function campaign.enter()
     if campaign.active then return true end
     if campaign.classic.active then campaign.classic.exit() end -- the real profile back first
     if type(player) ~= "table" then return false, "no profile loaded" end
-    pcall(fs.createDirectory, campaign.DIR)
     local p, fresh = campaign.loadProfile(player)
     if not p then return false, fresh end
     realPlayer = player
     campaign.active = true
     player = p
     campaign.profile = p
+    campaign.showPickedSide(p) -- Career shows the side that is picked (German Side)
     copySettings(realPlayer, p)
     p.gameState = 1
     campaign.page = 1
@@ -215,12 +251,8 @@ end
 -- Throw the co-op campaign away (keeps a .old copy, just in case).
 function campaign.reset()
     if campaign.active then return false end
-    for _, path in pairs(REDIRECT) do
-        if realFs.getInfo(path) then
-            local data = realFs.read(path)
-            if data then realFs.write(path .. ".old", data) end
-            realFs.remove(path)
-        end
+    for _, part in ipairs({ "campaign", "backup" }) do
+        if store.keepCopy(part, ".old") then store.set(part, nil) end
     end
     return true
 end
@@ -264,14 +296,16 @@ end
 -- CO-OP CLASSIC PROFILE (v0.9.11)
 -- A co-op Classic game never touches the player's real Classic profile (rank,
 -- ribbons, the ribbon counters). Same trick as the campaign: while it is open,
--- the game's save files go to coop/classic/, so menu_classicButton loads and
+-- the game's save files are the co-op's, so menu_classicButton loads and
 -- saves "saveMNB2.lua" there (a first game starts a fresh Classic profile by
 -- the game's own newProfile path).
 -- The Classic code also reads and writes "saveMNB3.lua" (leaving Classic loads
 -- the campaign profile and copies the Classic rank and ribbons into it,
--- mnb2.lua:1142-1192). That file goes to the CO-OP CAMPAIGN profile
--- (coop/campaign/: one co-op career, like the real game, where
--- Career shows campaign and Classic together). The real campaign save is never read.
+-- mnb2.lua:1142-1192). That is the CO-OP CAMPAIGN profile (one co-op career, like
+-- the real game, where Career shows campaign and Classic together). The real
+-- campaign save is never read.
+-- With German Side the Classic save holds two careers, as the real one does: the
+-- side last played is the save itself (gsSide), the other rides in it (gsOther).
 --   enter(): keep the real `player`, redirect on, put the co-op profile in its place.
 --   exit():  save what is loaded, redirect off, real `player` back. Happens when
 --            the menus come back to the lobby or the main menu, on Back from the
@@ -292,18 +326,72 @@ local function copyClassicSettings(from, to)
 end
 
 function classic.hasSave()
-    return realFs.getInfo(classic.DIR .. "/saveMNB2.lua") ~= nil
+    return store.has("classic")
+end
+
+-- German Side's two careers: which one a Classic save is (gsSide), which one a campaign
+-- profile shows (gsWantSide). "us" without that mod.
+local function sideOf(name) return name == "german" and "german" or "us" end
+
+-- The career of `side` in a Classic save, or nil if that side was never played.
+local function careerIn(save, side)
+    if sideOf(save.gsSide) == side then return save end
+    return type(save.gsOther) == "table" and save.gsOther or nil
+end
+
+-- The side CO-OP CLASSIC would open with: the one picked on the main menu (German Side,
+-- germanSide.menuSide), or nil: the save as it is.
+local function pickedSide()
+    local gs = rawget(_G, "germanSide")
+    return type(gs) == "table" and gs.menuSide and sideOf(gs.menuSide) or nil
+end
+
+-- The side co-op Classic plays (German Side), or nil without that mod: what the Multiplayer
+-- page's switch shows. One pick for the main menu and co-op; the careers stay apart.
+function campaign.side()
+    local gs = rawget(_G, "germanSide")
+    if type(gs) ~= "table" or type(gs.tradeMirror) ~= "function" then return nil end
+    return pickedSide() or sideOf(type(player) == "table" and player.gsWantSide)
+end
+
+-- profile `p` shows `side`: its Classic numbers and ribbons traded for that side's
+local function putSide(p, side)
+    if type(p) ~= "table" or sideOf(p.gsWantSide) == side then return end
+    germanSide.tradeMirror(p)
+    p.gsWantSide = side
+end
+
+function campaign.showPickedSide(p)
+    if campaign.side() then putSide(p, campaign.side()) end
+end
+
+-- The Multiplayer page's switch: your own profile follows (the main menu shows the same pick),
+-- and the co-op's if it is open. Saved at once, like the main menu's switch.
+function campaign.chooseSide(side)
+    if not campaign.side() or classic.active then return false end
+    side = sideOf(side)
+    local mine = campaign.active and realPlayer or player
+    if type(mine) ~= "table" or mine.gameType == 1 then return false end
+    germanSide.menuSide = side
+    putSide(mine, side)
+    -- (the best wave the game hands to the next Classic save it opens: your own)
+    rawset(_G, "mnb3Tomnb2_maxWave", mine.maxWave)
+    campaign.saveRealProfile(mine)
+    if campaign.active then
+        campaign.track()
+        putSide(campaign.profile, side)
+        campaign.save()
+    end
+    return true
 end
 
 -- the co-op Classic save holds a battle under way (CO-OP CLASSIC carries it on at once,
--- without the mode select: urb_engine.lua:40021-40033)
+-- without the mode select: urb_engine.lua:40021-40033), on the side that would open
 function classic.battleUnderWay()
-    local path = classic.DIR .. "/saveMNB2.lua"
-    if not realFs.getInfo(path) then return false end
-    local okl, chunk = pcall(realFs.load, path)
-    if not (okl and type(chunk) == "function") then return false end
-    local ok, c = pcall(chunk)
-    return ok and type(c) == "table" and (tonumber(c.ui_gameStarted) or 0) ~= 0
+    local c = store.table("classic")
+    local side = pickedSide()
+    if c and side then c = careerIn(c, side) end
+    return c ~= nil and (tonumber(c.ui_gameStarted) or 0) ~= 0
 end
 
 -- Open the co-op Classic profile. Returns false (and a reason) if it can't.
@@ -311,7 +399,6 @@ function classic.enter()
     if classic.active then return true end
     if campaign.active then return false, "leave the co-op campaign first" end
     if type(player) ~= "table" then return false, "no profile loaded" end
-    pcall(fs.createDirectory, classic.DIR)
     local base = player
     classic.active = true -- before anything below can make the game write a file
     -- the co-op campaign profile (made with fresh rookies if there is none yet)
@@ -339,8 +426,7 @@ function classic.exit()
     local viewing = mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing
     if type(cur) == "table" and not viewing then
         local data = serialize(cur)
-        local path = cur.gameType == 1 and (classic.DIR .. "/saveMNB2.lua") or REDIRECT["saveMNB3.lua"]
-        if data then pcall(realFs.write, path, data) end
+        if data then store.set(cur.gameType == 1 and "classic" or "campaign", data) end
     end
     classic.active = false
     rawset(_G, "mnb3Tomnb2_maxWave", classicMaxWave)
@@ -976,7 +1062,8 @@ end
 --            the co-op Classic rank (its save too) start over; the war and soldiers stay;
 --   "squad"  six new rookies; the war and the career stay;
 --   "fresh"  all of it.
--- The old save is kept as a backup file first (coop/campaign/saveMNB3.lua.<kind><time>).
+-- The old save is kept as a plain file first (coop/campaign/saveMNB3.lua.<kind><time>).
+-- German Side's other career (gsMirror) and which one is showing (gsWantSide) go with the rest.
 -- A mission still under way in the save is abandoned first: soldiers go home as after any.
 -- The career is what the game's Career page shows (drawFiles.lua:2740) plus the Classic
 -- scores the game copies between Classic and the profile (mnb2.lua:1158-1186) and ours.
@@ -989,6 +1076,7 @@ campaign.CAREER_KEYS = {
     "mnb2lifeTimeSum", "mnb2OrdinanceDroppedTotal", "mnb2OrdinanceRecievedTotal",
     "trenchModeXP", "trenchModeXPGain", "trenchModeStrike", "trenchSkill",
     "coopStats",
+    "gsWantSide", "gsMirror", "gsOfficerRibs", -- (German Side: script_side.lua, script_ribbons.lua)
 }
 
 local function copyKeys(from, to, keys)
@@ -1019,12 +1107,7 @@ end
 
 -- the co-op Classic save goes aside (a fresh Classic rank next time)
 local function resetClassicSave()
-    local path = campaign.classic.DIR .. "/saveMNB2.lua"
-    local data = realFs.getInfo(path) and realFs.read(path)
-    if data then
-        pcall(realFs.write, path .. ".old" .. os.time(), data)
-        pcall(realFs.remove, path)
-    end
+    if store.keepCopy("classic", ".old" .. os.time()) then store.set("classic", nil) end
 end
 
 function campaign.restart(kind)
@@ -1038,8 +1121,8 @@ function campaign.restart(kind)
         if type(p) ~= "table" or type(p.coopMission) == "table" then return false, "could not close the mission under way" end
     end
     campaign.normalize(p)
-    local data = serialize(p)
-    if data then pcall(realFs.write, REDIRECT["saveMNB3.lua"] .. "." .. kind .. os.time(), data) end
+    campaign.save()
+    store.keepCopy("campaign", "." .. kind .. os.time())
 
     local result = p
     if kind == "war" or kind == "fresh" then
@@ -1072,6 +1155,7 @@ function campaign.restart(kind)
         return false, "unknown restart"
     end
     result.gameState = 1
+    campaign.showPickedSide(result) -- (a blank career shows the US side)
     player = result
     campaign.profile = result
     campaign.save()
@@ -1237,17 +1321,20 @@ end
 -- urb_engine.lua:39332), Classic postMNB2Mission (mnb2Experience += wave*50 + kills*5, the
 -- game counters, mnb2.lua:983-1001). The host sends each teammate the same gain ("career"),
 -- and their co-op profile gets it the way the game would have given it.
--- Classic also goes into the teammate's own co-op Classic save (coop/classic/saveMNB2.lua):
--- leaving Classic copies that save's rank over the profile's (mnb2.lua:1161).
+-- Classic also goes into the teammate's own co-op Classic save: leaving Classic copies that
+-- save's rank over the profile's (mnb2.lua:1161).
+-- `side`: which career the battle was (German Side: "us" or "german"), so a game as the
+-- Germans counts for the teammate's German career, whatever side they last played themselves.
 
 -- Host, after the game's end-of-battle bookkeeping: tell every teammate what it gave.
-function campaign.sendCareer(kind, xp, wave)
+function campaign.sendCareer(kind, xp, wave, side)
     if net.role ~= "host" or net.playerCount() < 2 then return end
     xp = math.floor(tonumber(xp) or 0)
     if xp <= 0 and kind ~= "classic" then return end
     for seat = 2, net.MAX_SEATS do
         if net.seats[seat] then
-            net.sendTo(seat, { t = "career", kind = kind, xp = math.max(0, xp), wave = math.floor(tonumber(wave) or 0) })
+            net.sendTo(seat, { t = "career", kind = kind, xp = math.max(0, xp), wave = math.floor(tonumber(wave) or 0),
+                side = kind == "classic" and sideOf(side) or nil })
         end
     end
     log("career: %s +%d XP sent to the teammates", kind, xp)
@@ -1295,18 +1382,56 @@ function campaign.addCareerXp(p, kind, xp)
     return n
 end
 
--- The same on a Classic save file (leaving Classic copies its rank over the profile's).
--- `path` is read and written without the co-op redirect. False if there's no such save.
-function campaign.addClassicSaveXp(path, xp)
-    if not realFs.getInfo(path) then return false end
-    local okl, chunk = pcall(realFs.load, path)
-    local ok2, c = false, nil
-    if okl and type(chunk) == "function" then ok2, c = pcall(chunk) end
-    if not (ok2 and type(c) == "table") then return false end
-    campaign.addCareerXp(c, "classic", xp)
+-- The same on a Classic save (leaving Classic copies its rank over the profile's), for the
+-- career that profile `p` shows. coop: the co-op Classic save, else your own one, read and
+-- written without the co-op redirect. False if there's no such save.
+function campaign.addClassicSaveXp(coop, xp, p)
+    local c
+    if coop then
+        c = store.table("classic")
+    elseif realFs.getInfo("saveMNB2.lua") then
+        local okl, chunk = pcall(realFs.load, "saveMNB2.lua")
+        local ok2, t = false, nil
+        if okl and type(chunk) == "function" then ok2, t = pcall(chunk) end
+        c = ok2 and type(t) == "table" and t or nil
+    end
+    local career = c and careerIn(c, sideOf(type(p) == "table" and p.gsWantSide))
+    if not career then return false end
+    campaign.addCareerXp(career, "classic", xp)
     local data = serialize(c)
-    if data then pcall(realFs.write, path, data) end
+    if not data then return false end
+    if coop then store.set("classic", data) else pcall(realFs.write, "saveMNB2.lua", data) end
     return true
+end
+
+-- Runs fn with profile `p` showing the Classic numbers of `side`, then puts back the side it
+-- showed (German Side trades the two sets: script_side.lua). False if it can't: that mod is
+-- off here and the profile shows the other side.
+local function showingSide(p, side, fn)
+    local shown = sideOf(p.gsWantSide)
+    if shown == side then fn() return true end
+    local gs = rawget(_G, "germanSide")
+    if type(gs) ~= "table" or type(gs.tradeMirror) ~= "function" then return false end
+    gs.tradeMirror(p)
+    local ok, err = pcall(fn)
+    gs.tradeMirror(p)
+    if not ok then error(err, 0) end
+    return true
+end
+
+-- A Classic save for a side never played here, carrying the numbers the profile has for it:
+-- without one, the first co-op Classic game this player hosts would start at rank 0 and copy
+-- that over the rank earned in other hosts' games.
+local SEED = { "mnb2Experience", "mnb2Rank", "totalMNB2Game", "mnb2vcGames", "waveSum", "avWave", "maxWave", "paraChallengeCredit" }
+local function newCareer(p, side)
+    local c = asPlayer({}, function()
+        newProfile()
+        return player
+    end)
+    if type(c) ~= "table" then return nil end
+    c.gameType, c.gameState, c.bloop, c.gsSide = 1, 1, p.bloop or 0, side
+    for _, k in ipairs(SEED) do if p[k] ~= nil then c[k] = p[k] end end
+    return c
 end
 
 -- the real profile's save, written now (test cheats on the main menu), redirect or not
@@ -1332,18 +1457,25 @@ function campaign.applyCareer(msg)
             end
         end)
     elseif msg.kind == "classic" then
-        campaign.withProfile(function(p) promoted = addClassicGame(p, xp, wave) end)
+        local side = sideOf(msg.side)
         -- the co-op Classic save, so leaving Classic later doesn't copy an older rank back
-        local path = campaign.classic.DIR .. "/saveMNB2.lua"
-        if realFs.getInfo(path) then
-            local okl, chunk = pcall(realFs.load, path)
-            local ok2, c = false, nil
-            if okl and type(chunk) == "function" then ok2, c = pcall(chunk) end
-            if ok2 and type(c) == "table" then
-                addClassicGame(c, xp, wave)
-                local data = serialize(c)
-                if data then pcall(realFs.write, path, data) end
-            end
+        local c = store.table("classic")
+        local career = c and careerIn(c, side)
+        if career then addClassicGame(career, xp, wave) end
+        local shown
+        campaign.withProfile(function(p)
+            shown = showingSide(p, side, function()
+                promoted = addClassicGame(p, xp, wave)
+                if career then return end
+                local made = newCareer(p, side)
+                if c then c.gsOther = made else c = made end
+            end)
+        end)
+        local data = c and serialize(c)
+        if data then store.set("classic", data) end
+        if not shown then
+            print("[mnb_coop] career: a game on the other side, and German Side is off here: not on the profile")
+            return
         end
     else
         return

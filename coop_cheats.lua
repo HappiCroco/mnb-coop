@@ -68,12 +68,11 @@ end
 
 local function careerXp(ctx, kind, xp)
     local promos = 0
-    onProfile(ctx, function(p) promos = campaign.addCareerXp(p, kind, xp) end)
-    if kind == "classic" then
+    onProfile(ctx, function(p)
+        promos = campaign.addCareerXp(p, kind, xp)
         -- the Classic save too, or leaving Classic would copy the older rank back
-        local path = ctx == "coop" and (campaign.classic.DIR .. "/saveMNB2.lua") or "saveMNB2.lua"
-        pcall(campaign.addClassicSaveXp, path, xp)
-    end
+        if kind == "classic" then pcall(campaign.addClassicSaveXp, ctx == "coop", xp, p) end
+    end)
     notice(string.format("%s +%d XP%s", kind == "classic" and "Classic" or "Career", xp,
         promos > 0 and (", promoted " .. promos .. "x") or ""))
 end

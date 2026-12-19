@@ -50,6 +50,13 @@ return {
             description = "When your copy of the host's battle stops matching it, your game resyncs with the host by itself.",
         },
         {
+            id = "hostSettings",
+            label = "Play with the host's mod settings",
+            type = "checkbox",
+            default = true,
+            description = "In the host's battle your mods use the host's settings. Yours come back after it and are never overwritten.",
+        },
+        {
             id = "watchBanner",
             label = "Watching banner (teammate's screen)",
             type = "cycle",

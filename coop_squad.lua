@@ -135,7 +135,8 @@ end
 -- ---------------------------------------------------------------- host rules
 -- After the game's buttonEngine (every battle frame on the host): number keys
 -- follow the host's own soldiers, and nobody else's soldier stays selected here.
--- (Classic keeps the game's own Ctrl+number groups for the host's soldiers.)
+-- (Classic keeps the game's own Ctrl+number groups for the host's soldiers; a teammate's are
+-- on their own window, groupKey.)
 function squad.hostAfterButtonEngine()
     if replaying or not squad.active() or viewing() or type(player) ~= "table" then return end
     local classic = player.gameType == 1
@@ -237,6 +238,22 @@ local function coord(v)
 end
 squad.coord = coord
 
+-- The keys a teammate held while clicking (heldKeys, further down), checked: Ctrl, Shift,
+-- Alt, and the held keybinds of other mods by their QuarterMaster id.
+local MAX_HELD = 16
+local function cleanKeys(k)
+    local out = { acts = {} }
+    if type(k) ~= "table" then return out end
+    out.ctrl, out.shift, out.alt = k.ctrl == true, k.shift == true, k.alt == true
+    if type(k.acts) == "table" then
+        for i = 1, math.min(#k.acts, MAX_HELD) do
+            local id = k.acts[i]
+            if type(id) == "string" and #id <= 64 then out.acts[id] = true end
+        end
+    end
+    return out
+end
+
 -- an order from a seated player; returns true if it is a kind we know
 function squad.onClientMessage(seat, msg)
     local t = msg.t
@@ -254,7 +271,7 @@ function squad.onClientMessage(seat, msg)
             end
             local menu = math.floor(tonumber(msg.menu) or 0)
             queue[#queue + 1] = { kind = "hud", seat = seat, label = msg.label, x = x, y = y, cx = cx, cy = cy,
-                ids = ids, menu = squad.hudMenuOk(menu) and menu or 0 }
+                ids = ids, menu = squad.hudMenuOk(menu) and menu or 0, keys = cleanKeys(msg.keys) }
         end
     elseif t == "give" then
         -- (checked in hostGive: their own Classic soldier, to a connected player)
@@ -284,7 +301,7 @@ function squad.onClientMessage(seat, msg)
             if id then ids[#ids + 1] = id end
         end
         queue[#queue + 1] = { seat = seat, ids = ids, x = x, y = y, button = msg.b == 2 and 2 or 1, alt = msg.alt == true,
-            direct = msg.direct == true }
+            keys = cleanKeys(msg.keys) }
     end
     return true
 end
@@ -384,21 +401,29 @@ local function withMouseAt(sx, sy, fn, ...)
     return ok, err
 end
 
--- runs fn with Wayfinder's Direct Move key (pathfinding.captureOrder reads QM.Input.isDown)
--- reported as the teammate had it, not as the host's keyboard has it
-local function withDirectKey(direct, fn, ...)
-    local pf, input = rawget(_G, "pathfinding"), rawget(_G, "QM") and QM.Input
-    if type(pf) ~= "table" or type(pf.DIRECT_MOVE_ACTION) ~= "string" or type(input) ~= "table"
-        or type(input.isDown) ~= "function" then
-        return fn(...)
+-- QuarterMaster's own ids for the game's modifier keys (input_runtime.lua)
+local MOD_ACTIONS = { grouping = "ctrl", selection_mod = "shift", alt_move = "alt" }
+local MOD_KEYS = { lctrl = "ctrl", rctrl = "ctrl", ctrl = "ctrl", lshift = "shift", rshift = "shift", shift = "shift",
+    lalt = "alt", ralt = "alt", alt = "alt" }
+
+-- Runs fn with the keyboard as the teammate had it at their click, not as the host's is now:
+-- the game and other mods ask while the order is replayed (the game's Shift; Squad Tactics'
+-- Ctrl, "move without stopping"; Wayfinder's Direct Move key).
+local function withKeys(keys, fn, ...)
+    local kb, input = love.keyboard, rawget(_G, "QM") and QM.Input
+    input = type(input) == "table" and input or {}
+    local kbDown, isDown, isActionDown = kb.isDown, input.isDown, input.isActionDown
+    local function held(a) return keys[MOD_ACTIONS[a]] == true or keys.acts[a] == true end
+    kb.isDown = function(...)
+        for i = 1, select("#", ...) do
+            if keys[MOD_KEYS[select(i, ...)]] == true then return true end
+        end
+        return false
     end
-    local isDown, action = input.isDown, pf.DIRECT_MOVE_ACTION
-    input.isDown = function(a, ...)
-        if a == action then return direct == true end
-        return isDown(a, ...)
-    end
+    if isDown then input.isDown = held end
+    if isActionDown then input.isActionDown = held end
     local results = { pcall(fn, ...) }
-    input.isDown = isDown
+    kb.isDown, input.isDown, input.isActionDown = kbDown, isDown, isActionDown
     if not results[1] then error(results[2], 0) end
     return unpack(results, 2)
 end
@@ -446,7 +471,7 @@ local function runMove(o)
     local sx, sy = o.x - (player.screenx or 0), o.y - (player.screeny or 0)
     selectionX, selectionY = sx, sy
     local before = seatPrompt[o.seat]
-    local ok, err = withDirectKey(o.direct, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
+    local ok, err = withKeys(o.keys, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
     keepPrompt(o.seat, before)
     for _, name in ipairs(SAVED_GLOBALS) do _G[name] = g[name] end
     for t, s in pairs(savedSel) do if not mine[t] then t.selected = s end end
@@ -700,7 +725,7 @@ local function runHud(o)
     local ok, err = true, nil
     if not offered then
         log("seat %d pressed %s: not on their screen, refused", o.seat, o.label)
-    else ok, err = withMouseAt(o.x, o.y, function()
+    else ok, err = withKeys(o.keys, withMouseAt, o.x, o.y, function()
         local b = Button.new(-1e9, -1e9, 2e9, 2e9, o.label, "active", true, "")
         b.click(o.label)
     end) end
@@ -813,6 +838,41 @@ local function clearSelection()
     for _, t in ipairs(player.deployedTroops or {}) do t.selected = nil end
 end
 
+-- Classic's groups (the game's Ctrl + 1..6, main.lua:7899): Ctrl and a number gives your
+-- selected soldiers that number, the number alone selects them. Kept on this window only
+-- (the game's own, t.shortcut, are the host's). Until you make one, a number is your
+-- 1st, 2nd... soldier, as in the campaign.
+local groups = {} -- soldier id -> number
+
+local function ctrlHeld()
+    return love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")
+end
+
+-- True if this key press was a group's.
+local function groupKey(n)
+    if player.gameType ~= 1 or n > 6 then return false end
+    local mine = {}
+    for _, i in ipairs(squad.slotsOf(squad.mySeat())) do mine[#mine + 1] = player.deployedTroops[i] end
+    if ctrlHeld() then
+        for _, t in ipairs(mine) do
+            if t.id and t.selected and canSelect(t) then
+                groups[t.id] = n
+            elseif t.id and groups[t.id] == n then
+                groups[t.id] = nil
+            end
+        end
+        return true
+    end
+    local any = false
+    for _, t in ipairs(mine) do any = any or (canSelect(t) and groups[t.id] ~= nil) end
+    if not any then return false end
+    if not shift() then clearSelection() end
+    for _, t in ipairs(mine) do
+        if groups[t.id] == n and canSelect(t) then t.selected = true end
+    end
+    return true
+end
+
 function squad.clientKeypressed(key)
     if key == "h" then -- halt: your own soldiers stop (main.lua:8516)
         net.sendToHost({ t = "halt" })
@@ -827,6 +887,7 @@ function squad.clientKeypressed(key)
     end
     local n = tonumber(key)
     if not n or n < 1 or n > 7 then return false end
+    if groupKey(n) then return true end
     if not shift() then clearSelection() end
     local mine = squad.slotsOf(squad.mySeat())
     if n == 7 then
@@ -885,14 +946,25 @@ local function altHeld()
     return love.keyboard.isDown("lalt") or love.keyboard.isDown("ralt")
 end
 
--- Wayfinder's (Gamiseus's pathfinding mod) Direct Move key: held while giving a move order, the
--- order is walked straight. The host reads it from its own keyboard, so the teammate's goes along.
-local function directHeld()
-    local pf, input = rawget(_G, "pathfinding"), rawget(_G, "QM") and QM.Input
-    if type(pf) ~= "table" or type(pf.DIRECT_MOVE_ACTION) ~= "string" or type(input) ~= "table"
-        or type(input.isDown) ~= "function" then return false end
-    local ok, down = pcall(input.isDown, pf.DIRECT_MOVE_ACTION)
-    return ok and down == true
+-- The keys held during a click; they go to the host with the order (withKeys, above), where
+-- the game and other mods would ask the host's keyboard. Besides Ctrl, Shift and Alt: every
+-- held keybind another mod registered with QuarterMaster (Wayfinder's Direct Move, Squad
+-- Tactics' Move Without Stopping...), by its id, so each player's own rebinds count. Keybinds
+-- that run a function when pressed (onTrigger) are no click's business. nil: none held.
+local function heldKeys()
+    local out = { ctrl = ctrlHeld() or nil, shift = shift() or nil, alt = altHeld() or nil }
+    local input = rawget(_G, "QM") and QM.Input
+    if type(input) == "table" and type(input.isDown) == "function" and type(input.actions) == "table" then
+        local acts = {}
+        for _, a in ipairs(input.actions) do
+            if type(a) == "table" and type(a.id) == "string" and a.tab ~= "vanilla" and not a.onTrigger and #acts < MAX_HELD then
+                local ok, down = pcall(input.isDown, a.id)
+                if ok and down == true then acts[#acts + 1] = a.id end
+            end
+        end
+        if #acts > 0 then out.acts = acts end
+    end
+    return next(out) and out or nil
 end
 
 -- Right click (main.lua:6901-7763): your selected soldiers use what they carry at
@@ -900,7 +972,7 @@ end
 local function clientRightClick(x, y)
     if showFaces == 1 and y >= 670 and y <= 710 then return end -- the face bar: drags are your own business
     local ox, oy = player.screenx or 0, player.screeny or 0
-    net.sendToHost({ t = "move", b = 2, ids = selectedIds(), x = x + ox, y = y + oy })
+    net.sendToHost({ t = "move", b = 2, ids = selectedIds(), x = x + ox, y = y + oy, keys = heldKeys() })
 end
 
 function squad.clientMousereleased(x, y, button)
@@ -955,7 +1027,7 @@ function squad.clientMousereleased(x, y, button)
     local wx, wy = x + ox, y + oy
     -- a skill or item is armed: this click is its target (the host fires it)
     if (tonumber(mousePrompt) or 0) > 0 then
-        net.sendToHost({ t = "move", ids = selectedIds(), x = wx, y = wy })
+        net.sendToHost({ t = "move", ids = selectedIds(), x = wx, y = wy, keys = heldKeys() })
         return
     end
     -- a click on one of your soldiers selects him
@@ -969,7 +1041,7 @@ function squad.clientMousereleased(x, y, button)
     -- otherwise: move the selected ones there (Alt held: a waypoint, they go on Alt release)
     local ids = selectedIds()
     if #ids == 0 then return end
-    net.sendToHost({ t = "move", ids = ids, x = wx, y = wy, alt = altHeld() or nil, direct = directHeld() or nil })
+    net.sendToHost({ t = "move", ids = ids, x = wx, y = wy, alt = altHeld() or nil, keys = heldKeys() })
     clearSelection() -- the game also drops the selection after a move order
 end
 
@@ -1038,7 +1110,7 @@ function squad.clientHudClick(x, y)
             if battle then battle.localSound = false end
         else
             net.sendToHost({ t = "hud", label = b.label, x = x, y = y, cx = player.screenx or 0, cy = player.screeny or 0,
-                ids = selectedIds(), menu = tonumber(mnb2MenuDisplay) or 0 })
+                ids = selectedIds(), menu = tonumber(mnb2MenuDisplay) or 0, keys = heldKeys() })
         end
     end
     return true

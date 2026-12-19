@@ -10,6 +10,8 @@
 --   coop_lobby   the Multiplayer page on the main menu
 --   coop_hud     network stats panel (ping, up/down rates), option or Ctrl+F8
 --   coop_campaign the co-op campaign: the game's campaign on its own save files
+--   coop_settings the host's mod settings on teammates' windows during its battle
+--   coop_store   those saves, in the one file QuarterMaster keeps with each save slot
 --   coop_battle  battle sync: the host's battle mirrored to clients (they watch)
 --   coop_squad   who owns which soldier: keys, rings, face frames, teammates' move orders
 -- =============================================================================
@@ -27,7 +29,9 @@ local ribbons = require("includes/mods/mnb_coop/coop_ribbons")
 local steam = require("includes/mods/mnb_coop/coop_steam")
 local cheats = require("includes/mods/mnb_coop/coop_cheats") -- F6 test panel (option testCheats)
 
-mnbCoop = { net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
+local modSettingsSync = require("includes/mods/mnb_coop/coop_settings") -- the host's mod settings in its battle
+
+mnbCoop = { settings = modSettingsSync, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
     squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
@@ -116,7 +120,10 @@ function preMNB2Admin(...)
 end
 
 -- a client that stops watching lands back in the lobby
+battle.onStartView = modSettingsSync.battleStarts
 battle.onStopView = function(why)
+    local oks, errs = pcall(modSettingsSync.restore) -- this player's own mod settings again
+    if not oks then print("[mnb_coop] mod settings: " .. tostring(errs)) end
     wallet.clientReset()
     menuPage = lobby.page
     net.status = "Back in the lobby: " .. tostring(why)
@@ -136,17 +143,20 @@ net.onHostMessage = function(msg)
     if msg.t == "prompt" then return squad.onPrompt(msg) end -- my armed skill/item (aiming cursor)
     if msg.t == "ui" then return squad.onUi(msg) end         -- my HUD menu page after a button
     if msg.t == "wallet" then return wallet.onHostMessage(msg) end -- my own TP (Classic wallets)
+    if msg.t == "settings" then return modSettingsSync.onHostMessage(msg) end -- the host's mod settings
     return battleHostMessage(msg)
 end
 net.onWelcome = function() campaign.sendRoster() end -- my top soldiers to the host
 net.onSeatLeft = function(seat)
     squad.forgetSeat(seat)
+    modSettingsSync.forgetSeat(seat)
     wallet.forgetSeat(seat)
     campaign.onSeatLeft(seat)
 end
 local battleReset = net.onReset
 net.onReset = function()
     battleReset()
+    pcall(modSettingsSync.reset)
     campaign.friendRosters = {}
 end
 
@@ -276,6 +286,8 @@ function love.update(dt, ...)
             net.playerCount() < net.MAX_SEATS, steamJoinNow)
         if not okst then print("[mnb_coop] steam: " .. tostring(errst)) end
     end
+    local okm, errm = pcall(modSettingsSync.hostUpdate) -- host: my mod settings to the teammates
+    if not okm then print("[mnb_coop] mod settings: " .. tostring(errm)) end
     pcall(lobby.updatePresence) -- where I am, for the others' lobby cards
     local okw, errw = pcall(window.update)
     if not okw then print("[mnb_coop] window: " .. tostring(errw)) end
@@ -516,9 +528,10 @@ local coopPostMNB2 = postMNB2Mission
 function postMNB2Mission(...)
     local p = type(player) == "table" and player or {}
     local before, wave, sub = tonumber(p.mnb2Experience), tonumber(p.currentWave) or 0, p.mnb2SubGame
+    local side = p.gsSide -- (German Side: the career this battle was)
     local r = { coopPostMNB2(...) } -- (it ends on the campaign profile, with the Classic stats copied in)
     if campaign.classic.active and before and sub ~= 8 and type(player) == "table" then
-        pcall(campaign.sendCareer, "classic", (tonumber(player.mnb2Experience) or 0) - before, wave)
+        pcall(campaign.sendCareer, "classic", (tonumber(player.mnb2Experience) or 0) - before, wave, side)
     end
     return unpack(r)
 end
