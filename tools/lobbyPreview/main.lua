@@ -166,9 +166,18 @@ function love.load()
         mouse = { -10, -10 }
     end
 
+    -- the front line and the pocket (1.7.0): 5 days ahead, then encircled with HOLD
+    lobby.area, lobby.sector, lobby.view = ops.sector(ops.current(p)).area, ops.current(p), nil
+    p.coopAhead = 5
+    shot("front_line")
+    p.coopAhead, p.coopEncircled = 8, 1
+    lobby.view = nil
+    shot("front_encircled")
+    p.coopAhead, p.coopEncircled = nil, nil
+
     -- the ready room: the host, a teammate, all three
     campaign.friendRosters[2] = { steamId = nil, soldiers = {} }
-    for i = 1, 3 do campaign.friendRosters[2].soldiers[i] = { pos = campaign.PRIORITY[i], soldier = campaign.copyData(p.deployedTroops[7 - i], 0) } end
+    for i = 1, 4 do campaign.friendRosters[2].soldiers[i] = { pos = campaign.PRIORITY[i], soldier = campaign.copyData(p.deployedTroops[7 - i], 0) } end
     lobby.openRoom(10, 3)
     net.seats[2].ready = true
     lobby.updateRoom()
@@ -205,5 +214,32 @@ function love.load()
         love.graphics.setColor(1, 1, 1, 0.47)
         for c = 0, 2 do for r = 0, 1 do love.graphics.rectangle("fill", 50 + c * 225, 185 + r * 245, 200, 220) end end
     end)
+
+    -- the pre-join screen: a teammate watching a battle with none of his soldiers in it
+    local own = campaign.profile
+    local function battleShot(name)
+        local canvas = love.graphics.newCanvas(1280, 720)
+        love.graphics.setCanvas({ canvas, stencil = true })
+        love.graphics.clear(0.33, 0.36, 0.24) -- (a field, standing in for the battle)
+        lobby.drawJoin()
+        love.graphics.setCanvas()
+        local out = assert(io.open(HERE .. "/" .. name .. ".png", "wb"))
+        out:write(canvas:newImageData():encode("png"):getString())
+        out:close()
+        print("wrote " .. name .. ".png")
+    end
+    net.role, net.mySeat, net.seats = "client", 2, party(2)
+    mnbCoop.battle = { viewing = true, inDebrief = function() return false end }
+    player = { gameState = 0, gameType = 0, deployedTroops = {} }
+    campaign.profile = own
+    lobby.join.chosen = { true, nil, true, true, nil, true }
+    mouse = { 400, 200 }
+    battleShot("join_pick")
+    campaign.joinNo = "Your war starts on Omaha Beach: you watch this one"
+    mouse = { -10, -10 }
+    battleShot("join_refused")
+    campaign.joinNo = nil
+    lobby.join.hidden = true
+    battleShot("join_later")
     love.event.quit()
 end

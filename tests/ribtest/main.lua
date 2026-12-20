@@ -28,7 +28,7 @@ local function coop(on) mnbCoop = { campaign = { active = false }, defense = { o
 local ribbons = require("includes/mods/mnb_coop/coop_ribbons")
 
 -- 1. registry and globals
-check(#ribbons.list == 3, "three starter ribbons")
+check(#ribbons.list == 11, "the three starter ribbons and the co-op campaign's eight (1.7.0)")
 check(ribbons.byId[201] and ribbons.byId[202] and ribbons.byId[203], "ids 201, 202, 203")
 for _, id in ipairs({ 201, 202, 203 }) do
   check(type(_G["ribName_" .. id]) == "string" and #_G["ribName_" .. id] > 0, "ribName_" .. id .. " defined")

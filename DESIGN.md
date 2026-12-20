@@ -133,8 +133,8 @@ Replaces "every teammate's soldiers live in the host's save" (that made replacem
 - **Every player has their own co-op save** on their own PC (`coop/campaign/saveMNB3.lua`, the co-op profile). Its
   squad slots 1..6 ARE that player's roster. The CO-OP CAMPAIGN tile opens the game's main menu on it for anyone
   (Career, Squad...); only the host (or offline) can start a mission, and missions use the host's day/sector.
-- **Sorting** on the co-op Squad screen (the game has none). The top slots are the soldiers you bring: your share of
-  the 6 (solo 6, duo 3, trio 2). The rest stay home.
+- **Sorting** on the co-op Squad screen (the game has none). The top slots are the soldiers you bring: four since 1.7.0
+  (before: a share of the 6, solo 6, duo 3, trio 2). The rest stay home.
 - **Mission start:** clients send their top soldiers to the host (kept up to date: on join, after sorting, after
   results). Each roster soldier carries a stable `coopUid` so results find their way back.
 - **Mission end:** the host sends each player their soldiers back (results: XP, ranks, awards, wounds; KIA removed;
@@ -142,10 +142,9 @@ Replaces "every teammate's soldiers live in the host's save" (that made replacem
   average XP the fielded ones gained.** The host does the same for its own roster.
 - **A player leaves mid-mission** (changed the same day): their soldiers pull out with them, walking to
   the nearest edge (top or bottom); off the map, or after 30 s, they are taken off (parked at -9999, removed at the
-  settle). Nothing counts for that player. **A player who joins mid-mission** brings their top soldiers in as
-  reinforcements into the freed slots, from the left edge like the game's own (x 50, y 350 +-50, to the front line).
-  Slots belong to a PERSON (Steam id, else name), not a seat number, since a newcomer reuses the leaver's seat; the
-  per-player share stays as it was at mission start.
+  settle). Nothing counts for that player. **A player who joins mid-mission** picks his four on the pre-join screen
+  and they come in near the front (1.7.0; see "Squad size, grunts, joining and leaving a battle" below).
+  Slots belong to a PERSON (Steam id, else name), not a seat number, since a newcomer reuses the leaver's seat.
 - **New player** (no co-op save yet): their own game makes fresh rookies (a new co-op profile).
 
 ## Decided: XP day cap and New war (2026-11-11; BUILT the same day, roster test 58 checks, not tried in-game)
@@ -229,8 +228,8 @@ What was built differs from the plan below in one way: no hand-kept field list. 
   empty step before it plus "Host is choosing the ...". The two-copies canvas clears to the background colour too.
 
 ## Control (clients → host)
-**Rules (2026-11-11), built in v0.5.0 (`coop_squad.lua`, headless test 25 checks):** up to **3 players**, the squad
-stays the vanilla **6, shared out** (solo 6, duo 3+3, trio 2+2+2; 4 players x 3 = 12 later). Soldiers belong to players:
+**Rules (2026-11-11), built in v0.5.0 (`coop_squad.lua`, headless test 25 checks):** up to **3 players**; in the campaign
+four soldiers each since 1.7.0 (alone: four and two grunts), before that the vanilla 6 shared out. Soldiers belong to players:
 - Number keys 1..n select *your* soldiers in face-bar order (the game picks by `shortcut`, which buttonEngine rewrites
   every frame from face order, urb_engine.lua:44396-44424; our buttonEngine wrapper renumbers yours 1..n, others 0).
   7 and box/click selection can't keep someone else's soldier selected on the host.
@@ -687,9 +686,79 @@ may overlap (hubtest checks it). `lovec tools/lobbyPreview` renders every screen
 **Tests.** `gametest` plays the real game code headless (vanilla-src + the stand-ins of mnb-qm-mods/tools/vcBot): every
 sector won, deaths, a battle left and carried on, a lost mission, the front line. SEED=n for another run.
 
-**Open: squad size.** The owner wants more than six in the field and found 8 odd for three players, 9 for two. Idea:
-by players, 6 alone, 4 each for two (8), 3 each for three (9). `campaign.share`, the report's and the Squad screen's six
-places, and the D-Day boat are what it touches.
+**Squad size, grunts, joining and leaving a battle** (1.7.0, plans/front-line.md topics 10-12; coop_campaign.lua "host:
+joining and leaving a battle", coop_lobby.lua "the pre-join screen"). Headless: squadtest, and a battle on the real game
+code in gametest; not tried in game yet.
+- **Four each**, however many play (`campaign.SHARE`): 8 for two, 12 for three. Owner: a fixed four keeps every player's
+  good options whoever joins. A player alone gets **two grunts** beside his four: `newGrunt`, plain riflemen with no perks,
+  no veterancy saves (`maxSave` 0) and 100 health, slot pos nil, uid `grunt:...`. Nobody's: no results, no memorial
+  (`watchCasualties` takes the game's headstone off again; a replacement the game sends into a grunt's slot is a grunt).
+  They pull out when a teammate comes in and two fresh ones come back when one player is left (`gruntsAway`), near the
+  front from the top or the bottom edge, never at the far left (topic 10). On D-Day the game's perk for slots 1-6 is taken off them.
+- **Germans follow players.** `campaign.menShare` = a quarter of the field's (30 or 45 plus the conditions' and the
+  difficulty's, rounded): 8 on a plain NORMAL field. A new field gets it once per player past the first (the
+  `resetEnemies` wrapper adds it to `bcModAxisTroopBonus` for that call only). After that `updateFight` compares the players
+  fighting (`fightingCount`: people with soldiers of their own in the squad who haven't pulled out) with `menFor`: a
+  joiner draws his share in ahead of the front (`spawnAxisTroops`, 900-1800 px past it); when one goes, as many Germans
+  with nobody in sight (`enemyDetected` 0), the furthest first, walk off the nearest top or bottom edge and are taken out
+  of the list (`coopChase`; 40 s at most). Leaving and coming back gains nothing.
+- **Joining a battle under way.** A teammate watching a campaign battle with no soldiers of his in it gets the pre-join
+  screen over the battle: his six cards, pick up to four, DEPLOY (or LATER, a small button at the top). It reorders his
+  roster, sends it, then `joinFight {n}`. The host brings them in once there is room (a slot whose soldier has gone, or a
+  new slot after the last, up to 12, whoever stood there moved to the end of the list), near the front (x front-260 and
+  on) from the top or the bottom edge. Refused (`joinNo`, said on the screen): not landed on Omaha, MASTER without the war
+  won, or pulled back from this battle. Not while the boats come in. A roster that arrives alone brings nobody any more.
+- **A player pulls back alone** (`watchRetreats`): everyone of his still standing behind the start line (x < 300, the
+  game's own retreat line) for a second, after he had been past it (x >= 320), while a teammate still fights further on.
+  His men walk off the left edge; a teammate's results go to him at once (`results`, then `pulledBack`), the owner's wait
+  in `coopMission.backHome` for the settle. No day lost; he watches the rest of it. Everyone back together is the game's
+  own retreat.
+- Those walking off still count in the game's squad (`squadSize`), so a win or the team's retreat waited up to 30 s for
+  them: once everyone else is past the end line or back past the start line they are taken off at once.
+- Found while building: the game clears its NPCs in the middle of its loop over the troops the moment a mission is won
+  (`clearNPCs`, urb_engine.lua:6749). Soldiers parked in squad slots (leavers, since 1.0) were NPCs then: taking them out
+  shifted everyone after them, the loop read past the end of the list and stopped the game, and the slots no longer matched
+  their players. Our `clearNPCs` wrapper leaves the squad slots alone (`holdSlots`).
+- Old: until 1.6 the six were shared out (solo 6, duo 3+3, trio 2+2+2), and a teammate who joined during a battle came
+  in from the left edge into slots a leaver had freed, as soon as his roster arrived.
+- Rosters carry all six since 1.7.0 (in order; a mission takes the top four, a Hold all six) and the player's co-op
+  ribbons (`campaign.coopRibs`), whose bonuses the host gives his soldiers.
+
+**Days ahead, the front line, Encircled** (1.7.0, plans/front-line.md topics 2, 5, 6; coop_operations.lua "days ahead, the
+pocket"). Headless: squadtest, gametest (an encircled battle and its flank attack on the real game code).
+- `player.coopAhead` (0-10) is counted: a first-try win +1 (`op.retry` marks a field fought again), after a retry 0, a loss
+  or the whole team falling back -1. `ops.prepare` puts it between gainz and dayz, so the game's own sector ribbons (Merit
+  at 4, Honor at 8, urb_engine.lua:39340-39600) and Tip of the Spear mean what they did. (Before, days ahead came from the
+  difficulty: 0/4/8/10.) Every battle's result goes to everyone it counts for (`front {won, kind}`, also for a loss now;
+  `ops.countsFor`: in your own sector or ahead of it).
+- At 8 the war is **Encircled** (`coopEncircled`, its own state: falling below 8 doesn't end it). Its battles: every 90 s of
+  battle a chance (1 in 3 at 8 days, half at 10) of 2-4 Germans from the top or bottom edge a little ahead of the squad
+  (`flankAttacks`); no condition that brings friendlies overland is rolled (Replacements 7, Stray Cat 15, Motorized
+  Infantry 32, Gravy Train 60, Tiger Hunt 68: a stored set with one is rolled again).
+- The map draws the front line across the way just ahead of the war's sector, or a broken red ring and ENCIRCLED; the info
+  panel and the footer give the days ahead.
+- **Parachutes** (topic 2, a look only): a teammate's squad in a battle ahead of his own war, or in a pocket, gets the
+  game's parachute over each man at the start (and a joiner lands where he would have walked to). Its particle is renamed
+  `coopChute`, since the game's `parachuteAllied` lands a paratrooper of its own when it ends (particlesSystem.lua:73-86).
+
+**The Hold** (topic 7; coop_campaign.lua "the Hold"). HOLD beside PUSH ON on the map while encircled. A campaign battle on
+the sector's own ground: `resetEnemies` skipped (no Germans), the camp built where the squad stands with Classic's own
+builders (the HQ tent, two trench pieces on the right, wooden bunkers top and bottom, wire in front; the strip cleared of the
+map's houses, trees, cover and mines first), everyone in it, `endLine` out of reach. Three waves of Classic's blitzes made
+here with `spawnAxisTroops` and the game's `volksify` / `grenify` (no TP, no Classic counters): Wehrmacht 15; Wehrmacht 12 and
+Volksgrenadiers 20; Grenadiers 14 with an officer and two halftracks (`spawnSdkfz`). Sizes times the difficulty's men and
++25% per extra player; a third of the infantry from the top and bottom. The next wave comes when a quarter of the last is
+left or after 150 s; won 3 s after the last wave's last man, through the game's own end of a won mission (`winHold`).
+Everyone brings six (18 at most), no grunts. Fought on the sector's first day (no sector ribbon from it). Won: out of the
+pocket, map and days as they were, 5 first-try wins before it can close again; teammates get `front {kind = "hold"}`
+(points, Relief Column, nothing on their maps); a game host's own war hears it in `campaign {brokeOut}`.
+Headless: gametest plays a whole Hold on the real game code (camp, three waves, the win).
+
+**Ribbons 204-211** (topic 8; coop_ribbons.lua, pictures by tools/ribbons, all on one sheet with `lovec tools/ribbonSheet`).
+Difficulty points for every mission won (EASY 1 ... MASTER 5; tiers at 34, 68, 102, 136: Front Line Service honour,
+Assault +5% XP, Breakthrough +10%, Iron Line +15%), Pocket Survivor (your Hold won: one more veterancy save per co-op battle),
+Relief Column (a teammate's Hold won: assist XP x1.5), Ten Days Ahead (+5% XP), Pathfinder (5 teammates pulled forward,
+honour). Bonuses for that player's own soldiers (`campaign.ribsOf`, the XP in `xpFactor`).
 
 ## Saves in QuarterMaster's slots, and held keys (1.5.0, 2026-12-19)
 - Owner: "right now the save system is pretty odd, we need to make it work with the Quartermaster save system". QM

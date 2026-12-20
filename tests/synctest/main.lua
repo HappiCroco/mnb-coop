@@ -64,7 +64,7 @@ net.sendTo = function() end
 menuPage = lobby.getPage()
 coopCampaignButton()
 local soldiers = {}
-for k = 1, 3 do
+for k = 1, 4 do
     local s = {}
     createAlliedSoldier(s)
     s.perks, s.coopUid = { 3 }, "ann" .. k
@@ -91,7 +91,7 @@ local function note()
     truth[#truth + 1] = { t = clock, at = at }
 end
 local hostTroops = player.deployedTroops
-for i = 1, 6 do hostTroops[i].maxHealth, hostTroops[i].health = 4000, 4000 end -- (the fight goes on)
+for i = 1, 8 do hostTroops[i].maxHealth, hostTroops[i].health = 4000, 4000 end -- (the fight goes on; the host's four, then Ann's)
 local total = math.floor(env("SECONDS", 60) / DT)
 local work = realTime()
 -- Ann clicks every 5 s. Her orders get to the host half a trip of ORDER_RTT later; the places around
@@ -108,18 +108,18 @@ local function spotsFor(seed, y)
 end
 for f = 1, total do
     if f % 240 == 1 then -- the host's squad moves up, a few seconds at a time
-        for i = 1, 3 do
+        for i = 1, 4 do
             local t = hostTroops[i]
             t.targetx, t.targety = t.x + 250 + i * 10, 120 + (i * 97 + f) % 480
         end
     end
     if f % 300 == 200 and f < total - 300 then
-        local c = { f = f, seed = 1000 + f, x = math.floor(hostTroops[4].x + 200), y = 200 + f % 350 }
+        local c = { f = f, seed = 1000 + f, x = math.floor(hostTroops[5].x + 200), y = 200 + f % 350 }
         clicks[#clicks + 1] = c
         local keep = { love.math.getRandomState() }
         c.spots = spotsFor(c.seed, c.y)
         love.math.setRandomState(keep[1])
-        orders[#orders + 1] = { at = clock + ORDER_RTT / 2, msg = { t = "move", ids = { hostTroops[4].id, hostTroops[5].id, hostTroops[6].id },
+        orders[#orders + 1] = { at = clock + ORDER_RTT / 2, msg = { t = "move", ids = { hostTroops[5].id, hostTroops[6].id, hostTroops[7].id },
             x = c.x, y = c.y, spots = c.spots } }
     end
     local o = orders[1] and clock >= orders[1].at and table.remove(orders, 1).msg
@@ -127,7 +127,7 @@ for f = 1, total do
     frames(1)
     if o and battle.motion then
         for k = 1, 3 do
-            local t = hostTroops[3 + k]
+            local t = hostTroops[4 + k]
             check(math.abs(t.targetx - o.x - o.spots[k][1]) < 1 and math.abs(t.targety - o.y - o.spots[k][2]) < 1, "the host sends soldier " .. k .. " to the place she picked")
         end
     end
@@ -269,7 +269,7 @@ local function watch(rtt, loss, jitter, kbps, instant)
             -- her click, through her own window's code
             clicked = clicked + 1
             local mine = player.deployedTroops
-            for i = 1, 6 do mine[i].selected = i > 3 or nil end
+            for i = 1, 8 do mine[i].selected = (i >= 5 and i <= 7) or nil end -- (three of her four)
             player.screenx, player.masterScreenx, player.screeny = c.x - 640, c.x - 640, 0
             love.math.setRandomSeed(c.seed)
             M.squad.clientMousepressed(640, c.y, 1)
@@ -278,10 +278,10 @@ local function watch(rtt, loss, jitter, kbps, instant)
             if instant and out.sent.spots then
                 for k = 1, 3 do check(out.sent.spots[k][1] == c.spots[k][1] and out.sent.spots[k][2] == c.spots[k][2], "with the places her soldiers head for") end
             end
-            lastClick = { t = clock, x = mine[4].x, y = mine[4].y }
+            lastClick = { t = clock, x = mine[5].x, y = mine[5].y }
         end
         if lastClick and battle.viewing then
-            local t = player.deployedTroops[4]
+            local t = player.deployedTroops[5]
             if math.abs(t.x - lastClick.x) + math.abs(t.y - lastClick.y) > 2 then
                 reactions[#reactions + 1] = clock - lastClick.t
                 lastClick = nil

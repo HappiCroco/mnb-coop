@@ -74,10 +74,10 @@ coopCampaignButton()
 check(campaign.active and menuPage == lobby.getHubPage(), "the map opens")
 check(ops.open(player, 1) and not ops.open(player, 2) and lobby.sector == 1, "a new war: only Omaha Beach is open")
 
--- Ann's roster: three soldiers the game made
+-- Ann's roster: four soldiers the game made (what she brings since 1.7.0)
 local function roster(tag)
     local list = {}
-    for k = 1, 3 do
+    for k = 1, 4 do
         local s = {}
         createAlliedSoldier(s)
         s.perks, s.coopUid, s.name = { 3 }, tag .. k, "Ann " .. tag .. k
@@ -87,9 +87,10 @@ local function roster(tag)
 end
 
 local function T() return player.deployedTroops end
+local function SQ() return tonumber(player.coopSquadTarget) or 6 end -- the battle's squad slots
 local function mine(seat)
     local out = {}
-    for i = 1, 6 do if T()[i].coopSeat == seat then out[#out + 1] = T()[i] end end
+    for i = 1, SQ() do if T()[i].coopSeat == seat then out[#out + 1] = T()[i] end end
     return out
 end
 
@@ -105,11 +106,20 @@ local function start(sector, diff)
     coopRoomStartButton()
 end
 
+-- The war of profile p, put at sector i (the ones before secured, it and the ones after not;
+-- past the last: all secured). The campaign only goes forward (1.7.0), so a test that fights a
+-- sector again puts the war back there first.
+local function warAt(p, i)
+    local f = ops.progress(p)
+    for k, s in ipairs(ops.SECTORS) do f.w[k] = k < i and s.need or 0 end
+    p.coopOp = nil
+end
+
 -- everyone standing walks off the far end: the game's win
 local function win()
     player.landed = 1
-    for i = 1, 6 do
-        if T()[i].health > 10 then T()[i].x, T()[i].targetx = player.endLine + 150, player.endLine + 150 end
+    for i = 1, SQ() do
+        if T()[i].health > 10 and T()[i].coopNpc ~= 1 then T()[i].x, T()[i].targetx = player.endLine + 150, player.endLine + 150 end
     end
     frames(150)
 end
@@ -123,7 +133,7 @@ for i, s in ipairs(ops.SECTORS) do
         tries = tries + 1
         roster("s" .. i .. "t" .. tries .. "_")
         local hostUids = {}
-        for k = 1, 3 do hostUids[k] = campaign.cardSoldier(player, campaign.PRIORITY[k]).coopUid end
+        for k = 1, 4 do hostUids[k] = campaign.cardSoldier(player, campaign.PRIORITY[k]).coopUid end
         local function set(d) return table.concat(ops.conditions(player, i, d), ",") end
         local before = { set(1), set(2), set(3), set(4) }
         start(i, D)
@@ -132,7 +142,7 @@ for i, s in ipairs(ops.SECTORS) do
         check(player.gameState == 0, s.name .. ": the battle starts")
         check(zoneNbrTell() == s.zone, s.name .. ": the game is in that sector (" .. zoneNbrTell() .. ")")
         check(player.diff == ops.DIFFS[D].tough and (player.landed == 0) == (i == 1), s.name .. ": difficulty and landing")
-        check(#mine(1) == 3 and #mine(2) == 3 and mine(1)[1].coopUid == hostUids[1], s.name .. ": three soldiers each")
+        check(#mine(1) == 4 and #mine(2) == 4 and mine(1)[1].coopUid == hostUids[1] and SQ() == 8, s.name .. ": four soldiers each")
         if i == 1 then
             -- (the boat ride, skipped)
             player.landed, player.beachFade, player.keyboardBypass, player.ui_squadLostFade = 1, -12, 0, 0
@@ -153,7 +163,7 @@ for i, s in ipairs(ops.SECTORS) do
             return finish()
         end
         check(#sentOf("front") == 1 and sentOf("front")[1].sector == i, s.name .. ": the win counts on Ann's map too, once (" .. #sentOf("front") .. ")")
-        check(#sentOf("results") == 1 and #sentOf("results")[1].soldiers == 3, s.name .. ": Ann's soldiers are sent at once")
+        check(#sentOf("results") == 1 and #sentOf("results")[1].soldiers == 4, s.name .. ": Ann's soldiers are sent at once")
         menu_backButton()
         if menuPage ~= lobby.getHubPage() then
             check(i == #ops.SECTORS and menuPage == 14, "only the last sector ends the war (page " .. tostring(menuPage) .. ")")
@@ -163,7 +173,10 @@ for i, s in ipairs(ops.SECTORS) do
         check(menuPage == lobby.getHubPage(), s.name .. ": Back lands on the map (page " .. tostring(menuPage) .. ")")
         check(player.coopMission == nil and #T() >= 6, s.name .. ": settled")
         for d = 1, 4 do
-            check((set(d) ~= before[d]) == (d == D), s.name .. ": after the win " .. ops.DIFFS[d].name .. (d == D and " has new conditions" or " keeps its own"))
+            -- (encircled since this win: a set with a condition that brings friendlies overland is rolled again)
+            local overland = false
+            for id in (before[d] .. ","):gmatch("(%d+),") do if ops.OVERLAND[tonumber(id)] and ops.encircled(player) then overland = true end end
+            check((set(d) ~= before[d]) == (d == D) or overland, s.name .. ": after the win " .. ops.DIFFS[d].name .. (d == D and " has new conditions" or " keeps its own"))
         end
     end
     check(ops.secured(player, i) and tries == s.need, s.name .. ": secured after " .. tries .. " missions")
@@ -171,7 +184,10 @@ for i, s in ipairs(ops.SECTORS) do
 end
 check(ops.securedCount(player) == #ops.SECTORS, "the whole front is secured")
 for D, c in ipairs(counts) do say(("  %s: %.0f Germans a mission (%d missions)"):format(ops.DIFFS[D].name, c[1] / c[2], c[2])) end
--- MASTER: only with everyone's map secured
+check(not ops.playable(player, 10) and ops.wonWar(player), "the war won: no sector to pick until a new war")
+-- MASTER: only with everyone having won the war (a second war, at Aachen)
+player.coopWars = 1
+warAt(player, 10)
 local notices = {}
 local realNotice = mnbCoop.notice
 mnbCoop.notice = function(t) notices[#notices + 1] = t end
@@ -208,6 +224,7 @@ end
 -- ---------------------------------------------------------------- deaths
 roster("dead")
 local homeBefore = campaign.cardSoldier(player, campaign.PRIORITY[5]).coopUid
+warAt(player, 3)
 start(3, 1)
 frames(30)
 local hostMan, annMan = mine(1)[1], mine(2)[1]
@@ -223,8 +240,8 @@ frames(3)
 check(#sentOf("kia") == 1, "once, and not for the host's own")
 -- carried on later: nobody comes back
 pause_optionButton = pause_optionButton -- (the mod's: refuses with teammates in)
-local names = {}
-for i = 1, 6 do names[i] = T()[i].name .. T()[i].health end
+local names, squadN = {}, SQ()
+for i = 1, squadN do names[i] = T()[i].name .. T()[i].health end
 pause = 1
 coopPauseLobbyButton()
 check(player.gameState == 1 and campaign.underWay(), "Back to lobby: the battle is saved under way")
@@ -241,21 +258,21 @@ net.seats[2].ready = false
 coopDeployButton()
 check(lobby.room and lobby.room.op.resume, "the ready room, to carry on")
 lobby.updateRoom()
-check(#lobby.squads[1] == 2 and #lobby.squads[2] == 2, "shows who is left standing")
+check(#lobby.squads[1] == 3 and #lobby.squads[2] == 3, "shows who is left standing")
 net.seats[2].ready = true
 coopRoomStartButton()
 local same = true
-for i = 1, 6 do if names[i] ~= T()[i].name .. T()[i].health then same = false end end
-check(player.gameState == 0 and same, "carried on with the same soldiers, the dead still dead")
+for i = 1, squadN do if names[i] ~= T()[i].name .. T()[i].health then same = false end end
+check(player.gameState == 0 and same and SQ() == squadN, "carried on with the same soldiers, the dead still dead")
 frames(30)
-check(#mine(2) == 3 and squad.ownerOf(mine(2)[2]) == 2, "Ann commands hers again")
+check(#mine(2) == 4 and squad.ownerOf(mine(2)[2]) == 2, "Ann commands hers again")
 win()
 check(menuPage == 4, "won")
 local res = sentOf("results")[1]
 local annBack = {}
 for _, e in ipairs(res and res.soldiers or {}) do annBack[e.soldier.coopUid] = e.soldier.health end
 check(res and annBack[annUid] and annBack[annUid] <= 0, "Ann's results say who fell")
-check(res.cap == 2, "with EASY's level cap")
+check(res.cap == nil, "no level cap any more (1.7.0)")
 menu_backButton()
 mnbCoop.registerMenuButtons()
 local found, dead = false, 0
@@ -270,20 +287,21 @@ check(stone == 1, "and on the memorial, once (" .. stone .. ")")
 
 -- ---------------------------------------------------------------- a lost mission is fought again on the same field
 roster("lost")
+warAt(player, 4)
 start(4, 3)
 frames(30)
 local field = player.buildings
 player.ribs, player.bcModReplacement = {}, 0
-for i = 1, 6 do T()[i].health = 0 end
+for i = 1, SQ() do T()[i].health = 0 end
 local f = 0
 while menuPage ~= 5 and f < 3000 do frames(10) f = f + 10 end
-check(menuPage == 5 and #sentOf("kia") == 3, "all dead: lost, and Ann knows about her three")
+check(menuPage == 5 and #sentOf("kia") == 4, "all dead: lost, and Ann knows about her four")
 menu_backButton()
 mnbCoop.registerMenuButtons()
 check(menuPage == lobby.getHubPage() and ops.progress(player).b[4] ~= 3, "nothing won")
 local alive = 0
 for i = 1, 6 do if campaign.isAlive(T()[i]) then alive = alive + 1 end end
-check(alive == 6, "six alive on the roster: three recruits")
+check(alive == 6, "six alive on the roster: four recruits")
 roster("again")
 start(4, 3)
 check(player.gameState == 0 and player.buildings == field and player.ui_tries == 2, "again: the same battlefield, second try")
@@ -330,7 +348,6 @@ net.seats[2] = { name = "Ann", steamId = "222" }
 
 -- ---------------------------------------------------------------- assist XP, with the game's own shots and close combat
 do
-    player.coopMission.cap = 11
     local shooter, mate, friend = mine(1)[1], mine(2)[1], mine(1)[2]
     local function hits(attack)
         for _, t in ipairs({ shooter, mate, friend }) do
@@ -360,14 +377,145 @@ coopAbandonButton()
 check(campaign.underWay(), "one click doesn't give it up")
 coopAbandonButton()
 check(not campaign.underWay() and player.coopMission == nil and #sentOf("results") == 1, "two do, and Ann gets her soldiers back")
+warAt(player, 2)
 start(2, 1)
 check(player.gameState == 0 and zoneNbrTell() == 2, "and another mission can start")
 win()
 menu_backButton()
 mnbCoop.registerMenuButtons()
 
+-- ---------------------------------------------------------------- alone with two grunts; Ann comes in during the battle, then pulls back alone
+do
+    net.seats[2], campaign.friendRosters[2] = nil, nil
+    warAt(player, 5)
+    menuPage = lobby.getHubPage()
+    lobby.sector, lobby.diffPick = 5, 2
+    sent = {}
+    coopDeployButton()
+    coopRoomStartButton()
+    check(player.gameState == 0 and SQ() == 6, "alone: a squad of six")
+    local g = 0
+    for i = 1, SQ() do if T()[i].coopGrunt == 1 then g = g + 1 end end
+    check(g == 2 and #mine(1) == 6 and campaign.fightingCount(player) == 1, "four of the roster and two grunts, the host's to command")
+    frames(60)
+    local before = totalAxis()
+    net.seats[2] = { name = "Ann", steamId = "222" }
+    roster("late")
+    frames(5)
+    check(#mine(2) == 0, "Ann's roster alone brings nobody in")
+    campaign.onClientMessage(2, { t = "joinFight", n = 4 })
+    frames(5)
+    check(#mine(2) == 4 and SQ() == 10, "her DEPLOY: her four come in, the squad grows to ten")
+    check(totalAxis() >= before + campaign.menShare(player) - 2, ("a quarter more Germans come in (%d to %d)"):format(before, totalAxis()))
+    local out = 0
+    for i = 1, SQ() do if T()[i].coopGrunt == 1 and T()[i].coopLeaving == 1 then out = out + 1 end end
+    check(out == 2, "the grunts pull out")
+    frames(60)
+    check(squad.ownerOf(mine(2)[1]) == 2 and #caught == 0, "she commands hers, and the game runs on")
+    -- she pulls back alone: her men behind the start line for a second, the host's further on
+    local clock, ahead = love.timer.getTime, 0
+    love.timer.getTime = function() return clock() + ahead end
+    for _, t in ipairs(mine(1)) do if t.coopNpc ~= 1 then t.x, t.targetx, t.health, t.dead = 1500, 1500, 100, 0 end end
+    for _, t in ipairs(mine(2)) do t.x, t.targetx, t.health, t.dead = 600, 600, 100, 0 end
+    frames(2)
+    for _, t in ipairs(mine(2)) do t.x, t.targetx = 150, 150 end
+    sent = {}
+    frames(2)
+    ahead = 2
+    frames(2)
+    love.timer.getTime = clock
+    check(mine(2)[1].coopLeaving == 1 and #sentOf("results") == 1 and #sentOf("results")[1].soldiers == 4 and #sentOf("pulledBack") == 1,
+        "she pulls back alone: her soldiers go home with their results at once")
+    check(player.gameState == 0 and menuPage ~= 5, "the battle goes on for the host: no retreat, no day lost")
+    for _, t in ipairs(mine(2)) do t.x = -100 end
+    frames(5)
+    local back = 0
+    for i = 1, SQ() do if T()[i].coopGrunt == 1 and T()[i].coopNpc ~= 1 then back = back + 1 end end
+    check(back == 2 and campaign.fightingCount(player) == 1, "alone again: two grunts come back")
+    sent = {}
+    win()
+    check(menuPage == 4 and #sentOf("results") == 0, "won; Ann had her results already")
+    menu_backButton()
+    mnbCoop.registerMenuButtons()
+    local grunts = 0
+    for _, t in ipairs(T()) do if t.coopGrunt == 1 then grunts = grunts + 1 end end
+    check(player.coopMission == nil and grunts == 0, "settled: no grunts left")
+    net.seats[2] = { name = "Ann", steamId = "222" }
+end
+
+-- ---------------------------------------------------------------- encircled: flank attacks, then the Hold
+do
+    warAt(player, 6)
+    player.coopAhead, player.coopEncircled, player.coopGrace = 8, 1, nil
+    roster("pocket")
+    start(6, 2)
+    check(player.gameState == 0 and player.coopMission.encircled, "8 days ahead: an encircled battle")
+    local overland = false
+    for _, b in ipairs(player.bc) do if M.ops.OVERLAND[b.id] then overland = true end end
+    check(not overland, "no condition bringing friendlies overland")
+    check(player.gainz - player.dayz == 8, "the game's days ahead are the war's (its sector ribbons go by them)")
+    frames(30)
+    local before, n0 = totalAxis(), #T()
+    local realRandom = love.math.random
+    love.math.random = function(a, b) if a == nil then return 0 end return realRandom(a, b) end
+    campaign._flankAttacks(player, player.coopMission, 100)
+    love.math.random = realRandom
+    local edge = true
+    for i = n0 + 1, #T() do if T()[i].faction ~= "axis" or (T()[i].y > 60 and T()[i].y < 660) then edge = false end end
+    check(totalAxis() - before >= 2 and totalAxis() - before <= 4 and edge, ("a flank attack: %d Germans from the top or the bottom"):format(totalAxis() - before))
+    sent = {}
+    win()
+    check(menuPage == 4 and M.ops.ahead(player) == 9 and sentOf("front")[1].kind == "first", "won on the first try: 9 days ahead, Ann told it was a first try")
+    menu_backButton()
+    mnbCoop.registerMenuButtons()
+
+    -- HOLD: the way out
+    menuPage = lobby.getHubPage()
+    lobby.sector, lobby.diffPick = M.ops.current(player), 2
+    check(lobby.holdShown(player), "the map offers HOLD")
+    roster("relief")
+    coopHoldButton()
+    check(lobby.room and lobby.room.op.hold and menuPage == lobby.getRoomPage(), "HOLD: the ready room, for a Hold")
+    lobby.updateRoom()
+    check(campaign.share() == 6, "everyone brings all six")
+    net.seats[2].ready = true
+    sent = {}
+    coopRoomStartButton()
+    check(player.gameState == 0 and player.coopMission.hold and SQ() == 12 and #mine(1) == 6 and #mine(2) == 6, "a Hold: six each, no grunts (" .. SQ() .. ")")
+    check(campaign.germansLeft() == 0, "an empty field at the start")
+    local tent, trench = false, 0
+    for _, b in ipairs(player.buildings) do if b.name == "tent" and b.x == campaign.HOLD_X then tent = true end end
+    for _, d in ipairs(player.deco) do if d.name == "trench" then trench = trench + 1 end end
+    check(tent and trench >= 2, "the camp: the HQ tent in the middle, the trench on the right")
+    local inCamp = true
+    for i = 1, SQ() do if math.abs(T()[i].x - campaign.HOLD_X) > 300 then inCamp = false end end
+    check(inCamp, "everyone in the camp")
+    local clock, ahead = love.timer.getTime, 0
+    love.timer.getTime = function() return clock() + ahead end
+    local function pass(seconds) for _ = 1, seconds * 2 do ahead = ahead + 0.5 frames(1) end end
+    for i = 1, SQ() do T()[i].maxHealth, T()[i].health = 4000, 4000 end
+    for w = 1, 3 do
+        pass(w == 1 and 16 or 1)
+        local m = player.coopMission
+        check(m and m.wave == w and campaign.germansLeft() > 0, ("wave %d of 3: %d Germans"):format(w, campaign.germansLeft()))
+        for _, t in ipairs(T()) do if t.faction == "axis" then t.health, t.dead = 0, 1 end end
+        for _, v in ipairs(player.deployedVehicles) do if v.faction == "axis" then v.health = 0 end end
+        check(menuPage ~= 4, "not won before the last wave is beaten")
+    end
+    pass(4)
+    love.timer.getTime = clock
+    check(menuPage == 4, "the last wave beaten: the Hold is won (page " .. tostring(menuPage) .. ")")
+    check(not M.ops.encircled(player) and player.coopGrace == 5 and M.ops.ahead(player) == 9, "out of the pocket, the days kept")
+    check(sentOf("front")[1] and sentOf("front")[1].kind == "hold" and not sentOf("front")[1].own, "Ann hears it was a Hold (no win on her map), not hers: the relief")
+    check(M.ribbons.hasOn(player, 208), "the host's own Hold won: Pocket Survivor")
+    menu_backButton()
+    mnbCoop.registerMenuButtons()
+    check(player.coopMission == nil and menuPage == lobby.getHubPage(), "settled, back on the map")
+end
+
 -- ---------------------------------------------------------------- Ann is the game host: her campaign, on this machine
 local own = player
+warAt(own, #ops.SECTORS + 1) -- (our war won: a win in hers changes nothing on our map)
 local front = ops.progress(own)
 local ownRoster = {}
 for i = 1, 6 do
@@ -404,16 +552,18 @@ coopCampaignButton()
 coopDeployButton()
 check(lobby.room == nil, "the server host doesn't pick missions then")
 ask("deploy", 4, 2)
-check(not lobby.room and note():find("open", 1, true), "a sector she hasn't reached stays closed: " .. note())
-ask("deploy", 2, 5)
-check(not lobby.room and note():find("secured", 1, true), "and MASTER: " .. note())
+check(not lobby.room and note():find("First secure", 1, true), "a sector she hasn't reached stays closed: " .. note())
+ask("deploy", 2, 2)
+check(not lobby.room and note():find("only goes forward", 1, true), "nor one she has secured: " .. note())
+ask("deploy", 3, 5)
+check(not lobby.room and note():find("won the war", 1, true), "and MASTER: " .. note())
 annStarts(3, 2)
 check(campaign.guest and campaign.own == own and player ~= own, "played on her campaign, ours waits")
 check(zoneNbrTell() == 3 and player.rank == 5 and player.skill[1].id == 3 and hasRib(31), "her sector, rank, abilities and ribbons")
 check(player.bc[1].id == 5 and player.bc[2].id == 6 and player.bc[3].id == 7, "her conditions")
-check(#mine(1) == 3 and #mine(2) == 3 and mine(1)[1].coopUid == ownRoster[1] and mine(2)[1].name == "Ann lead3_1", "three soldiers each, from both rosters")
+check(#mine(1) == 4 and #mine(2) == 4 and mine(1)[1].coopUid == ownRoster[1] and mine(2)[1].name == "Ann lead3_1", "four soldiers each, from both rosters")
 local placed = true
-for i = 1, 6 do if T()[i].x > 1500 then placed = false end end
+for i = 1, SQ() do if T()[i].x > 1500 then placed = false end end
 check(placed, "everybody at the start")
 frames(60)
 local savedOwn = campaign.store.get("campaign")
@@ -436,8 +586,8 @@ lobby.resumeAt = nil
 lobby.updateRoom()
 check(net.resume and net.resume.sector == 3 and net.resume.resume, "her map offers the battle that is kept here")
 annStarts(3, 2)
-check(campaign.guest and #mine(1) == 3 and squad.ownerOf(mine(2)[1]) == 2 and T()[1].health <= 0, "carried on, the dead still dead")
-for i = 2, 6 do T()[i].health, T()[i].xp = 100, T()[i].xp + 6 end
+check(campaign.guest and #mine(1) == 4 and squad.ownerOf(mine(2)[1]) == 2 and T()[1].health <= 0, "carried on, the dead still dead")
+for i = 2, SQ() do T()[i].health, T()[i].xp = 100, T()[i].xp + 6 end
 player.skill[1].use = 2
 local xpBefore, ownXp = {}, own.experience
 for i = 1, 6 do xpBefore[i] = own.deployedTroops[i].xp end
@@ -459,7 +609,7 @@ check(front == ops.progress(own) and ops.securedCount(own) == 18, "our map is ou
 annStarts(3, 1)
 local lostField = player.buildings
 player.ribs, player.bcModReplacement = {}, 0
-for i = 1, 6 do T()[i].health = 0 end
+for i = 1, SQ() do T()[i].health = 0 end
 f = 0
 while menuPage ~= 5 and f < 3000 do frames(10) f = f + 10 end
 check(menuPage == 5 and sentOf("campaign")[1] and not sentOf("campaign")[1].won, "a lost one")

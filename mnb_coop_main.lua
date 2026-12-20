@@ -305,6 +305,7 @@ function love.update(dt, ...)
     local okm, errm = pcall(modSettingsSync.hostUpdate) -- host: my mod settings to the teammates
     if not okm then print("[mnb_coop] mod settings: " .. tostring(errm)) end
     pcall(lobby.updatePresence) -- where I am, for the others' lobby cards
+    pcall(lobby.updateJoin) -- the pre-join screen forgets a battle that is over
     local okw, errw = pcall(window.update)
     if not okw then print("[mnb_coop] window: " .. tostring(errw)) end
     if battle.viewing then
@@ -368,6 +369,9 @@ function menu_goButton(...)
         if not ok then print("[mnb_coop] squad: " .. tostring(err)) end
     end
     local r = { coopGo(...) }
+    if campaign.active and not campaign.resuming and type(player) == "table" and player.gameState == 0 then
+        pcall(campaign.ribbonStart) -- (Pocket Survivor's extra veterancy save)
+    end
     campaign.resuming = nil
     if type(player) == "table" and player.gameState == 0 then net.resetReady() end
     return unpack(r)
@@ -379,6 +383,38 @@ function affectBc(...)
     local r = { coopAffectBc(...) }
     if campaign.active and type(player) == "table" and player.gameType ~= 1 then pcall(ops.addMen, player) end
     return unpack(r)
+end
+
+-- The game clears its NPCs the moment a mission is won (clearNPCs, urb_engine.lua:6749), in the
+-- middle of its loop over the troops: soldiers who pulled out are NPCs then, and taking them out of
+-- their squad slots shifted everyone after them (the loop then read past the end of the list, and
+-- the slots no longer matched their players). They stay in their slots until the mission is settled.
+local coopClearNPCs = clearNPCs
+function clearNPCs(...)
+    local okh, kept = false, nil
+    if campaign.active then okh, kept = pcall(campaign.holdSlots) end
+    local r = { pcall(coopClearNPCs, ...) }
+    if okh and kept then pcall(campaign.releaseSlots, kept) end
+    if not r[1] then error(r[2], 0) end
+    return unpack(r, 2)
+end
+
+-- A new field filled with Germans (resetEnemies, urb_engine.lua:40436): a quarter more for each player
+-- past the first (campaign.startMen; joining and leaving later: campaign.updateFight).
+local coopResetEnemies = resetEnemies
+function resetEnemies(...)
+    -- a Hold starts on an empty field: its waves are the Germans (coop_campaign.lua, the Hold)
+    local p = campaign.active and campaign.profile
+    if type(p) == "table" and type(p.coopOp) == "table" and p.coopOp.hold and type(p.coopMission) == "table" then return end
+    local okm, add = false, 0
+    if campaign.active and type(player) == "table" and player.gameType ~= 1 then okm, add = pcall(campaign.startMen) end
+    add = okm and tonumber(add) or 0
+    if add <= 0 then return coopResetEnemies(...) end
+    player.bcModAxisTroopBonus = (tonumber(player.bcModAxisTroopBonus) or 0) + add
+    local r = { pcall(coopResetEnemies, ...) }
+    player.bcModAxisTroopBonus = player.bcModAxisTroopBonus - add
+    if not r[1] then error(r[2], 0) end
+    return unpack(r, 2)
 end
 
 -- Tutorial tips (the map's tip bubbles) stay out of co-op battles unless the coopTips option
@@ -553,6 +589,22 @@ function weaponFiring(idz, ...)
             print(string.format("[mnb_coop] gunner %s (%s) had a target id <= 0 among his targets; dropped",
                 tostring(t.name), tostring(t.faction)))
         end
+    end
+    -- The Original Six award gives every Allied shot +2 per Original Six man on the field (ogCount,
+    -- urb_engine.lua:9940, counted by numberOfOGs). With teammates that would be everyone's: up to
+    -- twelve men, +24. A soldier counts his own player's only, at most six, as alone
+    -- (plans/front-line.md topic 1).
+    if type(t) == "table" and t.faction == "allied" and campaign.active and net.playerCount() > 1 then
+        local owner = squad.ownerOf(t)
+        local n = 0
+        for _, o in ipairs(player.deployedTroops) do
+            if type(o) == "table" and o.faction == "allied" and type(o.awards) == "table" and squad.ownerOf(o) == owner then
+                for _, a in ipairs(o.awards) do
+                    if type(a) == "table" and a.name == "Original Six" then n = n + 1 break end
+                end
+            end
+        end
+        ogCount = math.min(6, n)
     end
     return coopWeaponFiring(idz, ...)
 end
@@ -758,6 +810,8 @@ function love.draw(...)
         pcall(squad.drawClientBox)
         local okv, errv = pcall(battle.drawOverlay)
         if not okv then print("[mnb_coop] watching overlay: " .. tostring(errv)) end
+        local okj, errj = pcall(lobby.drawJoin) -- the pre-join screen: no soldiers of mine in it yet
+        if not okj then print("[mnb_coop] pre-join: " .. tostring(errj)) end
     end
     local ok, err = pcall(hud.draw)
     if not ok then print("[mnb_coop] stats panel: " .. tostring(err)) end
@@ -772,6 +826,8 @@ local function onMousepressed(x, y, button, ...)
     if okc and usedc then return end -- (the test cheat panel, or placing an item)
     if battle.viewing then
         if battle.menuOpen then return end -- the teammate's Esc menu takes the click (on release)
+        local okj, usedj = pcall(lobby.joinPress, x, y)
+        if okj and usedj then return end -- (the pre-join screen's, on release)
         pcall(squad.clientMousepressed, x, y, button)
         return
     end
@@ -797,6 +853,9 @@ local function onMousereleased(x, y, button, ...)
             pcall(battle.menuClick, x, y)
             return
         end
+        local okj, usedj = pcall(lobby.joinClick, x, y)
+        if not okj then print("[mnb_coop] pre-join: " .. tostring(usedj)) end
+        if okj and usedj then return end
         local ok, err = pcall(squad.clientMousereleased, x, y, button)
         if not ok then print("[mnb_coop] order: " .. tostring(err)) end
         return

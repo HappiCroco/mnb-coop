@@ -1,7 +1,7 @@
 -- Own rosters: a whole co-op mission with three players, headless.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_campaign" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ribbons", "coop_campaign" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
@@ -39,40 +39,49 @@ check(#T() == 6 and T()[1].coopUid and T()[6].coopUid, "roster of 6, each with a
 local hostUid = {}
 for i = 1, 6 do hostUid[i] = T()[i].coopUid end
 
--- ---- trio: two teammates sent their rosters (top 3, by position)
+-- ---- trio (1.7.0: four each): two teammates sent their rosters (their top four, by position)
 net.role, net.mySeat = "host", 1
 net.seats = { { name = "Host", steamId = "111" }, { name = "Ann", steamId = "222" }, { name = "Bob", steamId = "333" } }
 local function friendSoldier(name, uid, xp)
   return { name = name, coopUid = uid, xp = xp, health = 100, maxHealth = 100, dead = 0, faction = "axis", playerControlled = 0,
            weapon = { tag = "m1" }, perks = { 3 }, awards = {}, id = 1001, evil = function() end }
 end
-check(campaign.onClientMessage(2, { t = "roster", soldiers = {
-  { pos = 1, soldier = friendSoldier("Ann1", "A1", 50) }, { pos = 3, soldier = friendSoldier("Ann3", "A3", 40) },
-  { pos = 5, soldier = friendSoldier("Ann5", "A5", 30) } } }), "roster understood")
+local function annRoster()
+  return { t = "roster", soldiers = {
+    { pos = 1, soldier = friendSoldier("Ann1", "A1", 50) }, { pos = 3, soldier = friendSoldier("Ann3", "A3", 40) },
+    { pos = 5, soldier = friendSoldier("Ann5", "A5", 30) }, { pos = 2, soldier = friendSoldier("Ann2", "A2", 20) } } }
+end
+check(campaign.onClientMessage(2, annRoster()), "roster understood")
 campaign.onClientMessage(3, { t = "roster", soldiers = {
   { pos = 3, soldier = friendSoldier("Bob3", "B3", 20) }, { pos = 1, soldier = friendSoldier("Bob1", "B1", 10) } } })
 
 campaign.arrangeSquad()
 local seatsOf = {}
-for i = 1, 6 do seatsOf[i] = T()[i].coopSeat end
-check(table.concat(seatsOf, ",") == "1,1,2,2,3,3", "trio: 2 each in seat order (" .. table.concat(seatsOf, ",") .. ")")
-check(T()[1].coopUid == hostUid[1] and T()[2].coopUid == hostUid[3], "host brings roster cards 1 and 3 (top row)")
-check(T()[3].name == "Ann1" and T()[4].name == "Ann3", "Ann brings her top two")
-check(T()[5].name == "Bob1" and T()[6].name == "Bob3", "Bob's sorted by position: card 1 before card 3")
-check(T()[3].faction == "allied" and T()[3].playerControlled == 1 and T()[3].evil == nil, "teammate soldiers sanitized")
-check(T()[3].id ~= 1001 or T()[5].id ~= 1001, "duplicate ids re-rolled")
-check(player.coopHome[2] and player.coopHome[4] and player.coopHome[5] and player.coopHome[6], "host's cards 2, 4, 5, 6 stay home")
+for i = 1, 12 do seatsOf[i] = T()[i].coopSeat end
+check(table.concat(seatsOf, ",") == "1,1,1,1,2,2,2,2,3,3,3,3" and player.coopSquadTarget == 12, "trio: four each in seat order, 12 in all (" .. table.concat(seatsOf, ",") .. ")")
+check(T()[1].coopUid == hostUid[1] and T()[2].coopUid == hostUid[3] and T()[3].coopUid == hostUid[5] and T()[4].coopUid == hostUid[2],
+  "host brings roster cards 1, 3, 5 (the top row), then 2")
+check(T()[5].name == "Ann1" and T()[6].name == "Ann3" and T()[7].name == "Ann5" and T()[8].name == "Ann2", "Ann brings her top four")
+check(T()[9].name == "Bob1" and T()[10].name == "Bob3" and T()[11].coopNew == 1 and T()[12].coopNew == 1,
+  "Bob's sorted by position: card 1 before card 3; recruits make up his four")
+check(T()[5].faction == "allied" and T()[5].playerControlled == 1 and T()[5].evil == nil, "teammate soldiers sanitized")
+check(T()[5].id ~= 1001 or T()[9].id ~= 1001, "duplicate ids re-rolled")
+check(player.coopHome[4] and player.coopHome[6] and not player.coopHome[2], "host's cards 4 and 6 stay home")
+do
+  local grunts = 0
+  for _, t in ipairs(T()) do if t.coopGrunt == 1 then grunts = grunts + 1 end end
+  check(grunts == 0 and player.coopMission.menFor == 3, "no grunts with teammates; the Germans are sized for three")
+end
 campaign.retag()
-check(T()[4].coopSeat == 2, "retag keeps seats during the mission")
+check(T()[6].coopSeat == 2, "retag keeps seats during the mission")
 
 -- ---- the battle: host soldiers +10 XP, Ann1 killed, Bob3 killed and replaced on the field
-T()[1].xp = T()[1].xp + 10
-T()[2].xp = T()[2].xp + 10
-T()[3].health, T()[3].dead = 0, 1
-T()[6] = {} createAlliedSoldier(T()[6]) -- the game's replacement, no coop tags
-T()[7] = { faction = "axis", playerControlled = 0 } -- an enemy left in the list
+for i = 1, 4 do T()[i].xp = T()[i].xp + 10 end
+T()[5].health, T()[5].dead = 0, 1
+T()[10] = {} createAlliedSoldier(T()[10]) -- the game's replacement, no coop tags
+T()[13] = { faction = "axis", playerControlled = 0 } -- an enemy left in the list
 campaign.retag()
-check(T()[6].coopSeat == 3, "replacement in Bob's slot is Bob's")
+check(T()[10].coopSeat == 3, "replacement in Bob's slot is Bob's")
 
 -- ---- settle: host roster back in order, home soldiers +5 (half of 10), results to teammates
 local sent = {}
@@ -83,7 +92,7 @@ check(T()[1].coopUid == hostUid[1] and T()[3].coopUid == hostUid[3] and T()[2].c
 check(T()[1].xp == 10 and T()[4].xp == homeXpBefore + 5, "fielded +10, home +5 (half the average)")
 check(T()[1].coopSeat == nil and player.coopMission == nil, "battle tags and mission cleared")
 check(T()[7] and T()[7].faction == "axis", "non-squad entries kept after the roster")
-check(sent[2] and #sent[2].soldiers == 2 and sent[3] and #sent[3].soldiers == 2, "results sent to Ann and Bob")
+check(sent[2] and #sent[2].soldiers == 4 and sent[3] and #sent[3].soldiers == 4, "results sent to Ann and Bob")
 local annDead
 for _, e in ipairs(sent[2].soldiers) do if e.soldier.coopUid == "A1" then annDead = e end end
 check(annDead and annDead.pos == 1 and annDead.soldier.dead == 1, "Ann's card 1 comes back killed")
@@ -101,31 +110,70 @@ campaign.settleMission()
 check(#T() == 7, "settling twice changes nothing")
 
 -- ---- a player leaves mid-mission: their soldiers walk off the map; a newcomer comes in
+local spawned = {}
+spawnAxisTroops = function(x, y, spec)
+  spawned[#spawned + 1] = { x = x, y = y }
+  T()[#T() + 1] = { faction = "axis", tag = "axis", npc = 1, playerControlled = 0, health = 100, dead = 0, x = x, y = y }
+end
+local seen = {} -- Germans who have somebody in sight
+enemyDetected = function(t) return seen[t] and 1 or 0 end
 campaign.arrangeSquad()
-player.gameState = 0
-T()[5].y, T()[6].y = 100, 600
-local bob5 = T()[5]
+player.gameState, player.landed = 0, 1
+for i = 1, 12 do T()[i].x = 1000 end -- (out in the field: not back past the start line)
+-- ten Germans on the field: two of them in a fight
+local germans = {}
+for k = 1, 10 do
+  germans[k] = { faction = "axis", tag = "axis", npc = 1, playerControlled = 0, health = 100, dead = 0, x = 2000 + k * 100, y = k % 2 == 0 and 100 or 600 }
+  T()[#T() + 1] = germans[k]
+end
+seen[germans[10]], seen[germans[9]] = true, true
+check(campaign.menShare(player) == 8, "a player's share of Germans: a quarter of the field's 30 (rounded)")
+T()[9].y, T()[10].y = 100, 600
+local bob9 = T()[9]
 net.seats[3] = nil
 campaign.onSeatLeft(3)
-check(T()[5].coopLeaving == 1 and T()[5].coopNpc == 1, "Bob's soldiers pull out")
+check(T()[9].coopLeaving == 1 and T()[9].coopNpc == 1, "Bob's soldiers pull out")
 campaign.updateLeavers()
-check(T()[5].targety < 0 and T()[6].targety > 720, "each heads for the nearest edge (top / bottom)")
+check(T()[9].targety < 0 and T()[10].targety > 720, "each heads for the nearest edge (top / bottom)")
+do
+  local chasing, fighting = 0, false
+  for _, g in ipairs(germans) do if g.coopChase then chasing = chasing + 1 end end
+  fighting = germans[10].coopChase or germans[9].coopChase
+  check(player.coopMission.menFor == 2 and chasing == 8 and not fighting, "his share of the Germans leaves with him: eight not in a fight")
+  campaign.updateLeavers()
+  check(germans[8].targety == -200 and germans[7].targety == 920 and germans[8].retreating >= 2, "off the nearest edge")
+  germans[8].y = -100
+  germans[7].health, germans[7].dead = 0, 1
+  campaign.updateLeavers()
+  local stillThere, body = false, false
+  for _, t in ipairs(T()) do stillThere = stillThere or t == germans[8] body = body or t == germans[7] end
+  check(not stillThere and body and not germans[7].coopChase, "off the map: gone (one shot on the way stays where he fell)")
+end
 campaign.retag()
-check(T()[5].coopSeat == 3 and T()[5].coopSquad == nil, "retag leaves the leavers alone")
-T()[5].y = -100 -- walked off the top
+check(T()[9].coopSeat == 3 and T()[9].coopSquad == nil, "retag leaves the leavers alone")
+T()[9].y = -100 -- walked off the top
 campaign.updateLeavers()
-check(T()[5].coopGone == 1 and T()[5].x == -9999 and T()[5].playerControlled == 0, "off the map: taken off")
-check(T()[6].coopLeaving == 1, "the other is still walking")
--- Cid joins during the mission and sends his roster: in from the left as reinforcements
+check(T()[9].coopGone == 1 and T()[9].x == -9999 and T()[9].playerControlled == 0, "off the map: taken off")
+check(T()[10].coopLeaving == 1, "the others are still walking")
+-- Cid joins during the mission: his roster alone brings nobody; DEPLOY on the pre-join screen does
 net.seats[3] = { name = "Cid", steamId = "444" }
 campaign.onClientMessage(3, { t = "roster", soldiers = {
   { pos = 1, soldier = friendSoldier("Cid1", "C1", 5) }, { pos = 3, soldier = friendSoldier("Cid3", "C3", 5) } } })
-check(T()[5].name == "Cid1" and T()[5].x == 50 and T()[5].coopSeat == 3, "Cid's first soldier takes the free slot, from the left edge")
-check(T()[6].coopLeaving == 1, "the slot of a soldier still walking out isn't taken yet")
-check(T()[#T()] == bob5, "the parked leaver moved out of the squad slots")
-T()[6].y = 900
+check(T()[9] == bob9, "his roster alone brings nobody in")
+check(campaign.onClientMessage(3, { t = "joinFight", n = 4 }), "DEPLOY understood")
+check(T()[9] == bob9 and campaign.friendRosters[3].deploy, "no room for his two yet (one slot free, the squad full): he waits")
+for i = 10, 12 do T()[i].y = 900 end
+spawned = {}
 campaign.updateLeavers()
-check(T()[6].name == "Cid3" and T()[6].coopSeat == 3, "once Bob's second is off the map, Cid's second comes in")
+check(T()[9].name == "Cid1" and T()[10].name == "Cid3" and T()[9].coopSeat == 3 and T()[10].coopPos == 3, "once Bob's are off the map, Cid's two come in")
+check((T()[9].y == -40 or T()[9].y == 760) and T()[9].targety > 0 and T()[9].targety < 720 and T()[9].x >= 360,
+  "near the front, from the top or the bottom edge")
+do
+  local parked = false
+  for i = 13, #T() do parked = parked or T()[i] == bob9 end
+  check(parked, "the parked leaver moved out of the squad slots")
+end
+check(#spawned == 8 and player.coopMission.menFor == 3, "eight more Germans come in with him, ahead of the front")
 sent = {}
 player.gameState = 1
 campaign.settleMission()
@@ -135,43 +183,160 @@ for _, t in ipairs(T()) do if t.coopNpc == 1 then leftovers = leftovers + 1 end 
 check(leftovers == 0, "Bob's soldiers are gone after the mission")
 check(#T() >= 6 and T()[1].coopUid == hostUid[1], "host roster fine after a leaver")
 
+-- ---- alone: four and two grunts; a teammate comes in, the grunts pull out; alone again, they come back
+do
+  local all = {}
+  net.sendTo = function(seat, msg) all[#all + 1] = { seat = seat, msg = msg } sent[seat] = msg end
+  net.seats = { { name = "Host", steamId = "111" } }
+  campaign.friendRosters[2], campaign.friendRosters[3] = nil, nil
+  campaign.arrangeSquad()
+  player.gameState, player.landed = 0, 1
+  check(player.coopSquadTarget == 6 and T()[5].coopGrunt == 1 and T()[6].coopGrunt == 1 and T()[5].coopPos == nil and T()[5].coopSeat == 1,
+    "alone: four of the roster and two grunts")
+  check(T()[5].health == 100 and #T()[5].perks == 0 and T()[5].maxSave == 0, "a grunt: 100 health, no perks, no veterancy saves")
+  check(player.coopHome[4] and player.coopHome[6] and player.coopMission.menFor == 1, "cards 4 and 6 at home; the Germans sized for one")
+  player.cimetery = {}
+  T()[5].health, T()[5].dead = 0, 1
+  player.cimetery[1] = T()[5] -- (the game buries him)
+  campaign.watchCasualties()
+  check(#player.cimetery == 0, "a fallen grunt is off the memorial")
+  net.seats[2] = { name = "Ann", steamId = "222" }
+  campaign.onClientMessage(2, annRoster())
+  spawned = {}
+  campaign.onClientMessage(2, { t = "joinFight", n = 3 })
+  check(player.coopSquadTarget == 9 and T()[7].coopSeat == 2 and T()[9].coopSeat == 2 and T()[9].name == "Ann5",
+    "Ann comes in with the three she picked: the squad grows to 9")
+  campaign.updateLeavers()
+  check(T()[6].coopLeaving == 1 and T()[5].coopLeaving == nil, "the grunt still standing pulls out")
+  check(player.coopMission.menFor == 2 and #spawned == 8, "eight more Germans for her")
+  T()[6].y = 900
+  campaign.updateLeavers()
+  net.seats[2] = nil
+  campaign.onSeatLeft(2)
+  campaign.updateLeavers()
+  local back = {}
+  for i = 1, player.coopSquadTarget do if T()[i].coopGrunt == 1 and T()[i].coopNpc ~= 1 and T()[i].health > 0 then back[#back + 1] = T()[i] end end
+  check(#back == 2 and back[1].x >= 360 and (back[1].y == -40 or back[1].y == 760) and back[1].coopSeat == 1,
+    "alone again: two grunts come back near the front, from the top or the bottom edge")
+  check(player.coopMission.menFor == 1, "and her Germans leave with her")
+  -- ---- settled: the grunts are gone, nobody's
+  all = {}
+  player.gameState = 1
+  campaign.settleMission()
+  local grunts = 0
+  for _, t in ipairs(T()) do if t.coopGrunt == 1 then grunts = grunts + 1 end end
+  check(grunts == 0 and T()[5].coopUid == hostUid[5] and T()[6].coopUid == hostUid[6], "after the mission: no grunts, the roster as it was")
+
+  -- ---- a player pulls back alone: home with what he earned, no day lost, and he watches the rest
+  local clock, at = love.timer.getTime, 1000
+  love.timer.getTime = function() return at end
+  net.seats[2] = { name = "Ann", steamId = "222" }
+  campaign.onClientMessage(2, annRoster())
+  campaign.arrangeSquad()
+  player.gameState = 0
+  check(player.coopSquadTarget == 8, "a duo: eight")
+  for i = 1, 8 do T()[i].x = 1000 end
+  campaign.updateFight()
+  for i = 5, 8 do T()[i].x = 200 end
+  T()[5].xp = 77
+  campaign.updateFight()
+  at = 1000.5
+  campaign.updateFight()
+  check(T()[5].coopLeaving == nil, "not after half a second")
+  at = 1001.5
+  all = {}
+  campaign.updateFight()
+  check(T()[5].coopLeaving == 1 and T()[5].coopExitX == -200 and T()[8].coopNpc == 1, "after a second behind the start line: her soldiers leave by the left edge")
+  local res, back2
+  for _, s in ipairs(all) do if s.msg.t == "results" then res = s.msg elseif s.msg.t == "pulledBack" then back2 = true end end
+  check(res and #res.soldiers == 4 and res.soldiers[1].soldier.xp == 77 and back2, "she gets her soldiers' results at once")
+  check(player.coopMission.retreated["222"] and player.coopMission.menFor == 1, "her Germans go with her")
+  do
+    local g = 0
+    for i = 1, player.coopSquadTarget do if T()[i].coopGrunt == 1 and T()[i].coopNpc ~= 1 and T()[i].coopSeat == 1 then g = g + 1 end end
+    check(g == 2, "the host, left alone in a battle that started with two, gets his two grunts")
+  end
+  all = {}
+  campaign.onClientMessage(2, { t = "joinFight", n = 4 })
+  check(all[1] and all[1].msg.t == "joinNo" and all[1].msg.why:find("pulled back"), "she can't come back into this battle")
+  -- everyone back: the game's own retreat, not ours
+  campaign.settleMission()
+  campaign.onClientMessage(2, annRoster())
+  campaign.arrangeSquad()
+  player.gameState = 0
+  for i = 1, 8 do T()[i].x = 1000 end
+  campaign.updateFight()
+  for i = 1, 8 do T()[i].x = 200 end
+  at = 1003
+  campaign.updateFight()
+  at = 1005
+  campaign.updateFight()
+  check(T()[1].coopLeaving == nil and T()[5].coopLeaving == nil, "everyone back together: nobody pulls back alone")
+  -- the host alone: his four come home from the battle with what they earned
+  for i = 5, 8 do T()[i].x = 1000 end
+  T()[1].xp = 55
+  local uid1 = T()[1].coopUid
+  at = 1006
+  campaign.updateFight()
+  at = 1008
+  campaign.updateFight()
+  check(T()[1].coopLeaving == 1 and player.coopMission.backHome and player.coopMission.backHome[1], "the host pulls back alone")
+  player.gameState = 1
+  campaign.settleMission()
+  check(T()[1].coopUid == uid1 and T()[1].xp == 55 and T()[1].coopNpc == nil, "his soldier is home with his XP")
+  love.timer.getTime = clock
+  net.seats = { { name = "Host", steamId = "111" }, { name = "Ann", steamId = "222" }, { name = "Bob", steamId = "333" } }
+end
+
 -- ---- Squad screen: right-drag card 1 onto card 4 swaps them
 menuPage = 3
 local u1, u4 = T()[1].coopUid, T()[4].coopUid
 check(campaign.squadPress(60, 200, 2), "press on card 1")
 check(campaign.squadRelease(290, 450, 2), "drop on card 4")
 check(T()[1].coopUid == u4 and T()[4].coopUid == u1, "cards 1 and 4 swapped")
-check(campaign.isGoing(1, 2) and campaign.isGoing(3, 2) and campaign.isGoing(5, 2) and not campaign.isGoing(2, 2), "duo: top row goes")
-check(campaign.isGoing(1, 3) and campaign.isGoing(3, 3) and not campaign.isGoing(5, 3), "trio: first two of the top row go")
+check(campaign.isGoing(1) and campaign.isGoing(3) and campaign.isGoing(5) and campaign.isGoing(2) and not campaign.isGoing(4)
+  and not campaign.isGoing(6), "four go, whoever plays: the top row and card 2")
 
 -- ---- who goes, picked in the ready room: two cards trade places
 check(campaign.swapCards(1, 2) and T()[2].coopUid == u4 and campaign.swapCards(1, 2), "two cards trade places")
 
--- ---- level cap by difficulty
+-- ---- what a battle pays (1.7.0): by difficulty, and by where it is against the soldier's own war; no caps
 local ops = require("includes/mods/mnb_coop/coop_operations")
 floatyText = function() end
 local wrapped = campaign.wrapGiveXp(function(s, n) s.xp = (s.xp or 0) + n end)
 player.gameType, player.gameState = 0, 0
 local s = T()[1]
-player.coopOp = { sector = 1, diff = 1 }
-player.coopMission, s.xp = { cap = ops.diff(1).cap }, 5
-wrapped(s, 50)
-check(s.xp > 19 and s.xp < 20, "EASY: stops just under level 3 (" .. s.xp .. ")")
+local function rate(diff, sector, xp)
+  player.coopOp, player.coopMission, s.xp = { sector = sector or 1, diff = diff }, {}, 0
+  wrapped(s, xp or 100)
+  return s.xp
+end
+check(rate(1) == 50 and rate(2) == 100 and rate(3) == 150 and rate(4) == 200 and rate(5) == 200,
+  "EASY x0.5, NORMAL x1, HARD x1.5, BRUTAL and MASTER x2")
+player.coopOp, player.coopMission, s.xp = { sector = 1, diff = 2 }, {}, 200
 wrapped(s, 10)
-check(s.xp < 20 and s.coopCapNoted == 1, "at the cap nothing more, the soldier is told once")
-s.xp = 60
+check(s.xp == 210, "no level cap: a level 11 veteran still earns")
+do
+  local realCoop = mnbCoop
+  mnbCoop = { squad = { ownerOf = function() return 2 end } }
+  campaign.friendRosters[2] = { at = 1 } -- Ann's own war is on Omaha (Normandy)
+  check(rate(2, 10) == 150, "two areas ahead of her own war (the West Wall): +50%")
+  check(rate(4, 10) == 300, "and on BRUTAL: x3")
+  campaign.friendRosters[2] = { at = 10 } -- her war at Aachen, the battle back in Normandy
+  check(rate(2, 3) == 75, "behind her own war: -25%")
+  campaign.friendRosters[2] = { at = 3 }
+  check(rate(2, 4) == 100, "the same area: no change")
+  campaign.friendRosters[2], mnbCoop = nil, realCoop
+end
+player.coopOp, player.coopMission, s.xp = { sector = 1, diff = 1 }, {}, 0
+campaign.plainXp = true
 wrapped(s, 10)
-check(s.xp == 60, "a veteran above it earns nothing and loses nothing")
-player.coopMission, s.xp = { cap = ops.diff(2).cap }, 0
-wrapped(s, 100)
-check(s.xp > 49 and s.xp < 50, "NORMAL: stops under level 6")
-player.coopMission, s.xp = { cap = ops.diff(4).cap }, 0
-wrapped(s, 100)
-check(s.xp == 100, "BRUTAL: no cap")
+campaign.plainXp = false
+check(s.xp == 10, "XP not earned in the battle (the home soldiers' half) is paid as it is")
 player.coopMission, player.coopOp = nil, nil
 player.gameType, s.xp = 1, 0
 wrapped(s, 50)
-check(s.xp == 50, "Classic is not capped")
+check(s.xp == 50, "Classic is untouched")
 player.gameType, player.gameState = 0, 1
 
 -- ---- assist XP: a hit gives the other players' soldiers nearby a tenth of its worth
@@ -202,12 +367,11 @@ do
   check(shoot(f.vet) == "done" and got(f, "vet") == 2, "the shooter keeps all of his")
   check(got(f, "new") == 1 and got(f, "new2") == 0.5, "Ann's men get a tenth, by their own level")
   check(got(f, "far") == 0 and got(f, "down") == 0 and got(f, "npc") == 0 and got(f, "vet2") == 0, "not the far, the downed, the allies, or his own squad")
-  f = field(2)
+  f = field(11)
+  player.coopOp = { sector = 1, diff = 1 } -- EASY
   shoot(f.vet)
-  check(got(f, "vet") == 0 and got(f, "new") == 1, "a veteran over the cap earns nothing, Ann's men still do")
-  f.new2.xp = 19.99
-  shoot(f.vet)
-  check(f.new2.xp == 19.99, "the cap holds for assists")
+  check(got(f, "vet") == 1 and got(f, "new") == 0.5, "on EASY both the hit and the assist pay half")
+  player.coopOp = nil
   f = field(11)
   shoot(f.new)
   check(got(f, "vet") == 0.2 and got(f, "new") == 10 and got(f, "new2") == 0, "it works both ways")
@@ -342,7 +506,7 @@ check(after[1].coopUid == before[1].coopUid and after[1].xp == before[1].xp + 8,
 check(after[3].coopUid ~= before[3].coopUid and after[3].xp == 0, "card 3 fell: a recruit takes the place")
 check(cim >= 1, "the fallen soldier is on the memorial")
 check(after[2].xp == before[2].xp + 4 and after[6].xp == before[6].xp + 4, "home soldiers +4 (half of 8)")
-check(#toHost >= 1 and toHost[#toHost].t == "roster" and #toHost[#toHost].soldiers == 3, "updated top 3 sent to the host")
+check(#toHost >= 1 and toHost[#toHost].t == "roster" and #toHost[#toHost].soldiers == 6, "the updated roster sent to the host, all six in order")
 
 -- ---- a soldier dies in the battle: gone at once, whatever happens to the battle after it
 local function look()
@@ -409,18 +573,68 @@ ahead = 6
 campaign.watchRoster()
 check(#toHost == 2 and toHost[2].soldiers[1].soldier.coopUid == player.deployedTroops[1].coopUid, "a new squad: the host gets that one too")
 love.timer.getTime = clock
--- a win with the host counts here
+-- a win with the host, as it counts on this player's own map (1.7.0: forward only)
 campaign.onFront({ sector = 10, diff = 3 })
-check(ops.progress(player).w[10] == 1 and ops.progress(player).b[10] == 3 and ops.open(player, 10) and not ops.open(player, 9),
-  "carried to Aachen: that win is on their own map, the sectors before it still closed")
+check(ops.progress(player).w[10] == 0 and ops.progress(player).w[1] == 0 and not ops.landed(player),
+  "not landed on Omaha yet: a win in Aachen counts for nothing")
+campaign.onFront({ sector = 1, diff = 2 })
+check(ops.secured(player, 1) and ops.landed(player) and player.coopOriginalsDue == 1, "Omaha won: landed")
+campaign.awardOriginals(player)
+local ogs = 0
+for pos = 1, 6 do
+  for _, a in ipairs(campaign.cardSoldier(player, pos).awards or {}) do if a.name == "Original Six" then ogs = ogs + 1 end end
+end
+check(ogs == 6 and player.coopOriginalsDue == nil, "the Original Six award for all six on the roster")
+campaign.onFront({ sector = 10, diff = 3 })
+check(ops.progress(player).w[2] == 1 and ops.progress(player).w[10] == 0 and ops.current(player) == 3,
+  "a win in a teammate's Aachen, ahead of this war: one win in his own sector (Aure), no skipping")
+campaign.onFront({ sector = 2, diff = 3 })
+check(ops.progress(player).w[3] == 0, "a win behind his war counts for nothing")
+campaign.onFront({ sector = 3, diff = 4 })
+check(ops.progress(player).w[3] == 1 and ops.progress(player).b[3] == 4, "a win in his own sector counts")
+-- the co-op campaign's ribbons (1.7.0, topic 8), on the teammate's own save
+do
+  local R = require("includes/mods/mnb_coop/coop_ribbons")
+  local pts = tonumber(player.coopStats and player.coopStats.diffPoints) or 0
+  check(pts == 3 + 2 + 3 + 3 + 4, "every mission won counts its difficulty's points, wherever it was (" .. pts .. ")")
+  local w3 = ops.progress(player).w[3]
+  campaign.onFront({ sector = 3, diff = 3, won = true, kind = "hold" })
+  check(R.hasOn(player, 209) and ops.progress(player).w[3] == w3, "a teammate's Hold won: the Relief Column, and no win on his map")
+  campaign.onFront({ sector = 3, diff = 3, won = true, kind = "hold", own = true })
+  player.coopStats.diffPoints = 33
+  campaign.onFront({ sector = 7, diff = 1, won = false })
+  check(not R.hasOn(player, 204), "a loss: no points")
+  local a0 = ops.ahead(player)
+  player.coopAhead = 9
+  campaign.onFront({ sector = 3, diff = 1, won = true, kind = "first" })
+  check(R.hasOn(player, 204) and not R.hasOn(player, 205), "34 points: Front Line Service, the first tier")
+  check(ops.ahead(player) == 10 and R.hasOn(player, 210), "10 days ahead: Ten Days Ahead")
+  check(math.abs(R.xpBonus(player.ribs) - 0.05) < 1e-9, "its +5% XP")
+  player.coopStats.diffPoints = 140
+  R.missionWon(player, 1)
+  check(R.hasOn(player, 205) and R.hasOn(player, 206) and R.hasOn(player, 207) and math.abs(R.xpBonus(player.ribs) - 0.20) < 1e-9,
+    "every tier reached at once; the best tier's XP and Ten Days Ahead's on top: +20%")
+  toHost = {}
+  campaign.sendRoster()
+  check(#toHost[1].ribs >= 6, "the roster carries his co-op ribbons to the host (their bonuses)")
+  player.coopAhead = a0
+  -- (tidy up for what follows: this war's sector 3 has the extra win now)
+  ops.progress(player).w[3] = w3 + 1
+end
+check(ops.playable(player, 3) and not ops.playable(player, 2) and not ops.playable(player, 4), "only the sector the war is at can be picked")
 campaign.onFront({ sector = 99 })
 check(#campaign.unfinished() == 1 and campaign.closedFor(5) and not campaign.closedFor(4), "MASTER is closed, BRUTAL isn't")
 toHost = {}
 campaign.sendRoster()
-check(toHost[1].finished == false, "the host hears the map isn't secured")
+check(toHost[1].finished == false and toHost[1].landed == true and toHost[1].at == 3, "the host hears: war not won, landed, at the Hedgerows")
 for i, sec in ipairs(ops.SECTORS) do for _ = 1, sec.need do ops.record(player, i, 1) end end
 campaign.sendRoster()
 check(toHost[2].finished == true and not campaign.closedFor(5), "all 18 secured: the host hears it, MASTER is open here")
+check(not ops.playable(player, 18) and ops.whyNot(player, 18):find("war is won"), "the war won: nothing to pick until a new war")
+check(campaign.restart("war") and ops.war(player) == 2 and ops.landed(player) and ops.wonWar(player) and ops.current(player) == 1,
+  "a new war after the war won: War 2, still landed, MASTER still open")
+check(ops.toughness(player, 2) == 1 and ops.toughness(player, 5) == 4, "new game plus: NORMAL a step tougher, MASTER at the game's top")
+check(campaign.restart("war") and ops.war(player) == 2, "starting over half way: still War 2")
 campaign.exit()
 
 -- ---- a memorial from before 1.6 has stones without a place, which stopped the game on mouse-over
@@ -451,6 +665,52 @@ do
   check(p.skill[1].timer == 1800 and not ops.reroll(p, 1), "its uses gone: it has to recover")
   p.skill = {}
   check(ops.rerollState(p, 1) == nil and not ops.reroll(p, 1), "nothing without the ability")
+end
+
+-- ---- days ahead and the pocket (1.7.0, plans/front-line.md topics 5-7)
+do
+  local p = { gainz = 1 }
+  ops.addResult(p, "first") ops.addResult(p, "first") ops.addResult(p, "retry")
+  check(ops.ahead(p) == 2, "a first-try win +1, a win after a retry 0")
+  ops.addResult(p, "lost")
+  check(ops.ahead(p) == 1, "a loss -1")
+  ops.addResult(p, "lost") ops.addResult(p, "lost")
+  check(ops.ahead(p) == 0, "never below 0")
+  local closed
+  for _ = 1, 8 do closed = ops.addResult(p, "first") end
+  check(ops.ahead(p) == 8 and ops.encircled(p) and closed, "8 days ahead: encircled, the moment it closes is told")
+  for _ = 1, 5 do ops.addResult(p, "first") end
+  check(ops.ahead(p) == 10, "at most 10")
+  ops.addResult(p, "lost") ops.addResult(p, "lost") ops.addResult(p, "lost")
+  check(ops.encircled(p) and ops.ahead(p) == 7, "below 8 again: still encircled (its own state)")
+  ops.breakOut(p)
+  check(not ops.encircled(p) and ops.ahead(p) == 7 and p.coopGrace == 5, "a Hold won: out, the days kept, 5 first-try wins of grace")
+  for _ = 1, 4 do ops.addResult(p, "first") end
+  check(not ops.encircled(p) and ops.ahead(p) == 10, "it can't close again before the fifth")
+  check(ops.addResult(p, "first") and ops.encircled(p), "the fifth closes it again")
+  check(math.abs(ops.flankChance(8) - 1 / 3) < 0.01 and math.abs(ops.flankChance(10) - 0.5) < 0.01, "flank attacks: 1 in 3 at 8 days, half at 10")
+  -- encircled: no condition that brings friendlies overland
+  local q = { gainz = 30, coopEncircled = 1, coopBc = { { 7, 2, 3 }, { 15, 32, 4 }, { 5, 6, 60 }, { 68, 9, 11 }, { 12, 13, 14 } } }
+  local bad = false
+  for d = 1, 5 do for _, id in ipairs(ops.conditions(q, 5, d)) do if ops.OVERLAND[id] then bad = true end end end
+  check(not bad and table.concat(q.coopBc[5], ",") == "12,13,14", "encircled: Stray Cat, Replacements & co. rolled again; the others kept")
+  -- the game's days: gainz - dayz is the count, for its sector ribbons
+  local r = { gainz = 1, coopFront = ops.cleanProgress({ w = { 1, 1, 1 } }), coopAhead = 6 }
+  player = r
+  ops.prepare(r, 4, 2)
+  check(r.gainz - r.dayz == 6 and r.coopOp.retry == nil, "a mission: the war's days ahead between gainz and dayz")
+  r.ui_mapReset = 0
+  ops.prepare(r, 4, 2)
+  check(r.coopOp.retry, "the same field again: a retry")
+  local sector, _, kind = ops.finish(r, true)
+  check(sector == 4 and kind == "retry" and ops.ahead(r) == 6, "won after a retry: no day")
+  r.coopEncircled = 1
+  ops.prepare(r, 4, 2, true)
+  check(r.coopOp.hold and r.gainz == ops.SECTORS[4].from, "a Hold: on the sector's first day (no sector ribbon from it)")
+  local w0 = ops.progress(r).w[4]
+  local _, _, hk = ops.finish(r, true)
+  check(hk == "hold" and not ops.encircled(r) and ops.progress(r).w[4] == w0 and ops.ahead(r) == 6, "a Hold won: out of the pocket, the map and days as they were")
+  check(ops.brief(r, 4, 2, nil, true).hold and ops.cleanBrief(ops.brief(r, 4, 2, nil, true)).hold, "the ready room hears it is a Hold")
 end
 
 -- ---- progress of an older save: the sectors its war had passed are secured

@@ -102,14 +102,14 @@ sound("ready room")
 local order = {}
 for i = 1, 6 do order[i] = campaign.cardSoldier(campaign.profile, campaign.PRIORITY[i]).name end
 local playersNow = campaign.playersNow
-campaign.playersNow = function() return 2 end -- (three go)
+campaign.playersNow = function() return 2 end -- (four go, however many play)
 local function nowOrder()
   local out = {}
   for i = 1, 6 do out[i] = campaign.cardSoldier(campaign.profile, campaign.PRIORITY[i]).name end
   return out
 end
 coopSoldier5Button()
-check(nowOrder()[3] == order[5] and nowOrder()[5] == order[3], "one who stays home, clicked: he takes the last one's place")
+check(nowOrder()[4] == order[5] and nowOrder()[5] == order[4], "one who stays home, clicked: he takes the last one's place")
 coopSoldier1Button()
 coopSoldier6Button()
 check(nowOrder()[1] == order[6] and nowOrder()[6] == order[1] and lobby.pick == nil, "one who goes, then one at home: they trade places")
@@ -184,9 +184,9 @@ at = zones()
 check(menuPage == lobby.getRoomPage() and campaign.active and at.coopSoldier6, "pulled in: the co-op save opens, six cards")
 check(draws(), "the mission's ready room draws (teammate)")
 toHost = {}
-local top = campaign.cardSoldier(campaign.profile, 2).coopUid
-coopSoldier4Button() -- (PRIORITY[4] = card 2, at home with two players)
-check(#toHost == 1 and toHost[1].t == "roster" and toHost[1].soldiers[3].soldier.coopUid == top, "a swap reaches the host at once")
+local home = campaign.cardSoldier(campaign.profile, 4).coopUid
+coopSoldier5Button() -- (PRIORITY[5] = card 4, at home: he takes card 2's place, the fourth going)
+check(#toHost == 1 and toHost[1].t == "roster" and #toHost[1].soldiers == 6 and toHost[1].soldiers[4].soldier.coopUid == home, "a swap reaches the host at once")
 menuPage = lobby.getPage()
 net.role, net.mySeat = "host", 1
 campaign.playersNow = playersNow
