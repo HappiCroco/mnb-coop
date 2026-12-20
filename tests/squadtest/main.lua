@@ -75,6 +75,30 @@ end
 campaign.retag()
 check(T()[6].coopSeat == 2, "retag keeps seats during the mission")
 
+-- ---- faces swapped in the face bar (2026-12-20: the two who swapped were told as fallen):
+-- each slot's records go with their soldier, and nobody is told anything
+do
+  local told = {}
+  local was = net.sendTo
+  net.sendTo = function(seat, msg) told[#told + 1] = msg end
+  T()[5], T()[6] = T()[6], T()[5] -- Ann's 1 and 3 (coop_squad runSwap)
+  T()[1], T()[2] = T()[2], T()[1] -- the host's own (the game's drag)
+  campaign.watchCasualties()
+  check(#told == 0 and next(player.coopMission.fallen) == nil, "a swap kills nobody (" .. #told .. " told)")
+  check(player.coopSlotUids[5] == "A3" and player.coopSlotUids[6] == "A1" and player.coopSlotPos[5] == 3 and player.coopSlotPos[6] == 1
+    and player.coopSlotFirst[6] == "A1" and player.coopSlotSeats[5] == 2, "Ann's slot records went with her soldiers")
+  check(player.coopSlotUids[1] == hostUid[3] and player.coopSlotPos[1] == 3 and player.coopSlotPos[2] == 1, "and the host's")
+  T()[5], T()[6] = T()[6], T()[5]
+  T()[1], T()[2] = T()[2], T()[1]
+  T()[3].health, T()[3].dead = 0, 1 -- swapped back while one of the host's falls
+  campaign.watchCasualties()
+  check(#told == 0 and player.coopSlotUids[5] == "A1" and player.coopSlotPos[1] == 1, "swapped back: the records back too")
+  check(player.coopMission.fallen[hostUid[5]] == true and not player.coopMission.fallen.A1, "the one who fell is the only one fallen")
+  T()[3].health, T()[3].dead = 100, 0
+  player.coopMission.fallen = {}
+  net.sendTo = was
+end
+
 -- ---- the battle: host soldiers +10 XP, Ann1 killed, Bob3 killed and replaced on the field
 for i = 1, 4 do T()[i].xp = T()[i].xp + 10 end
 T()[5].health, T()[5].dead = 0, 1

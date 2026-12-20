@@ -145,6 +145,9 @@ Replaces "every teammate's soldiers live in the host's save" (that made replacem
   settle). Nothing counts for that player. **A player who joins mid-mission** picks his four on the pre-join screen
   and they come in near the front (1.7.0; see "Squad size, grunts, joining and leaving a battle" below).
   Slots belong to a PERSON (Steam id, else name), not a seat number, since a newcomer reuses the leaver's seat.
+  A slot's records (seat, card, owner, uid) follow their soldier by `coopUid` when faces are swapped in the face bar
+  (`campaign.followSwaps`, every battle frame before the casualty watch). Until 1.7.1 they stayed by index, and the
+  two who swapped were told to their player as fallen (2026-12-20).
 - **New player** (no co-op save yet): their own game makes fresh rookies (a new co-op profile).
 
 ## Decided: XP day cap and New war (2026-11-11; BUILT the same day, roster test 58 checks, not tried in-game)
