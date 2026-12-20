@@ -48,6 +48,7 @@ local MAP = { x = 264, y = ui.TOP, w = 590, h = 522 }
 local INFO = { x = 866, y = ui.TOP, w = 374, h = 522 }
 local DIFF = { x = INFO.x + 16, y = INFO.y + 276, w = 65, h = 34, step = 69 }
 local DEPLOY = { x = INFO.x + 16, y = INFO.y + 466, w = INFO.w - 32, h = 42 }
+local HOLD = { x = DEPLOY.x, y = DEPLOY.y, w = 150, h = DEPLOY.h } -- (encircled: HOLD beside DEPLOY)
 local RESTART = { x = 40, y = 594, w = 103, h = 34, sx = 109, sy = 40 }
 -- ready room
 local BRIEF = { x = 40, y = ui.TOP, w = 300, h = 522 }
@@ -199,21 +200,23 @@ function lobby.launch(op)
     if not campaign.active or type(player) ~= "table" then return end
     if not campaign.underWay() then
         campaign.settleMission() -- (a mission the game was closed on)
-        ops.prepare(player, op.sector, op.diff)
+        ops.prepare(player, op.sector, op.diff, op.hold)
     end
     menu_goButton()
 end
 
--- The mission goes to the ready room.
-function lobby.openRoom(sector, diff)
+-- The mission goes to the ready room. hold: a Hold (only while encircled).
+function lobby.openRoom(sector, diff, hold)
     local p = campaign.profile
     if not canStart() or not leading() or not campaign.active or type(p) ~= "table" then return false end
     local resume = campaign.underWay(p)
-    if resume and type(p.coopOp) == "table" then sector, diff = p.coopOp.sector, p.coopOp.diff end
-    if not ops.sector(sector) or not (resume or ops.open(p, sector)) then return false, "That sector isn't open yet" end
+    if resume and type(p.coopOp) == "table" then sector, diff, hold = p.coopOp.sector, p.coopOp.diff, p.coopOp.hold end
+    if not ops.sector(sector) then return false, "No such sector" end
+    if not resume and not ops.playable(p, sector) then return false, ops.whyNot(p, sector) end
+    if hold and not resume and not ops.encircled(p) then return false, "A Hold is for a war that is encircled" end
     local closed = not resume and campaign.closedFor(diff)
     if closed then return false, closed end
-    local op = ops.brief(p, sector, diff, resume)
+    local op = ops.brief(p, sector, diff, resume, hold)
     net.resetReady() -- a READY is for the mission it was given to
     lobby.room = { title = "CAMPAIGN", back = lobby.getHubPage(), op = op, start = function() lobby.launch(op) end }
     lobby.pick, lobby.squadsAt = nil, nil
@@ -238,15 +241,16 @@ local function openFor(seat, msg)
     if not sheet then return "Your campaign didn't arrive, try again" end
     local saved = campaign.guestSave(campaign.personIn(seat))
     if not (saved and campaign.underWay(saved) and type(saved.coopOp) == "table") then saved = nil end
-    local sector, diff = tonumber(msg.sector), tonumber(msg.diff)
-    if saved then sector, diff = saved.coopOp.sector, saved.coopOp.diff end
+    local sector, diff, hold = tonumber(msg.sector), tonumber(msg.diff), msg.hold == true
+    if saved then sector, diff, hold = saved.coopOp.sector, saved.coopOp.diff, saved.coopOp.hold end
     if not ops.sector(sector) or not ops.DIFFS[diff or 0] then return "No such mission" end
     if not saved then
-        if not ops.open(sheet, sector) then return "That sector isn't open yet" end
+        if not ops.playable(sheet, sector) then return ops.whyNot(sheet, sector) end
+        if hold and not ops.encircled(sheet) then return "A Hold is for a war that is encircled" end
         local closed = campaign.closedFor(diff)
         if closed then return closed end
     end
-    local op = ops.brief(saved or sheet, sector, diff, saved ~= nil)
+    local op = ops.brief(saved or sheet, sector, diff, saved ~= nil, hold)
     net.resetReady()
     lobby.room = { title = "CAMPAIGN", back = lobby.getPage(), op = op, saved = saved, leader = seat, start = function()
         if not campaign.openGuest(seat, sheet) then return notice("That campaign couldn't be opened") end
@@ -320,6 +324,9 @@ function coopSide_germanButton() sideClick("german") end
 
 -- Every frame: teammates follow the host's ready room in and out; a host who lost the lobby leaves it.
 function lobby.updateRoom()
+    -- a Hold in the ready room: everyone brings all six (campaign.share)
+    local rop = roomOp()
+    campaign.holding = (menuPage == lobby.getRoomPage() and type(rop) == "table" and rop.hold) or nil
     if net.role == "host" then
         net.setSide(campaign.side())
         local now = love.timer.getTime()
@@ -500,7 +507,7 @@ function coopRerollButton()
     end
 end
 
-function coopDeployButton()
+local function deploy(hold)
     if not leading() then return notice(seatName(net.leader) .. " picks the missions") end
     if net.role == "client" then
         -- the game host on a teammate's server: that machine opens the ready room and plays the battle
@@ -508,16 +515,28 @@ function coopDeployButton()
         if type(p) ~= "table" then return end
         if campaign.underWay(p) then return notice("You left a battle of your own: give it up, or host a lobby to carry it on") end
         if not net.resume then
-            if not ops.open(p, lobby.sector) then return notice("That sector isn't open yet") end
+            if not ops.playable(p, lobby.sector) then return notice(ops.whyNot(p, lobby.sector)) end
             local closed = campaign.closedFor(lobby.diffPick)
             if closed then return notice(closed) end
         end
         click()
         campaign.sendRoster() -- (the soldiers as they are now)
-        return net.sendToHost({ t = "deploy", sector = lobby.sector, diff = lobby.diffPick, sheet = campaign.sheet(p) })
+        return net.sendToHost({ t = "deploy", sector = lobby.sector, diff = lobby.diffPick, sheet = campaign.sheet(p), hold = hold or nil })
     end
-    local ok, why = lobby.openRoom(lobby.sector, lobby.diffPick)
+    local ok, why = lobby.openRoom(lobby.sector, lobby.diffPick, hold)
     if ok then click() elseif why then notice(why) end
+end
+
+function coopDeployButton() deploy(false) end
+
+-- (plans/front-line.md topic 7) Encircled: HOLD beside DEPLOY, the only way out of the pocket.
+function lobby.holdShown(p)
+    return type(p) == "table" and ops.encircled(p) and not lobby.battleUnderWay() and ops.playable(p, lobby.sector)
+end
+
+function coopHoldButton()
+    if not lobby.holdShown(campaign.profile) then return end
+    deploy(true)
 end
 
 -- giving up a battle under way takes two clicks within 3 seconds
@@ -536,7 +555,7 @@ end
 -- The four restarts (campaign.restart). Each needs two clicks within 3 seconds.
 lobby.RESTARTS = {
     { kind = "war", label = "New war", done = "New war: the map starts over, your career and soldiers came along",
-        tip = "Back to Omaha Beach: every sector has to be won again.\nYour career, ribbons and soldiers stay." },
+        tip = "Back to Omaha Beach: every sector has to be won again.\nYour career, ribbons and soldiers stay.\nAfter a war won, the Germans of the next are a step tougher on every difficulty." },
     { kind = "career", label = "New career", done = "New career: rank, abilities and ribbons start over",
         tip = "Your rank, XP, commander abilities, ribbons and co-op Classic rank start over.\nThe map and your soldiers stay." },
     { kind = "squad", label = "New squad", done = "New squad: six new rookies",
@@ -730,8 +749,6 @@ local function registerRoom()
             if type(s) == "table" then
                 addButton(ROW.x + SOLDIER.x + (k - 1) * SOLDIER.step, y + SOLDIER.y, SOLDIER.w, SOLDIER.h, "coopSoldier" .. k,
                     tostring(s.name) .. ", level " .. tostring(s.level or 1) ..
-                    ((tonumber(s.level) or 1) >= ops.diff(op.diff).cap and ops.diff(op.diff).cap < 11
-                        and ("\nEarns no XP on " .. ops.diff(op.diff).name) or "") ..
                     (k <= share and "\nGoes. Click him, then one who stays home, to swap them" or "\nStays home (half the XP). Click to send him instead"))
             end
         end
@@ -768,14 +785,14 @@ local function registerMap()
             local names = {}
             for k, id in ipairs(ops.shown(ops.conditions(p, lobby.sector, d))) do names[k] = tostring(rawget(_G, "conditionTitle_" .. id) or "") end
             addButton(DIFF.x + (d - 1) * DIFF.step, DIFF.y, DIFF.w, DIFF.h, "coopDiff" .. d,
-                D.text .. "\n" .. ops.capText(d) .. ".\nConditions: " .. table.concat(names, ", ") .. (D.finished and "\n" .. (campaign.closedFor(d) or "Open: everyone here has secured the map.") or ""))
+                D.text .. "\n" .. ops.xpText(d) .. ".\nConditions: " .. table.concat(names, ", ") .. (D.finished and "\n" .. (campaign.closedFor(d) or "Open: everyone here has won the war once.") or ""))
         end
         for k, id in ipairs(ops.shown(ops.conditions(p, lobby.sector, lobby.diffPick))) do
             addButton(INFO.x + 16 + (k - 1) * 50, INFO.y + 404, 44, 44, "coopNothing",
                 tostring(rawget(_G, "conditionTitle_" .. id) or "") .. "\n" .. tostring(rawget(_G, "conditionText_" .. id) or ""))
         end
         local skill, _, why = ops.rerollState(p, lobby.diffPick)
-        if skill and ops.open(p, lobby.sector) then
+        if skill and ops.playable(p, lobby.sector) then
             addButton(REROLL.x, REROLL.y, REROLL.w, REROLL.h, "coopReroll",
                 "Tactical Advantage: new conditions for " .. ops.diff(lobby.diffPick).name .. (why and ("\n" .. why) or ""))
         end
@@ -783,7 +800,12 @@ local function registerMap()
         addButton(DEPLOY.x, DEPLOY.y - 48, DEPLOY.w, 36, "coopAbandon",
             "The battle is over for everyone: who fell stays dead, the others come home,\nand you can pick another mission.")
     end
-    addButton(DEPLOY.x, DEPLOY.y, DEPLOY.w, DEPLOY.h, "coopDeploy", leading() and "To the ready room, with everyone in the lobby" or (seatName(net.leader) .. " picks the missions"))
+    if lobby.holdShown(p) then
+        addButton(HOLD.x, HOLD.y, HOLD.w, HOLD.h, "coopHold", "Hold: dig in where you are and beat three heavy waves.\nEveryone brings all six. A win breaks out of the pocket.")
+        addButton(HOLD.x + HOLD.w + 8, DEPLOY.y, DEPLOY.w - HOLD.w - 8, DEPLOY.h, "coopDeploy", "Push on: a mission in the pocket, the Germans at your flanks")
+    else
+        addButton(DEPLOY.x, DEPLOY.y, DEPLOY.w, DEPLOY.h, "coopDeploy", leading() and "To the ready room, with everyone in the lobby" or (seatName(net.leader) .. " picks the missions"))
+    end
     for i, r in ipairs(lobby.RESTARTS) do
         addButton(RESTART.x + ((i - 1) % 2) * RESTART.sx, RESTART.y + math.floor((i - 1) / 2) * RESTART.sy, RESTART.w, RESTART.h,
             "coopRestart_" .. r.kind, lobby.restartArmed(r.kind) and ("Click again: " .. r.label:upper() .. " now")
@@ -1430,6 +1452,48 @@ local function drawMap(p)
             love.graphics.line(x1, y1, x2, y2)
         end
     end
+    -- the front line (plans/front-line.md topic 6): across the way, just ahead of where the war is;
+    -- encircled, a broken ring round it instead
+    local cur = ops.current(p)
+    if not ops.finished(p) and ops.SECTORS[cur].area == lobby.area then
+        local cx, cy = sectorAt(cur)
+        if ops.encircled(p) then
+            ui.color(ui.HOT, 0.9)
+            love.graphics.setLineWidth(3)
+            for k = 0, 11 do
+                local a = k * math.pi / 6 + love.timer.getTime() * 0.15
+                love.graphics.arc("line", "open", cx, cy, 30, a, a + math.pi / 10)
+            end
+            local font = ui.font("small")
+            local tw = font:getWidth("ENCIRCLED")
+            love.graphics.setColor(0.04, 0.04, 0.04, 0.72)
+            love.graphics.rectangle("fill", cx - tw / 2 - 4, cy + 36, tw + 8, 20)
+            ui.line("ENCIRCLED", cx - tw / 2, cy + 37, tw + 4, "left", "small", ui.HOT)
+        else
+            local nx, ny
+            local nxt, prev = ops.SECTORS[cur + 1], ops.SECTORS[cur - 1]
+            if nxt and nxt.area == lobby.area then
+                nx, ny = sectorAt(cur + 1)
+            elseif prev and prev.area == lobby.area then
+                local px, py = sectorAt(cur - 1)
+                nx, ny = cx + (cx - px), cy + (cy - py)
+            end
+            local len = nx and math.sqrt((nx - cx) ^ 2 + (ny - cy) ^ 2) or 0
+            if len > 1 then
+                local dx, dy = (nx - cx) / len, (ny - cy) / len
+                local mx, my, px, py = cx + dx * 34, cy + dy * 34, -dy, dx
+                local pts = {}
+                for k = -6, 6 do -- (a jagged line, the old maps' way of drawing a front)
+                    local s = (k % 2 == 0) and 0 or 6
+                    pts[#pts + 1] = mx + px * k * 7 + dx * s
+                    pts[#pts + 1] = my + py * k * 7 + dy * s
+                end
+                ui.color(ui.HOT, 0.9)
+                love.graphics.setLineWidth(3)
+                love.graphics.line(pts)
+            end
+        end
+    end
     local battle = lobby.battleUnderWay()
     local under = battle and battle.sector
     local pulse = 0.5 + 0.5 * math.sin(love.timer.getTime() * 3.5)
@@ -1483,15 +1547,21 @@ local function drawInfo(p)
     local under, there = lobby.battleUnderWay()
     if under and ops.sector(under.sector) then i = under.sector end
     local s, f = ops.SECTORS[i], ops.progress(p)
-    local open, secured = ops.open(p, i), ops.secured(p, i)
+    -- open: it can be picked (only the sector the war is at: forward only, 1.7.0)
+    local open, secured = ops.playable(p, i), ops.secured(p, i)
     ui.panel(x, y, w, INFO.h)
-    ui.picture(ops.picture(i), x + 16, y + 16, 112, 146, ui.HOT, open and 1 or 0.4, s.crop)
+    ui.picture(ops.picture(i), x + 16, y + 16, 112, 146, ui.HOT, ops.open(p, i) and 1 or 0.4, s.crop)
     ui.line(s.name, x + 142, y + 14, w - 156, "left", { "big", "mid", "small" })
     ui.line(s.when, x + 142, y + 46, w - 156, "left", "small", ui.SOFT)
     ui.pips(x + 142, y + 74, f.w[i], s.need)
     ui.line(secured and "secured" or (f.w[i] .. " of " .. s.need .. (s.need == 1 and " mission" or " missions")),
         x + 142 + s.need * 13 + 6, y + 70, 160, "left", "small", secured and ui.GOLD or ui.SOFT)
     if f.b[i] > 0 then ui.line("Best: " .. ops.diff(f.b[i]).name, x + 142, y + 94, w - 156, "left", "small", ui.GOLD) end
+    if i == ops.current(p) and not ops.finished(p) then -- (where the war is: its days ahead, the pocket)
+        local a = ops.ahead(p)
+        ui.line(a .. (a == 1 and " day" or " days") .. " ahead", x + 142, y + 116, w - 156, "left", "small", a >= 4 and ui.GOLD or ui.SOFT)
+        if ops.encircled(p) then ui.line("ENCIRCLED", x + 142, y + 136, w - 156, "left", "mid", ui.HOT) end
+    end
     for k, e in ipairs(ops.intel(i)) do
         local yy = y + 168 + (k - 1) * 19
         ui.line(e[1], x + 16, yy, 100, "left", "small", ui.FAINT)
@@ -1517,7 +1587,7 @@ local function drawInfo(p)
         else
             local D = ops.diff(lobby.diffPick)
             local h = ui.para(D.text, x + 16, y + 318, w - 32, "left", "small", open and ui.SOFT or ui.FAINT)
-            ui.line(ops.capText(lobby.diffPick), x + 16, y + 320 + h, w - 32, "left", "small", open and ui.GOLD or ui.FAINT)
+            ui.line(ops.xpText(lobby.diffPick), x + 16, y + 320 + h, w - 32, "left", "small", open and ui.GOLD or ui.FAINT)
         end
         ui.heading("CONDITIONS", x + 16, y + 380, w - 32)
         local skill, left, why = ops.rerollState(p, lobby.diffPick)
@@ -1530,12 +1600,18 @@ local function drawInfo(p)
             love.graphics.rectangle("fill", bx, y + 404, 44, 44)
             ui.icon(rawget(_G, "cond" .. id), bx + 2, y + 406, 40, 40, ui.HOT, open and 1 or 0.4)
         end
-        if not open then note = "First secure " .. ops.SECTORS[i - 1].name end
+        if not open then note = ops.whyNot(p, i) end
     end
     if note then ui.para(note, x + 172, y + 408, w - 188, "left", "small", ui.GOLD) end
-    local label = not leading() and seatName(net.leader):upper() .. " PICKS THE MISSIONS" or under and "CARRY ON" or (not open or closed) and "LOCKED" or secured and "PLAY IT AGAIN" or "DEPLOY"
-    ui.button(DEPLOY.x, DEPLOY.y, DEPLOY.w, DEPLOY.h, label, { primary = true, off = not leading() or closed or not (open or under)
-        or (under and not there and net.role == "client"), size = { "big", "mid", "small" } })
+    local label = not leading() and seatName(net.leader):upper() .. " PICKS THE MISSIONS" or under and "CARRY ON"
+        or closed and "LOCKED" or not open and (secured and "SECURED" or ops.finished(p) and "WAR WON" or "LOCKED") or "DEPLOY"
+    local off = not leading() or closed or not (open or under) or (under and not there and net.role == "client")
+    if lobby.holdShown(p) then -- (encircled: HOLD breaks out, DEPLOY pushes on in the pocket)
+        ui.button(HOLD.x, HOLD.y, HOLD.w, HOLD.h, "HOLD", { primary = true, off = off, size = { "big", "mid", "small" } })
+        ui.button(HOLD.x + HOLD.w + 8, DEPLOY.y, DEPLOY.w - HOLD.w - 8, DEPLOY.h, "PUSH ON", { off = off, size = { "big", "mid", "small" } })
+    else
+        ui.button(DEPLOY.x, DEPLOY.y, DEPLOY.w, DEPLOY.h, label, { primary = true, off = off, size = { "big", "mid", "small" } })
+    end
 end
 
 local function drawCampaign()
@@ -1545,7 +1621,9 @@ local function drawCampaign()
     drawMap(p)
     drawInfo(p)
     local n, total = ops.securedCount(p)
-    drawFooter("Back", 80, n .. " of " .. total .. " sectors secured" .. (not leading() and "   |   your own map: wins with a teammate count on it" or ""))
+    local war = ops.war(p) > 1 and ("War " .. ops.war(p) .. ": the Germans are " .. (ops.war(p) - 1) .. (ops.war(p) == 2 and " step" or " steps") .. " tougher   |   ") or ""
+    local days = ops.encircled(p) and "   |   ENCIRCLED: a won Hold breaks out" or ("   |   " .. ops.ahead(p) .. " days ahead")
+    drawFooter("Back", 80, war .. n .. " of " .. total .. " sectors secured" .. days .. (not leading() and "   |   your own map: a win in your sector, or ahead of it, counts on it" or ""))
 end
 
 -- ---------------------------------------------------------------- drawing: the ready room
@@ -1582,13 +1660,21 @@ local function drawBrief(op, title)
     ui.line(s.name, x + 124, y + 14, w - 136, "left", { "big", "mid", "small" })
     ui.line(s.when, x + 124, y + 46, w - 136, "left", "small", ui.SOFT)
     ui.line(D.name, x + 124, y + 78, w - 136, "left", "big", op.diff >= 3 and ui.HOT or ui.GOLD)
-    ui.line(ops.capText(op.diff), x + 124, y + 110, w - 136, "left", { "small", "tiny" }, ui.SOFT)
+    ui.line(ops.xpText(op.diff), x + 124, y + 110, w - 136, "left", { "small", "tiny" }, ui.SOFT)
     for k, e in ipairs(ops.intel(op.sector)) do
         local yy = y + 148 + (k - 1) * 19
         ui.line(e[1], x + 16, yy, 90, "left", "small", ui.FAINT)
         ui.line(e[2], x + 104, yy, w - 118, "left", { "small", "tiny" }, ui.SOFT)
     end
-    ui.para(op.resume and "Carrying on the battle where it was left." or D.text, x + 16, y + 232, w - 32, "left", "small")
+    local th = ui.para(op.resume and "Carrying on the battle where it was left." or op.hold and
+        "HOLD: dig in and beat three heavy waves. Everyone brings all six. A win breaks out of the pocket." or D.text, x + 16, y + 226, w - 32, "left", "small")
+    if op.hold then
+        ui.line("ENCIRCLED: the relief breaks through to you", x + 16, y + 230 + th, w - 32, "left", { "small", "tiny" }, ui.HOT)
+    elseif op.encircled then
+        ui.line("ENCIRCLED: Germans can come at the flanks", x + 16, y + 230 + th, w - 32, "left", { "small", "tiny" }, ui.HOT)
+    elseif (op.ahead or 0) > 0 then
+        ui.line(op.ahead .. (op.ahead == 1 and " day" or " days") .. " ahead of schedule", x + 16, y + 230 + th, w - 32, "left", { "small", "tiny" }, ui.GOLD)
+    end
     if #op.bc > 0 then ui.heading("CONDITIONS", x + 16, y + 292, w - 32) end
     for k, id in ipairs(op.bc) do
         local yy = y + 318 + (k - 1) * 44
@@ -1644,7 +1730,8 @@ local function drawRoom()
         end
     end
     if op and not op.resume and row < 3 then
-        ui.para("The soldiers left of the line go, the others stay home and get half the XP. Click two to swap them.\nWhoever falls is gone for good.",
+        ui.para("The soldiers left of the line go, the others stay home and get half the XP. Click two to swap them.\nWhoever falls is gone for good." ..
+            (op.hold and "\nA Hold: all six of everyone's go." or row == 1 and "\nAlone, two grunts come along: plain riflemen, nobody's, who leave when a teammate comes in." or ""),
             ROW.x + 4, ROW.y + row * ROW.step + 4, ROW.w - 8, "left", "small", ui.FAINT)
     end
     if starting() then
@@ -1689,6 +1776,156 @@ function lobby.draw()
     while love.graphics.getStackDepth() > depth do love.graphics.pop() end -- (an error half way leaves some open)
     love.graphics.pop()
     if not ok then print("[mnb_coop] co-op screen: " .. tostring(err)) end
+end
+
+-- ---------------------------------------------------------------- the pre-join screen
+-- (plans/front-line.md topic 11) A teammate who watches a campaign battle without soldiers in it
+-- (he came in late, or the battle was under way) picks four of his six and DEPLOYs: the host
+-- brings them in near the front (campaign.fillFreeSlots). LATER folds it into a small button.
+local JOIN = { x = 290, y = 96, w = 700, h = 236 }
+local JOIN_SMALL = { x = 540, y = 8, w = 200, h = 32 }
+lobby.join = { chosen = { true, true, true, true }, hidden = false, sentAt = nil }
+
+local function within(r, x, y) return x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h end
+
+-- this player has soldiers of his own in the battle he watches (the mirror's squad tags, coop_squad.lua)
+local function inTheFight()
+    local troops = type(player) == "table" and player.deployedTroops
+    for _, t in ipairs(type(troops) == "table" and troops or {}) do
+        if type(t) == "table" and t.coopSquad == 1 and t.coopNpc ~= 1 and t.coopSeat == net.mySeat then return true end
+    end
+    return false
+end
+
+function lobby.joinShown()
+    local battle = mnbCoop and mnbCoop.battle
+    if net.role ~= "client" or not (battle and battle.viewing) or battle.menuOpen then return false end
+    if not campaign.active or type(campaign.profile) ~= "table" then return false end
+    if type(player) ~= "table" or player.gameState ~= 0 or player.gameType ~= 0 then return false end
+    if battle.inDebrief and battle.inDebrief() then return false end
+    return not inTheFight()
+end
+
+-- every frame: what the screen remembers lasts one battle
+function lobby.updateJoin()
+    local battle = mnbCoop and mnbCoop.battle
+    if battle and battle.viewing then
+        if lobby.join.sentAt and (inTheFight() or love.timer.getTime() - lobby.join.sentAt > 20) then lobby.join.sentAt = nil end
+        return
+    end
+    lobby.join.sentAt, lobby.join.hidden, campaign.joinNo = nil, false, nil
+end
+
+local function joinCards()
+    local out = {}
+    for k = 1, 6 do out[k] = campaign.card(campaign.cardSoldier(campaign.profile, campaign.PRIORITY[k])) end
+    return out
+end
+
+local function chosenCount()
+    local n = 0
+    for k = 1, 6 do if lobby.join.chosen[k] then n = n + 1 end end
+    return n
+end
+
+-- the battle watched is a Hold: all six come, no picking (plans/front-line.md topic 7)
+local function holdWatched()
+    if type(player) ~= "table" then return false end
+    local m, op = player.coopMission, player.coopOp
+    return (type(m) == "table" and m.hold == true) or (type(op) == "table" and op.hold == true)
+end
+
+local function joinRects()
+    local J = JOIN
+    return { x = J.x + J.w - 216, y = J.y + J.h - 50, w = 200, h = 36 }, { x = J.x + J.w - 344, y = J.y + J.h - 50, w = 120, h = 36 }
+end
+
+function lobby.drawJoin()
+    if not lobby.joinShown() then return end
+    love.graphics.push("all")
+    love.graphics.origin()
+    if lobby.join.hidden then
+        local r = JOIN_SMALL
+        ui.button(r.x, r.y, r.w, r.h, "JOIN THE FIGHT", { primary = not campaign.joinNo, size = { "small", "tiny" } })
+        love.graphics.pop()
+        return
+    end
+    local J = JOIN
+    ui.panel(J.x, J.y, J.w, J.h)
+    ui.line("JOIN THE FIGHT", J.x + 16, J.y + 10, 300, "left", "mid")
+    local hold = holdWatched()
+    local note = campaign.joinNo or (lobby.join.sentAt and "Your soldiers are on their way in..." )
+        or (hold and "A Hold: your whole platoon comes, the relief.") or "Pick four, then deploy. They come in near the front."
+    ui.line(note, J.x + 16, J.y + J.h - 42, J.w - 380, "left", { "small", "tiny" }, campaign.joinNo and ui.GOLD or ui.SOFT)
+    for k, c in ipairs(joinCards()) do
+        if c then drawSoldier(c, J.x + 16 + (k - 1) * SOLDIER.step, J.y + 44, hold or lobby.join.chosen[k] == true, true, false) end
+    end
+    local go, later = joinRects()
+    local off = campaign.joinNo ~= nil or lobby.join.sentAt ~= nil or (not hold and chosenCount() == 0)
+    ui.button(go.x, go.y, go.w, go.h, "DEPLOY", { primary = true, off = off })
+    ui.button(later.x, later.y, later.w, later.h, "LATER")
+    love.graphics.pop()
+end
+
+-- The chosen ones to the top of the roster (campaign.PRIORITY), then the roster and DEPLOY to the host.
+local function deployJoin()
+    local uids, hold = {}, holdWatched()
+    for k = 1, 6 do
+        local s = campaign.cardSoldier(campaign.profile, campaign.PRIORITY[k])
+        if (hold or lobby.join.chosen[k]) and type(s) == "table" then uids[#uids + 1] = s.coopUid end
+    end
+    for t, uid in ipairs(uids) do
+        for pos = 1, 6 do
+            local s = campaign.cardSoldier(campaign.profile, pos)
+            if type(s) == "table" and s.coopUid == uid and pos ~= campaign.PRIORITY[t] then campaign.swapCards(pos, campaign.PRIORITY[t]) break end
+        end
+    end
+    lobby.join.chosen = {}
+    for k = 1, #uids do lobby.join.chosen[k] = true end
+    campaign.sendRoster()
+    net.sendToHost({ t = "joinFight", n = #uids })
+    lobby.join.sentAt = love.timer.getTime()
+end
+lobby._deployJoin = deployJoin -- (tests)
+
+-- a press on the screen is its own (the battle under it doesn't get it)
+function lobby.joinPress(x, y)
+    if not lobby.joinShown() then return false end
+    return within(lobby.join.hidden and JOIN_SMALL or JOIN, x, y)
+end
+
+-- a click on the screen, on release. True if it was the screen's.
+function lobby.joinClick(x, y)
+    if not lobby.joinShown() then return false end
+    if lobby.join.hidden then
+        if not within(JOIN_SMALL, x, y) then return false end
+        click()
+        lobby.join.hidden = false
+        return true
+    end
+    if not within(JOIN, x, y) then return false end
+    local go, later = joinRects()
+    if within(go, x, y) then
+        if campaign.joinNo == nil and lobby.join.sentAt == nil and (chosenCount() > 0 or holdWatched()) then
+            click()
+            deployJoin()
+        end
+        return true
+    end
+    if within(later, x, y) then
+        click()
+        lobby.join.hidden = true
+        return true
+    end
+    for k = 1, 6 do
+        local r = { x = JOIN.x + 16 + (k - 1) * SOLDIER.step, y = JOIN.y + 44, w = SOLDIER.w, h = SOLDIER.h }
+        if within(r, x, y) and lobby.join.sentAt == nil and not holdWatched() then
+            if lobby.join.chosen[k] then lobby.join.chosen[k] = nil
+            elseif chosenCount() < campaign.SHARE then lobby.join.chosen[k] = true end
+            click()
+        end
+    end
+    return true
 end
 
 return lobby

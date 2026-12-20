@@ -30,25 +30,33 @@ invite (**INVITE A FRIEND**), click **Join Game** on the host in their Steam fri
 `192.168.0.10:47913`, or a [playit.gg](https://playit.gg) UDP tunnel, still works too.) Each player's card shows where
 they are (lobby, campaign, battle report...).
 
-**Campaign.** Pick a sector on the map and a difficulty, then DEPLOY. Securing a sector opens the next one; any open one
-can be played again. Everyone lands in the ready room and picks who goes: click one of your soldiers who is going, then
-one who stays home, and they trade places (six go in all, shared out between the players). Teammates press **READY**,
-the host presses **START**. A win counts on your own map too, so a friend can carry you through a sector.
+**Campaign.** Your war only goes forward: you fight the sector it is at, and securing it opens the next one. Everyone's
+war starts with a win on Omaha Beach. Pick a difficulty, then DEPLOY. Everyone lands in the ready room and picks who
+goes: click one of your soldiers who is going, then one who stays home, and they trade places. Each player brings four
+of his six; alone, two grunts come along. Teammates press **READY**, the host presses **START**. A win in your own
+sector counts on your map whoever hosts it; one in a teammate's war ahead of yours moves you one step forward.
 
-| Difficulty | Germans | Soldiers can reach |
+| Difficulty | Germans | XP per German |
 |---|---|---|
-| EASY | a fifth fewer | level 2 |
-| NORMAL | as in the game | level 5 |
-| HARD | a third more, tougher | level 8 |
-| BRUTAL | three quarters more, veterans | no cap |
-| MASTER | as many as BRUTAL, far tougher; opens when everyone in the lobby has secured all 18 sectors | no cap |
+| EASY | a fifth fewer | half |
+| NORMAL | as in the game | as in the game |
+| HARD | a third more, tougher | one and a half times |
+| BRUTAL | three quarters more, veterans | double |
+| MASTER | as many as BRUTAL, far tougher; opens when everyone in the lobby has won the war once | double |
+
+**Days ahead.** A first-try win puts your war a day ahead, a lost battle a day behind. At 8 days ahead the line closes
+behind you: **Encircled**. Germans then hit your flanks, and no help comes overland until you win a **Hold**, a defence
+of a camp against three big waves where everyone brings all six. A teammate can join a battle under way from the
+**JOIN THE FIGHT** screen, and one player can pull his soldiers back past the start line alone. Eight new ribbons go
+with all this.
 
 **Whose campaign?** The host's, unless they click **MAKE GAME HOST** on a teammate's card in the lobby. Then that
 teammate's campaign is played: their map, picks, battle conditions, commander abilities and ribbons, and they press
 START. The battle still runs on the host's PC, so the player with the best connection can stay the host. A battle left
 half way is kept on that PC and can only be carried on there.
 
-The host's pick is the difficulty for everyone; how far you are in your own campaign doesn't matter. Each difficulty has
+The host's pick is the difficulty for everyone. Fighting in a teammate's war ahead of your own pays a quarter more XP
+per area (at most half more); behind it, a quarter less. Each difficulty has
 its own three random battle conditions, which change when you win a mission on it.
 
 Soldiers who die are lost, the host's and everyone else's, from the moment they fall: leaving the battle doesn't bring

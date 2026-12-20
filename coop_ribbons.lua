@@ -95,6 +95,82 @@ ribbons.register({
     check = function() return ribbons.stat("revives") >= 25 end,
 })
 
+-- ---------------------------------------------------------------- the co-op campaign's (1.7.0)
+-- plans/front-line.md topic 8: the bonus grows with how hard a ribbon is to get; the easy end is
+-- honour only. Earned by what happens in the war (coop_campaign.lua calls ribbons.missionWon,
+-- ribbons.giveOn), on each player's own profile; the bonuses go to that player's own soldiers.
+local never = function() return false end
+
+-- Difficulty points: every mission won, by its difficulty. A war is 34 missions, so the tiers sit
+-- at a war's worth of EASY, NORMAL, HARD and BRUTAL.
+ribbons.POINTS = { 1, 2, 3, 4, 5 }
+ribbons.TIERS = { { 204, 34 }, { 205, 68 }, { 206, 102 }, { 207, 136 } }
+-- XP for your soldiers in co-op campaign battles: the best tier's, and Ten Days Ahead's on top
+ribbons.XP = { [205] = 0.05, [206] = 0.10, [207] = 0.15 }
+ribbons.AHEAD_XP = 0.05
+
+ribbons.register({ id = 204, name = "Front Line Service", image = "coop_rib204.png", check = never,
+    desc = "34 points of co-op campaign wins \n (EASY 1, NORMAL 2, HARD 3, BRUTAL 4, MASTER 5)" })
+ribbons.register({ id = 205, name = "Assault Ribbon", image = "coop_rib205.png", check = never,
+    desc = "68 points of co-op campaign wins, \n +5% XP for your soldiers in co-op battles" })
+ribbons.register({ id = 206, name = "Breakthrough Ribbon", image = "coop_rib206.png", check = never,
+    desc = "102 points of co-op campaign wins, \n +10% XP for your soldiers in co-op battles" })
+ribbons.register({ id = 207, name = "Iron Line", image = "coop_rib207.png", check = never,
+    desc = "136 points of co-op campaign wins, \n +15% XP for your soldiers in co-op battles" })
+ribbons.register({ id = 208, name = "Pocket Survivor", image = "coop_rib208.png", check = never,
+    desc = "Win a Hold in your own war, \n your soldiers get one more veterancy save in co-op battles" })
+ribbons.register({ id = 209, name = "Relief Column", image = "coop_rib209.png", check = never,
+    desc = "Fight in a teammate's Hold and win it, \n your soldiers get half again the assist XP" })
+ribbons.register({ id = 210, name = "Ten Days Ahead", image = "coop_rib210.png", check = never,
+    desc = "Take your war 10 days ahead of schedule, \n +5% XP for your soldiers in co-op battles" })
+ribbons.register({ id = 211, name = "Pathfinder", image = "coop_rib211.png", check = never,
+    desc = "Pull teammates forward 5 times: \n win in your war with them while theirs is behind" })
+
+local function hasOn(p, id)
+    for _, n in ipairs(type(p) == "table" and type(p.ribs) == "table" and p.ribs or {}) do if n == id then return true end end
+    return false
+end
+ribbons.hasOn = hasOn
+
+-- ribbon `id` on profile p (not always the one playing: a teammate's own save), once
+function ribbons.giveOn(p, id)
+    if type(p) ~= "table" or not ribbons.byId[id] or hasOn(p, id) then return false end
+    local saved = player
+    player = p
+    local ok, got = pcall(ribbons.award, id)
+    player = saved
+    return ok and got
+end
+
+-- a counter in p.coopStats, n added
+function ribbons.statOn(p, name, n)
+    if type(p.coopStats) ~= "table" then p.coopStats = {} end
+    p.coopStats[name] = (tonumber(p.coopStats[name]) or 0) + (n or 0)
+    return p.coopStats[name]
+end
+
+-- a co-op campaign mission won on difficulty d, on profile p: its points, and the tiers they reach
+function ribbons.missionWon(p, d)
+    local pts = ribbons.statOn(p, "diffPoints", ribbons.POINTS[tonumber(d) or 0] or 0)
+    for _, t in ipairs(ribbons.TIERS) do
+        if pts >= t[2] then ribbons.giveOn(p, t[1]) end
+    end
+    return pts
+end
+
+-- what a player's ribbons (a list of ids) add to his soldiers' XP
+function ribbons.xpBonus(ribs)
+    local best, has = 0, {}
+    for _, id in ipairs(type(ribs) == "table" and ribs or {}) do has[id] = true end
+    for id, x in pairs(ribbons.XP) do if has[id] and x > best then best = x end end
+    return best + (has[210] and ribbons.AHEAD_XP or 0)
+end
+
+function ribbons.listHas(ribs, id)
+    for _, n in ipairs(type(ribs) == "table" and ribs or {}) do if n == id then return true end end
+    return false
+end
+
 -- ---------------------------------------------------------------- pictures
 local function readFile(path)
     local f = io.open(path, "rb")

@@ -35,6 +35,9 @@
 local campaign = {}
 local store = require("includes/mods/mnb_coop/coop_store")
 local ops = require("includes/mods/mnb_coop/coop_operations") -- sectors and difficulties
+-- the co-op ribbons (a test that loads only some files goes without them)
+local okRibbons, ribbons = pcall(require, "includes/mods/mnb_coop/coop_ribbons")
+if not okRibbons then ribbons = nil end
 
 campaign.store = store
 campaign.active = false
@@ -223,6 +226,7 @@ function campaign.enter()
     campaign.page = 1
     -- the game was closed on the mission report: that mission is over, its soldiers go home
     if type(p.coopMission) == "table" and not campaign.underWay(p) then campaign.settleMission() end
+    campaign.awardOriginals(p) -- (Omaha won while the save wasn't open)
     ops.rollMissing(p) -- each difficulty's battle conditions, saved now: reopening doesn't change them
     campaign.save()
     print("[mnb_coop] co-op profile " .. (fresh and "started" or "opened") .. ", day " .. tostring(p.dayz))
@@ -506,14 +510,36 @@ function campaign.playersNow()
     return 1
 end
 
+-- Since 1.7.0 every player brings four of his six, however many play (plans/front-line.md topic
+-- 12: nobody's choices shrink when a teammate joins); a player alone gets two grunts beside them.
+-- Before, the six were shared out (three each with two players, two each with three).
+campaign.SHARE = 4
+campaign.GRUNTS = 2
+campaign.MAX_SQUAD = 12 -- (3 players x 4; the Squad screens show 1-6 and 7-12)
+campaign.MEN_PER_PLAYER = 0.25 -- each player past the first: a quarter more Germans
+
+-- A Hold (plans/front-line.md topic 7): everyone brings his whole platoon of six, no grunts.
+-- campaign.holding: the ready room is about one (coop_lobby.lua sets it from the room's mission).
+campaign.holding = nil
+local function holdNow()
+    local p = campaign.profile
+    if campaign.holding then return true end
+    if type(p) ~= "table" then return false end
+    if type(p.coopMission) == "table" then return p.coopMission.hold == true end
+    return false
+end
+campaign.holdNow = holdNow
+
 -- how many of the 6 each player brings
-function campaign.share(players)
-    return math.max(1, math.floor(6 / math.max(1, players or campaign.playersNow())))
+function campaign.share()
+    return holdNow() and 6 or campaign.SHARE
 end
 
-function campaign.isGoing(slot, players)
-    local share = campaign.share(players)
-    for k = 1, share do if PRIORITY[k] == slot then return true end end
+-- the squad's top size: three players, four each (a Hold: six each)
+local function maxSquad() return holdNow() and 18 or campaign.MAX_SQUAD end
+
+function campaign.isGoing(slot)
+    for k = 1, campaign.share() do if PRIORITY[k] == slot then return true end end
     return false
 end
 
@@ -541,6 +567,18 @@ local function newSoldier()
     s.perks = { randNbr(21) }
     pcall(assignNextPerk, s)
     s.coopUid = newUid()
+    return s
+end
+
+-- A grunt (plans/front-line.md topic 12): a plain rifleman beside a lone player's four. Not on any
+-- roster, no perks, no veterancy saves (bcChecks.lua:548 fills `save` from maxSave), 100 health;
+-- what happens to him is not kept: no results, no memorial. Gone after the mission.
+local function newGrunt()
+    local s = {}
+    createAlliedSoldier(s)
+    s.perks, s.maxSave, s.save, s.ironCrossSave = {}, 0, 0, 0
+    s.health, s.maxHealth = 100, 100
+    s.coopGrunt, s.coopUid = 1, "grunt:" .. newUid()
     return s
 end
 
@@ -740,6 +778,28 @@ end
 -- teammate's campaign played here (campaign.guest) nobody's are: every seat is a guest's.
 local function isOwnersSeat(seat) return seat == 1 and not campaign.guest end
 
+-- The player whose war the battle is: the save's owner, or in a teammate's campaign that teammate.
+local function ownsTheWar(seat)
+    return isOwnersSeat(seat) or (campaign.guest ~= nil and seat ~= nil and campaign.personIn(seat) == campaign.guest.id)
+end
+
+-- The co-op ribbons on profile p (ids the registry knows), for the host: their bonuses go to the
+-- player's own soldiers. Also cleans a list that came over the network.
+function campaign.coopRibs(p)
+    local out = {}
+    for i, r in ipairs(type(p) == "table" and type(p.ribs) == "table" and p.ribs or {}) do
+        r = tonumber(r)
+        if i <= 400 and r and ribbons and ribbons.byId[r] and #out < 20 then out[#out + 1] = r end
+    end
+    return out
+end
+
+-- What the host needs to know of a player's own war, sent with his roster: won once (MASTER),
+-- landed on Omaha (his trial of fire first), and the sector it is at (XP away from it).
+local function warOf(p)
+    return { finished = ops.wonWar(p), landed = ops.landed(p), at = ops.current(p) }
+end
+
 -- A message for the player in `seat`. In a teammate's campaign the player of this machine gets the
 -- same ones as everybody else, without the network.
 local function tell(seat, msg)
@@ -754,14 +814,36 @@ function campaign.onHostMessage(msg)
     elseif msg.t == "front" then campaign.onFront(msg) -- a win: the sector on my map too
     elseif msg.t == "career" then campaign.queueCareer(msg) -- my career XP from the battle
     elseif msg.t == "campaign" then campaign.applyCampaign(msg) -- the battle was fought on my campaign
+    elseif msg.t == "joinNo" then campaign.onJoinNo(msg) -- the pre-join screen's DEPLOY, refused
+    elseif msg.t == "pulledBack" then campaign.onPulledBack() -- my soldiers pulled back alone
     else return false end
     return true
+end
+
+-- Teammate: why the host didn't let my soldiers into the battle (campaign.whyNotJoin). The pre-join
+-- screen says it until the battle ends.
+campaign.joinNo = nil
+function campaign.onJoinNo(msg)
+    campaign.joinNo = type(msg.why) == "string" and msg.why:sub(1, 120) or "You can't come into this battle"
+    if mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, campaign.joinNo) end
+end
+
+function campaign.onPulledBack()
+    campaign.joinNo = "You pulled back from this battle: you watch the rest of it"
+    if mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, "Your soldiers pulled back: they are home, with what they earned") end
 end
 
 campaign.friendRosters = {} -- seat -> { steamId, soldiers = { {pos, soldier}, ... } }
 
 -- "roster" from a client: the soldiers they would bring, in their order
 function campaign.onClientMessage(seat, msg)
+    if msg.t == "joinFight" then -- DEPLOY on the pre-join screen: in with the top four of the roster sent
+        local fr = campaign.friendRosters[seat]
+        local n = math.floor(tonumber(msg.n) or campaign.share())
+        if fr then fr.deploy = math.max(1, math.min(campaign.share(), n)) end
+        pcall(campaign.fillFreeSlots)
+        return true
+    end
     if msg.t ~= "roster" then return false end
     if type(msg.soldiers) ~= "table" then return true end
     local list = {}
@@ -772,19 +854,24 @@ function campaign.onClientMessage(seat, msg)
             list[#list + 1] = { pos = math.floor(pos), soldier = sanitize(e.soldier) }
         end
     end
-    campaign.friendRosters[seat] = { steamId = net.seats[seat] and net.seats[seat].steamId, soldiers = list, finished = msg.finished == true }
+    local at = tonumber(msg.at)
+    local old = campaign.friendRosters[seat]
+    campaign.friendRosters[seat] = { steamId = net.seats[seat] and net.seats[seat].steamId, soldiers = list, finished = msg.finished == true,
+        landed = msg.landed ~= false, at = ops.sector(at) and math.floor(at) or nil, -- (an older teammate says nothing: landed)
+        deploy = old and old.steamId == (net.seats[seat] and net.seats[seat].steamId) and old.deploy or nil,
+        ribs = campaign.coopRibs({ ribs = msg.ribs }) } -- (his co-op ribbons: their bonuses for his soldiers)
     log("seat %d sent %d soldiers", seat, #list)
     pcall(campaign.reseat) -- back in a battle that still has their soldiers: theirs to command again
     pcall(campaign.fillFreeSlots) -- joined during a mission: in as reinforcements, if a slot is free
     return true
 end
 
--- Who in the lobby hasn't secured the whole map yet (names; a teammate whose roster isn't here
+-- Who in the lobby hasn't won the war once yet (names; a teammate whose roster isn't here
 -- yet counts). MASTER opens when nobody is left: the soldiers lost in it are lost for good, so nobody
 -- is taken there before they have seen the rest.
 function campaign.unfinished()
     local out, p = {}, campaign.own or campaign.profile
-    if type(p) ~= "table" or not ops.finished(p) then
+    if type(p) ~= "table" or not ops.wonWar(p) then
         -- (with another game host it is him who reads this)
         out[1] = net.role == "host" and net.leader ~= 1 and net.seats[1] and net.seats[1].name or "you"
     end
@@ -802,7 +889,19 @@ function campaign.closedFor(d)
     if not ops.diff(d).finished then return nil end
     local who = campaign.unfinished()
     if #who == 0 then return nil end
-    return "Opens when everyone here has secured all " .. #ops.SECTORS .. " sectors. Still to do it: " .. table.concat(who, ", ") .. "."
+    return "Opens when everyone here has won the war once. Still to do it: " .. table.concat(who, ", ") .. "."
+end
+
+-- Host: the teammate in `seat` (roster `fr`) fights in this battle, or only watches it: who hasn't
+-- landed on Omaha Beach fights nowhere else first (his trial of fire, plans/front-line.md topic 1),
+-- and who hasn't won the war once stays out of MASTER.
+function campaign.mayFight(fr)
+    local p = campaign.profile
+    local op = type(p) == "table" and type(p.coopOp) == "table" and p.coopOp or nil
+    if not fr then return true end
+    if op and op.sector ~= 1 and fr.landed == false then return false end
+    if op and ops.diff(op.diff).finished and not fr.finished then return false end
+    return true
 end
 
 local function priorityIndex(pos)
@@ -828,7 +927,8 @@ function campaign.arrangeSquad()
         for seat = 1, net.MAX_SEATS do if net.seats[seat] then seats[#seats + 1] = seat end end
     end
     if #seats == 0 then seats = { 1 } end
-    local share = campaign.share(#seats)
+    local hold = type(p.coopOp) == "table" and p.coopOp.hold == true
+    local share = hold and 6 or campaign.SHARE
 
     local usedIds = {}
     for _, t in ipairs(troops) do if type(t) == "table" and t.id then usedIds[t.id] = true end end
@@ -836,15 +936,14 @@ function campaign.arrangeSquad()
     local function add(s, seat, pos)
         s.coopSquad, s.coopSeat, s.coopPos = 1, seat, pos
         if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
-        slotUids[#slotUids + 1], slotFirst[#slotFirst + 1] = s.coopUid, s.coopUid
         s.coopXpBefore = tonumber(s.xp) or 0
         if not s.id or usedIds[s.id] then s.id = randNbr(9999999999) end
         usedIds[s.id] = true
-        slots[#slots + 1] = s
-        slotSeats[#slotSeats + 1] = seat
-        slotPos[#slotPos + 1] = pos
+        local k = #slots + 1 -- (pos and the owner can be nil: a grunt, a recruit, nobody's seat)
+        slots[k], slotSeats[k], slotPos[k] = s, seat, pos
+        slotUids[k], slotFirst[k] = s.coopUid, s.coopUid
         local sitting = net.seats[seat]
-        slotOwners[#slotOwners + 1] = sitting and (sitting.steamId or sitting.name) or nil
+        slotOwners[k] = sitting and (sitting.steamId or sitting.name) or nil
     end
 
     -- the host's: the top of its roster; the rest stay home. (A teammate's campaign: the six in it are
@@ -863,8 +962,8 @@ function campaign.arrangeSquad()
     local missionSeats = {}
     for _, seat in ipairs(seats) do
         missionSeats[seat] = net.seats[seat] and (net.seats[seat].steamId or net.seats[seat].name) or true
-        if not isOwnersSeat(seat) then
-            local fr = campaign.friendRosters[seat]
+        local fr = campaign.friendRosters[seat]
+        if not isOwnersSeat(seat) and campaign.mayFight(fr) then
             local list = {}
             if fr and fr.steamId == (net.seats[seat] and net.seats[seat].steamId) then
                 for _, e in ipairs(fr.soldiers) do
@@ -889,15 +988,29 @@ function campaign.arrangeSquad()
         end
     end
 
+    -- a player alone gets two grunts (whoever only watches doesn't count)
+    local fighting, lone = {}, nil
+    for k = 1, #slots do
+        if not fighting[slotSeats[k]] then fighting[slotSeats[k]], lone = true, (lone == nil) and slotSeats[k] or false end
+    end
+    if lone and not hold then
+        for _ = 1, campaign.GRUNTS do add(asPlayer(p, newGrunt), lone, nil) end
+    end
+
     for i = #slots, 1, -1 do table.insert(troops, 1, slots[i]) end
     p.coopHome = home
     p.coopSlotSeats, p.coopSlotPos, p.coopSlotOwners = slotSeats, slotPos, slotOwners
     p.coopSlotUids, p.coopSlotFirst = slotUids, slotFirst -- who stands in each slot now / who it was given to
     p.coopSquadTarget = #slots
-    -- the share and the level cap stay fixed for the whole mission; fallen = the uids of the dead told about
-    p.coopMission = { seats = missionSeats, share = share, fallen = {},
-        cap = type(p.coopOp) == "table" and ops.diff(p.coopOp.diff).cap or nil }
-    print(string.format("[mnb_coop] mission squad: %d soldiers, %d each for %d player(s)", #slots, share, #seats))
+    -- fallen = the uids of the dead told about; menFor = the players the Germans are sized for
+    -- (campaign.updateFight); forward = who has been past the start line (a lone retreat)
+    p.coopMission = { seats = missionSeats, share = share, fallen = {}, forward = {}, retreated = {} }
+    p.coopMission.menFor = campaign.fightingCount(p)
+    -- the war it is fought in: encircled, flank attacks (topic 6); a Hold has its waves instead (topic 7)
+    p.coopMission.encircled, p.coopMission.ahead = (ops.encircled(p) and not hold) or nil, ops.ahead(p)
+    p.coopMission.hold = hold or nil
+    print(string.format("[mnb_coop] mission squad: %d soldiers, %d each for %d player(s)%s", #slots, share, #seats,
+        lone and ", with two grunts" or ""))
 end
 
 -- ---------------------------------------------------------------- a battle under way
@@ -979,7 +1092,21 @@ function campaign.watchCasualties()
     mission.fallen = mission.fallen or {}
     for i = 1, tonumber(p.coopSquadTarget) or 6 do
         local t, uid = troops[i], uids[i]
-        if type(t) == "table" and t.coopNpc ~= 1 and t.faction == "allied" and uid then
+        local grunt = type(uid) == "string" and uid:sub(1, 6) == "grunt:"
+        if grunt and type(t) == "table" and t.faction == "allied" then
+            -- a grunt: nobody's to mourn. The game put him on the memorial (urb_engine.lua:42220); off
+            -- again. A replacement the game sends into his place is a grunt too.
+            if t.coopUid ~= uid or not isAlive(t) then
+                for k = #(p.cimetery or {}), 1, -1 do
+                    local g = p.cimetery[k]
+                    if type(g) == "table" and (g == t or (g.coopUid == uid)) then table.remove(p.cimetery, k) end
+                end
+            end
+            if t.coopUid ~= uid then
+                t.coopGrunt, t.coopUid = 1, "grunt:" .. newUid()
+                uids[i] = t.coopUid
+            end
+        elseif type(t) == "table" and t.coopNpc ~= 1 and t.faction == "allied" and uid then
             local replaced = t.coopUid ~= uid
             if (replaced or not isAlive(t)) and not mission.fallen[uid] then
                 mission.fallen[uid] = true
@@ -1012,24 +1139,29 @@ function campaign.sendResults()
     local results, first = {}, p.coopSlotFirst or {}
     for i = 1, math.min(tonumber(p.coopSquadTarget) or 6, #p.deployedTroops) do
         local t, seat = p.deployedTroops[i], seatHere(p, i)
-        if seat and type(t) == "table" and t.coopNpc ~= 1 and t.faction == "allied" then
+        if seat and type(t) == "table" and t.coopNpc ~= 1 and t.coopGrunt ~= 1 and t.faction == "allied" then
             results[seat] = results[seat] or {}
             results[seat][#results[seat] + 1] = { pos = (p.coopSlotPos or {})[i], first = first[i], soldier = plainSoldier(t) }
         end
     end
-    for seat, list in pairs(results) do
-        tell(seat, { t = "results", soldiers = list, day = p.dayz, cap = p.coopMission.cap })
-        -- our copy of their roster too, until the new one is here: nobody who fell goes out again
-        local roster = campaign.friendRosters[seat]
-        for _, e in ipairs(list) do
-            for k = #(roster and roster.soldiers or {}), 1, -1 do
-                if roster.soldiers[k].soldier.coopUid == (e.first or e.soldier.coopUid) then
-                    if isAlive(e.soldier) then roster.soldiers[k].soldier = copyData(e.soldier, 0) else table.remove(roster.soldiers, k) end
-                end
+    for seat, list in pairs(results) do campaign.deliverResults(seat, list) end
+end
+
+-- One teammate's soldiers as they came out of the battle: at its end, or when he pulled them out
+-- alone (campaign.retreatAlone).
+function campaign.deliverResults(seat, list)
+    local p = campaign.profile
+    tell(seat, { t = "results", soldiers = list, day = p.dayz })
+    -- our copy of their roster too, until the new one is here: nobody who fell goes out again
+    local roster = campaign.friendRosters[seat]
+    for _, e in ipairs(list) do
+        for k = #(roster and roster.soldiers or {}), 1, -1 do
+            if roster.soldiers[k].soldier.coopUid == (e.first or e.soldier.coopUid) then
+                if isAlive(e.soldier) then roster.soldiers[k].soldier = copyData(e.soldier, 0) else table.remove(roster.soldiers, k) end
             end
         end
-        log("results to seat %d: %d soldiers", seat, #list)
     end
+    log("results to seat %d: %d soldiers", seat, #list)
 end
 
 -- After a mission (host): own soldiers back on the roster, the fallen replaced. Runs when the
@@ -1051,6 +1183,14 @@ function campaign.settleMission()
             if t.coopXpBefore and isAlive(t) then gains[#gains + 1] = (tonumber(t.xp) or 0) - t.coopXpBefore end
         end
     end
+    -- the ones who pulled back alone (campaign.retreatAlone), as they were when they left
+    for pos, t in pairs(type(p.coopMission.backHome) == "table" and p.coopMission.backHome or {}) do
+        pos = tonumber(pos)
+        if pos and type(t) == "table" and not back[pos] then
+            back[pos] = t
+            if t.coopXpBefore and isAlive(t) then gains[#gains + 1] = (tonumber(t.xp) or 0) - t.coopXpBefore end
+        end
+    end
     for i = k, 1, -1 do table.remove(troops, i) end
     -- soldiers who pulled out with a player who left are gone for good
     for i = #troops, 1, -1 do
@@ -1065,7 +1205,11 @@ function campaign.settleMission()
     for pos = 1, 6 do
         local s = back[pos] or home[pos]
         if type(s) ~= "table" then s = asPlayer(p, newSoldier) end
-        if not back[pos] and half >= 1 and isAlive(s) then asPlayer(p, giveXp, s, half) end
+        if not back[pos] and half >= 1 and isAlive(s) then
+            campaign.plainXp = true -- (from what the field earned, at the battle's rate already)
+            pcall(asPlayer, p, giveXp, s, half)
+            campaign.plainXp = false
+        end
         untag(s)
         if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
         table.insert(troops, pos, s)
@@ -1078,10 +1222,31 @@ function campaign.settleMission()
     p.coopSlotSeats = { 1, 1, 1, 1, 1, 1 }
     p.coopSlotPos = { 1, 2, 3, 4, 5, 6 }
     p.coopSlotOwners, p.coopSlotUids, p.coopSlotFirst = {}, nil, nil
+    campaign.awardOriginals(p)
     campaign.save()
     if #lost > 0 and mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, "Killed in action: " .. table.concat(lost, ", ")) end
     print("[mnb_coop] mission settled: squad back on the rosters")
     return lost
+end
+
+-- Omaha Beach won for the first time (ops.record set coopOriginalsDue): the game's Original Six
+-- award (urb_engine.lua:6711) for this player's whole roster, the men who stayed home too
+-- (plans/front-line.md topic 1). Given once the soldiers are home, so the ones coming back from
+-- the battle have it.
+function campaign.awardOriginals(p)
+    if type(p) ~= "table" or p.coopOriginalsDue ~= 1 or type(p.coopMission) == "table" then return end
+    p.coopOriginalsDue = nil
+    for pos = 1, 6 do
+        local s = campaign.cardSoldier(p, pos)
+        if type(s) == "table" and isAlive(s) then
+            if type(s.awards) ~= "table" then s.awards = {} end
+            local has = false
+            for _, a in ipairs(s.awards) do if type(a) == "table" and a.name == "Original Six" then has = true end end
+            if not has then s.awards[#s.awards + 1] = { name = "Original Six", called = 0, icon = 11 } end
+            s.og = 1
+        end
+    end
+    log("Omaha Beach: the Original Six award for the whole roster")
 end
 
 -- A battle under way given up: what happened in it stays, and the soldiers go home.
@@ -1103,31 +1268,77 @@ function campaign.missionOver(won)
     local p = campaign.profile
     if not campaign.active or type(p) ~= "table" then return end
     local op = p.coopOp
-    local sector, secured = ops.finish(p, won)
-    if sector and won then
-        for seat = 2, net.MAX_SEATS do
-            if net.role == "host" and net.seats[seat] then net.sendTo(seat, { t = "front", sector = sector, diff = op.diff }) end
-        end
-        if campaign.guest then
-            tell(1, { t = "front", sector = sector, diff = op.diff })
-        elseif secured and mnbCoop and mnbCoop.notice then
-            pcall(mnbCoop.notice, ops.sector(sector).name .. " is secured")
+    -- teammates whose own war is behind this battle: a win here pulls them forward (Pathfinder, topic 8)
+    local pulled = 0
+    if won and type(op) == "table" and type(p.coopMission) == "table" then
+        for seat, fr in pairs(campaign.friendRosters) do
+            local fought = (p.coopMission.seats or {})[seat] ~= nil or (seat == 1 and campaign.guest)
+            if fought and not ownsTheWar(seat) and fr.landed ~= false and tonumber(fr.at) and fr.at < (tonumber(op.sector) or 0) then pulled = pulled + 1 end
         end
     end
-    if sector and campaign.guest then campaign.sendCampaign(p, won) end
+    local sector, secured, kind, closed = ops.finish(p, won)
+    -- the battle's result, the same for everyone it counts for (plans/front-line.md topic 1): a win on
+    -- the map, and the days ahead (first try +1, after a retry 0, lost -1). own: it is his war.
+    if sector then
+        local msg = { t = "front", sector = sector, diff = op.diff, won = won and true or false, kind = kind }
+        for seat = 2, net.MAX_SEATS do
+            if net.role == "host" and net.seats[seat] then
+                local m = msg
+                if ownsTheWar(seat) then m = copyData(msg, 0) m.own = true end
+                net.sendTo(seat, m)
+            end
+        end
+        if campaign.guest then
+            tell(1, msg)
+        else
+            -- the war's own player is this one: his ribbons (topic 8)
+            if won and ribbons then
+                pcall(ribbons.missionWon, p, op.diff)
+                if kind == "hold" then pcall(ribbons.giveOn, p, 208) end
+                if pulled > 0 and ribbons.statOn(p, "pulled", pulled) >= 5 then pcall(ribbons.giveOn, p, 211) end
+            end
+            if ribbons and ops.ahead(p) >= ops.MAX_AHEAD then pcall(ribbons.giveOn, p, 210) end
+            if mnbCoop and mnbCoop.notice then
+                if won and secured then pcall(mnbCoop.notice, ops.sector(sector).name .. " is secured") end
+                if won and kind == "hold" then pcall(mnbCoop.notice, "The Hold is won: your war is out of the pocket") end
+                if closed then pcall(mnbCoop.notice, "Encircled: " .. ops.ENCIRCLE_AT .. " days ahead, the line has closed behind you. Only a Hold breaks out") end
+            end
+        end
+    end
+    if sector and campaign.guest then campaign.sendCampaign(p, won, pulled) end
     campaign.sendResults()
     campaign.save()
 end
 
--- Teammate: a win with the host counts on your own map.
+-- Teammate: a win with the host, as it counts on your own map (ops.recordFor: your own sector, or
+-- one step forward when the battle was ahead of your war; nothing when it was behind it).
+-- A lost battle that counts on your war (in your sector or ahead of it) costs a day ahead (topic 5).
 function campaign.onFront(msg)
-    local s = ops.sector(msg.sector)
-    if not s then return end
-    local secured
-    campaign.withProfile(function(p) secured = ops.record(p, tonumber(msg.sector), msg.diff) end)
-    if mnbCoop and mnbCoop.notice then
-        pcall(mnbCoop.notice, s.name .. (secured and " is secured, on your own map too" or ": a win, on your own map too"))
+    if not ops.sector(msg.sector) then return end
+    local counted, secured, closed
+    local hold = msg.kind == "hold"
+    local kind = (msg.won == false and "lost") or (msg.kind == "retry" and "retry") or "first"
+    campaign.withProfile(function(p)
+        -- every mission won counts its difficulty's points (topic 8); a teammate's Hold won: the relief
+        if kind ~= "lost" and ribbons then
+            ribbons.missionWon(p, msg.diff)
+            if hold and not msg.own then ribbons.giveOn(p, 209) end
+        end
+        if kind == "lost" then
+            if ops.countsFor(p, msg.sector) then counted, closed = 0, ops.addResult(p, "lost") end
+        elseif not hold then -- (a Hold won breaks the pocket of the war it was fought in, and moves nobody's map: topic 7)
+            counted, secured = ops.recordFor(p, msg.sector, msg.diff)
+            if counted then closed = ops.addResult(p, kind) end
+        end
+        if ribbons and ops.ahead(p) >= ops.MAX_AHEAD then ribbons.giveOn(p, 210) end
+    end)
+    if not (mnbCoop and mnbCoop.notice) then return end
+    if counted and counted ~= 0 then
+        local s = ops.sector(counted)
+        local how = counted == tonumber(msg.sector) and "" or " (pulled forward by a teammate's war)"
+        pcall(mnbCoop.notice, s.name .. (secured and " is secured on your map" or ": a win on your map") .. how)
     end
+    if closed then pcall(mnbCoop.notice, "Encircled: your war is " .. ops.ENCIRCLE_AT .. " days ahead, the line has closed behind it. Only a Hold breaks out") end
 end
 
 -- Host: a player left mid-mission. Their soldiers go with
@@ -1136,18 +1347,25 @@ end
 -- slots are free: a player who joins during the mission brings soldiers in there.
 local LEAVE_TIMEOUT = 30 -- seconds; a soldier who can't reach the edge is taken off anyway
 
+-- A squad soldier goes: he walks off the nearest edge, top or bottom (left: he pulled back to the
+-- start line), and nobody commands him on the way.
+local function pullOut(t, left)
+    t.coopNpc, t.coopLeaving, t.coopLeftAt, t.coopSquad = 1, 1, love.timer.getTime(), nil
+    t.selected = false
+    if left then
+        t.coopExitX, t.coopExitY = -200, nil
+    else
+        t.coopExitY = ((tonumber(t.y) or 360) < 360) and -200 or 920
+    end
+end
+
 function campaign.onSeatLeft(seat)
     campaign.friendRosters[seat] = nil
     local p = campaign.profile
     if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
     if type(player) ~= "table" or player.gameState ~= 0 then return end
-    local now = love.timer.getTime()
     for _, t in ipairs(p.deployedTroops or {}) do
-        if type(t) == "table" and t.coopSquad == 1 and t.coopSeat == seat then
-            t.coopNpc, t.coopLeaving, t.coopLeftAt, t.coopSquad = 1, 1, now, nil
-            t.selected = false
-            t.coopExitY = ((tonumber(t.y) or 360) < 360) and -200 or 920
-        end
+        if type(t) == "table" and t.coopSquad == 1 and t.coopSeat == seat then pullOut(t) end
     end
     print("[mnb_coop] seat " .. seat .. " left: their soldiers are pulling out")
 end
@@ -1160,126 +1378,669 @@ function campaign.updateLeavers()
     if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
     if type(player) ~= "table" or player.gameState ~= 0 then return end
     local now = love.timer.getTime()
+    -- Those walking off still count in the game's squad (squadSize): the mission is won when every
+    -- squad soldier is past the end line, and lost when every one is back past the start line
+    -- (urb_engine.lua:6641, 6753). Once everyone else is past the one or back past the other, the
+    -- ones leaving are taken off at once, so they don't hold that up.
+    local standing, past, back = 0, 0, 0
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopLeaving ~= 1 and t.playerControlled == 1 and t.faction == "allied"
+            and (tonumber(t.health) or 0) > 10 and (tonumber(t.dead) or 0) == 0 then
+            standing = standing + 1
+            if (tonumber(t.x) or 0) > (tonumber(player.endLine) or 12600) then past = past + 1 end
+            if (tonumber(t.x) or 0) < 300 then back = back + 1 end
+        end
+    end
+    local hurry = standing > 0 and (past == standing or back == standing)
     for _, t in ipairs(p.deployedTroops or {}) do
         if type(t) == "table" and t.coopLeaving == 1 then
-            local gone = (tonumber(t.y) or 0) < -80 or (tonumber(t.y) or 0) > 800
-                or now - (t.coopLeftAt or now) > LEAVE_TIMEOUT or not isAlive(t)
+            local gone = hurry or (tonumber(t.y) or 0) < -80 or (tonumber(t.y) or 0) > 800 or (tonumber(t.x) or 0) < -80
+                or now - (t.coopLeftAt or now) > LEAVE_TIMEOUT or now < (t.coopLeftAt or now) or not isAlive(t)
             if gone then
                 t.coopLeaving, t.coopGone = nil, 1
                 t.playerControlled, t.npc = 0, 1
                 t.x, t.y, t.targetx, t.targety = -9999, -9999, -9999, -9999
             else
-                t.targetx, t.targety = t.x, t.coopExitY
+                t.targetx, t.targety = t.coopExitX or t.x, t.coopExitY or t.y
                 t.selected = false
             end
         end
     end
     campaign.fillFreeSlots()
+    campaign.updateFight()
 end
 
--- Host: a player who joined during the mission brings their soldiers into the
--- slots a leaver freed: in from the left edge, like the game's reinforcements
--- (bcChecks.lua:1348-1379: x 50, y 350 +-50, heading for the front).
+-- ---------------------------------------------------------------- host: joining and leaving a battle
+-- (plans/front-line.md topics 10-12) A teammate who comes in during a battle picks his four on the
+-- pre-join screen (lobby.drawJoin) and they come in near the front, from the top or the bottom
+-- edge. A lone player's grunts pull out then, and come back when he is alone again. Germans follow
+-- players: a quarter more of them come in with each player past the first, and when one goes, as
+-- many Germans with nobody in sight leave the map, so leaving and coming back gains nothing. A
+-- player can pull his soldiers back past the start line alone: they go home with what they
+-- earned, it costs no day, and he watches the rest of the battle.
+
+-- Around the game's clearNPCs (mnb_coop_main.lua): the soldiers parked in squad slots look like
+-- squad soldiers to it for that moment, so it leaves them where they are.
+function campaign.holdSlots()
+    local p = campaign.profile
+    if type(p) ~= "table" or type(p.coopMission) ~= "table" or type(p.deployedTroops) ~= "table" then return nil end
+    local kept = {}
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.faction == "allied" and t.playerControlled ~= 1 then
+            kept[t] = t.playerControlled
+            t.playerControlled = 1
+        end
+    end
+    return kept
+end
+
+function campaign.releaseSlots(kept)
+    for t, pc in pairs(kept) do t.playerControlled = pc end
+end
+
+-- whose squad slot i is: "owner" (this save's player) or the person's id
+local function slotPerson(p, i)
+    local seat = (p.coopSlotSeats or {})[i]
+    if isOwnersSeat(seat) then return "owner" end
+    return (p.coopSlotOwners or {})[i] or ("seat" .. tostring(seat))
+end
+
+-- How many players fight in the battle now: people with soldiers of their own in it who haven't
+-- pulled out (the fallen count: their player is still in it). Grunts are nobody's. Also
+-- { person = one of his slots }.
+function campaign.fightingCount(p)
+    p = p or campaign.profile
+    local set, n = {}, 0
+    if type(p) ~= "table" or type(p.deployedTroops) ~= "table" then return 0, set end
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopNpc ~= 1 and t.coopGrunt ~= 1 and t.faction == "allied" then
+            local who = slotPerson(p, i)
+            if not set[who] then set[who], n = i, n + 1 end
+        end
+    end
+    return n, set
+end
+
+-- A newcomer's place in the squad: a slot whose soldier is gone (pulled out, off the map), else a
+-- new one after the last, up to 12 (whoever stood there, an NPC or a German, goes to the end of the
+-- list). nil: no room yet.
+local function takeSlot(p, s)
+    local troops = p.deployedTroops
+    local n = tonumber(p.coopSquadTarget) or 6
+    for i = 1, n do
+        local t = troops[i]
+        if type(t) == "table" and t.coopNpc == 1 and t.coopGone == 1 then
+            troops[i] = s
+            troops[#troops + 1] = t -- (parked out of the squad: the game clears him after the mission)
+            return i
+        end
+    end
+    if n >= maxSquad() then return nil end
+    n = n + 1
+    if troops[n] ~= nil then troops[#troops + 1] = troops[n] end
+    troops[n] = s
+    p.coopSquadTarget = n
+    return n
+end
+
+-- how many newcomers the squad has room for now
+local function roomFor(p)
+    local n, room = tonumber(p.coopSquadTarget) or 6, 0
+    for i = 1, n do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopNpc == 1 and t.coopGone == 1 then room = room + 1 end
+    end
+    return room + math.max(0, maxSquad() - n)
+end
+
+-- Soldier s of the player in `seat` (pos: his roster card; nil for a grunt) into the battle at x, y,
+-- heading for tx, ty. Returns his slot, or nil if there is no room.
+local function bringIn(p, s, seat, pos, x, y, tx, ty)
+    local usedIds = {}
+    for _, t in ipairs(p.deployedTroops) do if type(t) == "table" and t.id then usedIds[t.id] = true end end
+    s.coopSquad, s.coopSeat, s.coopPos = 1, seat, pos
+    s.coopXpBefore = tonumber(s.xp) or 0
+    if not s.id or usedIds[s.id] then s.id = randNbr(9999999999) end
+    if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
+    s.x, s.y, s.targetx, s.targety = x, y, tx, ty
+    s.state, s.morale = "idle", math.max(tonumber(s.morale) or 100, 30)
+    s.playerControlled, s.npc, s.selected = 1, 0, false
+    -- his veterancy saves, as the game gives them at a battle's start (bcChecks.lua:548); Pocket Survivor's one more
+    s.save = (tonumber(s.maxSave) or 0) + ((ribbons and s.coopGrunt ~= 1 and ribbons.listHas(campaign.ribsOf(seat), 208)) and 1 or 0)
+    local i = takeSlot(p, s)
+    if not i then return nil end
+    p.coopSlotSeats, p.coopSlotPos, p.coopSlotOwners = p.coopSlotSeats or {}, p.coopSlotPos or {}, p.coopSlotOwners or {}
+    p.coopSlotSeats[i], p.coopSlotPos[i] = seat, pos
+    local sitting = net.seats[seat]
+    p.coopSlotOwners[i] = sitting and (sitting.steamId or sitting.name) or nil
+    if p.coopSlotUids then p.coopSlotUids[i] = s.coopUid end
+    if p.coopSlotFirst then p.coopSlotFirst[i] = s.coopUid end
+    return i
+end
+
+-- (plans/front-line.md topic 2) A squad joining a battle ahead of its own war comes by parachute; one
+-- behind walks in, attached to the company; into a pocket (encircled), always by parachute. The
+-- war's own player never does. A look only: the men stand where they would have walked to.
+function campaign.byChute(p, seat)
+    if seat == nil or ownsTheWar(seat) then return false end
+    local m, op = p.coopMission, p.coopOp
+    if type(m) == "table" and (m.encircled or m.hold) then return true end
+    local fr = campaign.friendRosters[seat]
+    return fr ~= nil and tonumber(fr.at) ~= nil and type(op) == "table" and fr.at < (tonumber(op.sector) or 0)
+end
+
+-- the game's own parachute over soldier t, coming down (createAirborneParachute, urb_engine.lua:17038).
+-- Its kind is renamed: the game's would land a paratrooper of its own (particlesSystem.lua:73-86).
+local function chuteOver(t)
+    if type(addParticle) ~= "function" or type(player) ~= "table" or type(player.topParticles) ~= "table" then return end
+    local part = {}
+    addParticle(part, "parachuteAllied", t.x, t.y, 0)
+    part.typez = "coopChute"
+    table.insert(player.topParticles, part)
+end
+
+-- Why the teammate in `seat` (roster fr, person who) can't come into this battle now, or nil.
+function campaign.whyNotJoin(fr, who)
+    local p = campaign.profile
+    local op = type(p) == "table" and type(p.coopOp) == "table" and p.coopOp or nil
+    if not campaign.mayFight(fr) then
+        if op and ops.diff(op.diff).finished and not fr.finished then return "MASTER is for those who have won the war once: you watch this one" end
+        return "Your war starts on Omaha Beach: you watch this one"
+    end
+    local m = type(p) == "table" and p.coopMission
+    if type(m) == "table" and m.retreated and m.retreated[who] then return "You pulled back from this battle: you watch the rest of it" end
+    return nil
+end
+
+-- Host, every battle frame: a teammate who pressed DEPLOY on the pre-join screen ("joinFight") comes
+-- in with the top four of his roster, near the front, from the top or the bottom edge.
 function campaign.fillFreeSlots()
     local p = campaign.profile
     if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
     if type(player) ~= "table" or player.gameState ~= 0 or net.role ~= "host" then return end
-    local troops, seats, poss = p.deployedTroops, p.coopSlotSeats or {}, p.coopSlotPos or {}
-    p.coopSlotOwners = p.coopSlotOwners or {}
-    local owners = p.coopSlotOwners
-    -- a seat number is reused by whoever joins next: slots belong to a PERSON
-    -- (Steam id, else name), so compare who sits in the seat now
-    local function who(seat)
-        local s = net.seats[seat]
-        return s and (s.steamId or s.name) or nil
-    end
-    local free, inMission = {}, {}
-    for i = 1, tonumber(p.coopSquadTarget) or 6 do
-        local t, s = troops[i], seats[i]
-        if s and s ~= 1 then
-            local here = who(s) ~= nil and who(s) == owners[i]
-            if here then
-                inMission[s] = (inMission[s] or 0) + 1 -- soldiers this person already has out there
-            elseif type(t) == "table" and t.coopNpc == 1 and t.coopLeaving ~= 1 then -- (not one the host commands for someone away)
-                free[#free + 1] = i
-            end
-        end
-    end
-    if #free == 0 then return end
+    local m = p.coopMission
+    m.seats, m.forward = m.seats or {}, m.forward or {}
+    local _, set = campaign.fightingCount(p)
     for seat = 2, net.MAX_SEATS do
-        local fr = campaign.friendRosters[seat]
-        local share = tonumber(p.coopMission.share) or campaign.share() -- as at mission start, at most the free slots
-        local already = inMission[seat] or 0
-        -- (someone who joins a MASTER battle without having secured the map watches it)
-        local allowed = fr and (fr.finished or not (type(p.coopOp) == "table" and ops.diff(p.coopOp.diff).finished))
-        if #free > 0 and net.seats[seat] and already < share and allowed then
-            -- their roster in order, minus the soldiers already out there
-            local out = {}
-            for i2 = 1, tonumber(p.coopSquadTarget) or 6 do
-                local t2 = troops[i2]
-                if type(t2) == "table" and seats[i2] == seat and owners[i2] == who(seat) and t2.coopPos then out[t2.coopPos] = true end
-            end
+        local fr, who = campaign.friendRosters[seat], campaign.personIn(seat)
+        if fr and fr.deploy and who and set[who] then fr.deploy = nil end -- (in it already)
+        if fr and fr.deploy and who and (tonumber(player.landed) or 1) ~= 0 then -- (not while the boats come in)
+            local why = campaign.whyNotJoin(fr, who)
             local list = {}
-            for _, e in ipairs(fr.soldiers) do
-                if isAlive(e.soldier) and not out[e.pos] then list[#list + 1] = e end
-            end
+            for _, e in ipairs(fr.soldiers) do if isAlive(e.soldier) then list[#list + 1] = e end end
             table.sort(list, function(a, b) return priorityIndex(a.pos) < priorityIndex(b.pos) end)
-            local usedIds = {}
-            for _, t in ipairs(troops) do if type(t) == "table" and t.id then usedIds[t.id] = true end end
-            local n = already
-            for _, e in ipairs(list) do
-                if n < share and #free > 0 then
-                    local i = table.remove(free, 1)
-                    local old = troops[i]
-                    local s = copyData(e.soldier, 0)
-                    s.coopSquad, s.coopSeat, s.coopPos = 1, seat, e.pos
-                    s.coopXpBefore = tonumber(s.xp) or 0
-                    if not s.id or usedIds[s.id] then s.id = randNbr(9999999999) end
-                    s.x, s.y = 50, 350 + randNbr(100) - 50
-                    s.targetx = type(alliedFrontLine) == "function" and alliedFrontLine() or 300
-                    s.targety = s.y
-                    s.state, s.morale = "idle", math.max(tonumber(s.morale) or 100, 30)
-                    troops[i] = s
-                    if type(old) == "table" then troops[#troops + 1] = old end -- the parked leaver, out of the squad
-                    seats[i], poss[i] = seat, e.pos
-                    owners[i] = who(seat)
-                    if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
-                    if p.coopSlotUids then p.coopSlotUids[i] = s.coopUid end
-                    if p.coopSlotFirst then p.coopSlotFirst[i] = s.coopUid end
-                    n = n + 1
+            local bring = math.min(campaign.share(), tonumber(fr.deploy) or campaign.share()) -- (he may bring fewer)
+            for k = #list, bring + 1, -1 do list[k] = nil end
+            if not why and #list == 0 then why = "None of your soldiers can fight" end
+            if why then
+                fr.deploy = nil
+                tell(seat, { t = "joinNo", why = why })
+            elseif roomFor(p) >= #list then -- (else: once the ones leaving are off the map)
+                fr.deploy = nil
+                local top = randNbr(2) == 1
+                local chute = campaign.byChute(p, seat)
+                local front = type(alliedFrontLine) == "function" and alliedFrontLine() or 600
+                local x0 = math.max(360, front - 260)
+                for k, e in ipairs(list) do
+                    local x = x0 + (k - 1) * 45 + randNbr(30)
+                    local ty = top and 140 + randNbr(140) or 440 + randNbr(140)
+                    -- (by parachute: down where he would have walked to)
+                    local i = bringIn(p, copyData(e.soldier, 0), seat, e.pos, x, chute and ty or (top and -40 or 760), x, ty)
+                    if i and chute then chuteOver(p.deployedTroops[i]) end
                 end
-            end
-            if n > already then
-                p.coopMission.seats[seat] = who(seat) or true
-                inMission[seat] = n
-                print(string.format("[mnb_coop] seat %d's soldiers come in as reinforcements (%d)", seat, n - already))
+                m.seats[seat], m.forward[who] = who, true
+                set[who] = true
+                print(string.format("[mnb_coop] seat %d comes into the battle with %d soldiers, %s", seat, #list,
+                    chute and "by parachute" or ("from the " .. (top and "top" or "bottom"))))
             end
         end
     end
 end
 
--- =============================================================================
--- LEVEL CAP: no farming the easy missions. Each difficulty has the highest level a
--- soldier can reach on it (coop_operations.DIFFS: EASY 2, NORMAL 5, HARD 8, BRUTAL none;
--- before 1.6 it went by the war's day). A veteran above it fights along and earns nothing. A
--- soldier reaches level L at 10*(L-1) XP (giveXp, urb_engine.lua:14694-14730), so a
--- cap of L keeps XP below 10*L.
--- =============================================================================
-
--- the cap that applies right now: the results being applied, else the mission's
-function campaign.currentCap()
-    if campaign.applyingCap then return campaign.applyingCap end
-    local p = campaign.profile
-    return type(p) == "table" and type(p.coopMission) == "table" and tonumber(p.coopMission.cap) or 11
+-- How many Germans one player brings: a quarter of the field's (30, an assault 45, with the battle
+-- conditions' and the difficulty's on top: resetEnemies, urb_engine.lua:40436). Kept for the battle.
+function campaign.menShare(p)
+    p = p or campaign.profile
+    local m = type(p.coopMission) == "table" and p.coopMission or nil
+    if m and tonumber(m.menShare) then return m.menShare end
+    local base = ((tonumber(p.bcModAssault) or 0) > 0 and 45 or 30) + (tonumber(p.bcModAxisTroopBonus) or 0)
+    local n = math.max(0, math.floor(base * campaign.MEN_PER_PLAYER + 0.5))
+    if m then m.menShare = n end
+    return n
 end
 
--- How much of `xp` a soldier may still earn under a cap (0 when he's at it).
-function campaign.cappedXp(dude, xp, cap)
-    if cap >= 11 then return xp end
-    local top = 10 * cap - 0.01
-    local have = tonumber(dude.xp) or 0
-    if have >= top then return 0 end
-    return math.min(xp, top - have)
+-- Host, as the game fills a new field (resetEnemies): how many Germans to add to its count for the
+-- players past the first.
+function campaign.startMen()
+    local p = campaign.profile
+    if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return 0 end
+    local n = campaign.fightingCount(p)
+    p.coopMission.menShare = nil -- (this field's)
+    p.coopMission.menFor = math.max(1, n)
+    return campaign.menShare(p) * math.max(0, n - 1)
+end
+
+-- Germans come in for a player who joined: ahead of the front, further than anyone sees.
+local function germansIn(n)
+    if n <= 0 or type(spawnAxisTroops) ~= "function" then return end
+    local front = type(alliedFrontLine) == "function" and alliedFrontLine() or 300
+    local far = (tonumber(player.endLine) or 12600) - 100
+    for _ = 1, n do spawnAxisTroops(math.min(front + 900 + randNbr(900), far), randNbr(720), "") end
+    print("[mnb_coop] " .. n .. " more Germans come in for the new player")
+end
+
+-- n Germans with nobody in sight (enemyDetected, urb_engine.lua:19080) leave the map, the ones
+-- furthest from the front first: off the nearest edge, top or bottom.
+local CHASE_TIMEOUT = 40
+local function germansOut(n)
+    local list = {}
+    for _, t in ipairs(player.deployedTroops) do
+        if type(t) == "table" and t.faction == "axis" and t.tag == "axis" and (tonumber(t.npc) or 0) == 1 and not t.coopChase
+            and (tonumber(t.health) or 0) > 10 and (tonumber(t.dead) or 0) == 0 then
+            local ok, seen = pcall(enemyDetected, t)
+            if not ok or (tonumber(seen) or 0) == 0 then list[#list + 1] = t end
+        end
+    end
+    table.sort(list, function(a, b) return (tonumber(a.x) or 0) > (tonumber(b.x) or 0) end)
+    local now = love.timer.getTime()
+    for k = 1, math.min(n, #list) do
+        local t = list[k]
+        t.coopChase, t.coopChaseAt = ((tonumber(t.y) or 360) < 360) and -200 or 920, now
+    end
+    print(string.format("[mnb_coop] %d Germans leave with the player who went", math.min(n, #list)))
+end
+
+-- every frame: the Germans who are leaving keep walking off; once off the map, they are gone
+local function updateChasers(p)
+    local troops, now = player.deployedTroops, love.timer.getTime()
+    local squadEnd = tonumber(p.coopSquadTarget) or 6
+    for i = #troops, squadEnd + 1, -1 do
+        local t = troops[i]
+        if type(t) == "table" and t.coopChase then
+            local at = tonumber(t.coopChaseAt) or now
+            if (tonumber(t.health) or 0) <= 10 or (tonumber(t.dead) or 0) ~= 0 then
+                t.coopChase, t.coopChaseAt = nil, nil -- (caught on the way: he stays where he fell)
+            elseif (tonumber(t.y) or 0) < -80 or (tonumber(t.y) or 0) > 800 or now - at > CHASE_TIMEOUT or now < at then
+                table.remove(troops, i)
+            else
+                t.targetx, t.targety = t.x, t.coopChase
+                t.retreating = math.max(tonumber(t.retreating) or 0, 2)
+            end
+        end
+    end
+end
+
+-- A player's soldiers pulled back past the start line, alone: what they earned goes home with them
+-- now (results to a teammate; the owner's settle with the mission), and they walk off the left edge.
+local function retreatAlone(p, who, slots)
+    local m = p.coopMission
+    m.retreated = m.retreated or {}
+    m.retreated[who] = true
+    local list, seat = {}, nil
+    for _, i in ipairs(slots) do
+        local t = p.deployedTroops[i]
+        if isAlive(t) then
+            local pos = (p.coopSlotPos or {})[i]
+            if who == "owner" then
+                m.backHome = m.backHome or {}
+                if pos then m.backHome[pos] = copyData(t, 0) end
+            else
+                seat = seat or seatHere(p, i)
+                list[#list + 1] = { pos = pos, first = (p.coopSlotFirst or {})[i], soldier = plainSoldier(t) }
+            end
+            pullOut(t, true)
+        elseif type(t) == "table" then
+            t.coopNpc, t.coopGone = 1, 1 -- (a fallen one: told about already)
+        end
+    end
+    if seat and #list > 0 then
+        campaign.deliverResults(seat, list)
+        tell(seat, { t = "pulledBack" })
+    end
+    local name = who == "owner" and "You" or (seat and net.seats[seat] and net.seats[seat].name) or "A teammate"
+    if mnbCoop and mnbCoop.notice and who == "owner" then pcall(mnbCoop.notice, "Your soldiers pulled back: they are out of this battle") end
+    print("[mnb_coop] " .. name .. " pulled back alone: their soldiers leave the battle")
+end
+
+local backSince = {} -- person -> when all his soldiers standing were back past the start line
+
+-- Who pulls back alone: everyone of his still standing is behind the start line (x < 300, the
+-- game's own retreat line, urb_engine.lua:6753) for a second, after he had been past it, while a
+-- teammate still fights further on. (Everyone back: the game's own retreat.)
+local function watchRetreats(p)
+    local m = p.coopMission
+    m.forward = m.forward or {}
+    local per = {}
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopNpc ~= 1 and t.coopGrunt ~= 1 and t.faction == "allied" then
+            local who = slotPerson(p, i)
+            local e = per[who] or { slots = {}, standing = 0, back = 0 }
+            per[who] = e
+            e.slots[#e.slots + 1] = i
+            if isAlive(t) and (tonumber(t.health) or 0) > 10 then
+                e.standing = e.standing + 1
+                local x = tonumber(t.x) or 0
+                if x >= 320 then m.forward[who] = true end
+                if x < 300 then e.back = e.back + 1 end
+            end
+        end
+    end
+    local now = love.timer.getTime()
+    for who, e in pairs(per) do
+        local others = false
+        for w2, e2 in pairs(per) do if w2 ~= who and e2.standing > e2.back then others = true end end
+        if others and e.standing > 0 and e.back == e.standing and m.forward[who] then
+            backSince[who] = backSince[who] or now
+            if now - backSince[who] >= 1 then
+                backSince[who] = nil
+                retreatAlone(p, who, e.slots)
+                return
+            end
+        else
+            backSince[who] = nil
+        end
+    end
+end
+
+-- Encircled (plans/front-line.md topic 6): every ops.FLANK_EVERY seconds of battle (not paused), a
+-- chance (ops.flankChance) that 2 to 4 Germans come in from the top or the bottom edge, a little ahead
+-- of the squad, heading for it. No call needed: the line is behind you too.
+local function flankAttacks(p, m, dt)
+    if not m.encircled or (tonumber(player.landed) or 1) == 0 then return end
+    m.flankT = (tonumber(m.flankT) or 0) + dt
+    if m.flankT < ops.FLANK_EVERY then return end
+    m.flankT = 0
+    if love.math.random() >= ops.flankChance(m.ahead) or type(spawnAxisTroops) ~= "function" then return end
+    -- the squad: where its men stand
+    local sx, sy, n = 0, 0, 0
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopNpc ~= 1 and isAlive(t) and tonumber(t.x) then sx, sy, n = sx + t.x, sy + (tonumber(t.y) or 360), n + 1 end
+    end
+    if n == 0 then return end
+    sx, sy = sx / n, sy / n
+    local top = love.math.random() < 0.5
+    local count = 1 + randNbr(3) -- (2 to 4)
+    for k = 1, count do
+        local x = sx + 150 + randNbr(350) + k * 30
+        spawnAxisTroops(x, top and -30 or 750, "")
+        local g = player.deployedTroops[#player.deployedTroops]
+        if type(g) == "table" and g.faction == "axis" then g.targetx, g.targety = x - 100, sy + randNbr(120) - 60 end
+    end
+    m.flanked = (tonumber(m.flanked) or 0) + count
+    print(string.format("[mnb_coop] encircled: %d Germans at the %s flank", count, top and "top" or "bottom"))
+end
+campaign._flankAttacks = flankAttacks -- (tests)
+
+-- ---------------------------------------------------------------- the Hold (plans/front-line.md topic 7)
+-- A campaign battle on the sector's own ground, with no Germans on it at the start (resetEnemies is
+-- skipped, mnb_coop_main.lua) and a camp built where the squad stands: the HQ tent in the middle, a
+-- trench on the right facing the attack, bunkers at the top and the bottom. Three heavy waves made of
+-- Classic's own blitzes (mnb2.lua:5729-5875: plain Wehrmacht 15, Volksgrenadiers 20, Grenadiers 14 and
+-- an officer, two halftracks), never the V1 or the Special Weapons; a third of each wave's infantry at
+-- the top and bottom flanks. Sizes go by the difficulty and the players, like the field's. Won when
+-- the last wave is in and no German is left standing.
+campaign.HOLD_X = 700 -- the camp's middle
+campaign.HOLD_WAVES = {
+    { { "wehrmacht", 15 } },
+    { { "wehrmacht", 12 }, { "volks", 20 } },
+    { { "grenadier", 14 }, { "halftrack", 2 } },
+}
+campaign.HOLD_FIRST, campaign.HOLD_GAP, campaign.HOLD_NEXT = 15, 150, 0.25 -- s to the first, s at most between, share left
+
+-- the camp's ground cleared of the map's own pieces (houses, trees, wire, mines): a strip across the map
+local function clearCamp(x1, x2)
+    local function inside(o) return type(o) == "table" and tonumber(o.x) and o.x > x1 and o.x < x2 end
+    for _, name in ipairs({ "buildings", "placeables", "deco", "forest", "rocks", "lootables", "mineField", "losBlockers" }) do
+        local list = player[name]
+        for k = #(type(list) == "table" and list or {}), 1, -1 do
+            local o = list[k]
+            if inside(o) then
+                if o.cheeseID and type(deleteRelatedCover) == "function" then pcall(deleteRelatedCover, o.cheeseID) end
+                table.remove(list, k)
+            end
+        end
+    end
+    local ground = type(player.groundType) == "table" and player.groundType or {}
+    for k = #ground, 1, -1 do -- (cover and wire; water and roads stay)
+        local g = ground[k]
+        if inside(g) and ((tonumber(g.cover) or 0) > 0 or g.name == "wire") then table.remove(ground, k) end
+    end
+end
+
+-- Host, after the game set the battle up: the camp, and everyone in it.
+function campaign.setupHold()
+    local p = campaign.profile
+    local m = type(p) == "table" and p.coopMission
+    if type(m) ~= "table" or not m.hold or m.camp then return end
+    m.camp, m.wave, m.waveT = 1, 0, 0
+    local cx = campaign.HOLD_X
+    if type(clearEnemyNPCs) == "function" then pcall(clearEnemyNPCs) end -- (an assault's armour, anything the game put out)
+    clearCamp(cx - 360, cx + 560)
+    local function build(fn, ...) if type(_G[fn]) == "function" then pcall(_G[fn], ...) end end
+    build("createMNB2Tent", cx, 360) -- the HQ
+    build("createMNB2Trench", cx + 250, 255) -- the trench on the right, facing the attack
+    build("createMNB2Trench", cx + 250, 465)
+    build("createMNB2WoodBunker", cx, 120) -- the top and bottom sides
+    build("createMNB2WoodBunker", cx, 600)
+    build("createMNB2Wire", cx + 430, 230) -- wire in front
+    build("createMNB2Wire", cx + 430, 490)
+    local troops, k = p.deployedTroops, 0
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = troops[i]
+        if type(t) == "table" and t.coopNpc ~= 1 then
+            k = k + 1
+            t.x = cx - 60 + (k % 4) * 70 + randNbr(20)
+            t.y = 170 + ((k * 61) % 380)
+            t.targetx, t.targety = t.x, t.y
+        end
+    end
+    player.endLine = 99999 -- (nobody wins this one by walking off the far end)
+    print("[mnb_coop] the Hold: the camp is built, " .. k .. " soldiers in it")
+end
+
+-- the Germans still standing
+local function germansLeft()
+    local n = 0
+    for _, t in ipairs(player.deployedTroops) do
+        if type(t) == "table" and t.faction == "axis" and (tonumber(t.health) or 0) > 10 and (tonumber(t.dead) or 0) == 0 then n = n + 1 end
+    end
+    for _, v in ipairs(type(player.deployedVehicles) == "table" and player.deployedVehicles or {}) do
+        if type(v) == "table" and v.faction == "axis" and (tonumber(v.health) or 0) > 0 then n = n + 1 end
+    end
+    return n
+end
+campaign.germansLeft = germansLeft
+
+-- one blitz of a wave, `n` men of `kind`
+local function holdBlitz(kind, n, cx)
+    if kind == "halftrack" then
+        for k = 1, n do
+            if type(spawnSdkfz) == "function" and pcall(spawnSdkfz) then
+                local v = player.deployedVehicles[#player.deployedVehicles]
+                if type(v) == "table" then v.y, v.targety, v.maxMorale = 50 + k * 150 % 620, 50 + k * 150 % 620, 97 end
+            end
+        end
+        return
+    end
+    local ify = ({ volks = "volksify", grenadier = "grenify" })[kind]
+    for k = 1, n do
+        local flank = k % 3 == 0 -- (encircled: a third of them at the top and bottom)
+        local x = flank and cx + 350 + randNbr(700) or cx + 1900 + randNbr(900)
+        local y = flank and ((k % 2 == 0) and -30 or 750) or randNbr(720)
+        spawnAxisTroops(x, y, "")
+        local g = player.deployedTroops[#player.deployedTroops]
+        if type(g) == "table" and g.faction == "axis" then
+            if ify and type(_G[ify]) == "function" then pcall(_G[ify], g) end
+            g.x, g.y = x, y
+            g.targetx, g.targety = cx + 150 + randNbr(300), flank and (y < 0 and 160 or 560) or y
+        end
+    end
+    if kind == "grenadier" then -- (their officer, as the game's blitz has)
+        spawnAxisTroops(cx + 2000, randNbr(720), "")
+        local o = player.deployedTroops[#player.deployedTroops]
+        if type(o) == "table" then o.tag, o.name, o.morale = "officer", "German Officer", 100 end
+    end
+end
+
+-- Host, every battle frame of a Hold: the waves, and the win.
+local function updateHold(p, m, dt)
+    local cx = campaign.HOLD_X
+    m.waveT = (tonumber(m.waveT) or 0) + dt
+    local wave = tonumber(m.wave) or 0
+    local left = germansLeft()
+    if wave < #campaign.HOLD_WAVES then
+        local due = wave == 0 and m.waveT >= campaign.HOLD_FIRST
+            or wave > 0 and (m.waveT >= campaign.HOLD_GAP or left <= (tonumber(m.waveSize) or 0) * campaign.HOLD_NEXT)
+        if not due then return end
+        wave = wave + 1
+        local D = ops.diff(type(p.coopOp) == "table" and p.coopOp.diff or 2)
+        local players = math.max(1, (campaign.fightingCount(p)))
+        local scale = D.men * (1 + campaign.MEN_PER_PLAYER * (players - 1))
+        local size = 0
+        for _, b in ipairs(campaign.HOLD_WAVES[wave]) do
+            local n = math.max(1, math.floor(b[2] * scale + 0.5))
+            if b[1] == "halftrack" then n = math.min(4, math.max(1, math.floor(b[2] * D.men + 0.5))) end
+            holdBlitz(b[1], n, cx)
+            size = size + n
+        end
+        m.wave, m.waveT, m.waveSize, m.clearT = wave, 0, size, nil
+        pcall(anounceStuff, "Hold: wave " .. wave .. " of " .. #campaign.HOLD_WAVES .. (wave == #campaign.HOLD_WAVES and ", the last one" or ""))
+        pcall(function() germanAlarm:clone():play() end)
+        print(string.format("[mnb_coop] the Hold: wave %d, %d Germans", wave, size))
+        return
+    end
+    -- the last wave is in: won when nobody is left standing (for a moment: a straggler may still come)
+    if left > 0 then m.clearT = nil return end
+    m.clearT = (tonumber(m.clearT) or 0) + dt
+    if m.clearT >= 3 and not m.won then
+        m.won = true
+        campaign.winHold()
+    end
+end
+
+-- The Hold is won: the game's own end of a won mission, as its finish line does (urb_engine.lua:6729-6749).
+function campaign.winHold()
+    print("[mnb_coop] the Hold is won")
+    player.ui_mapReset, player.ui_sack, player.currentCasualty = 1, 0, 0
+    if type(postMissionAdmin) == "function" then postMissionAdmin() end
+    pcall(love.audio.stop)
+    if player.option_music == 1 then pcall(function() mudAndBloodVictory:clone():play() end) end
+    menuPage = 4
+    if type(clearNPCs) == "function" then clearNPCs() end
+end
+
+-- Host (or alone), every battle frame: who pulls back alone, the grunts, the Germans following the
+-- players, an encircled battle's flank attacks and a Hold's waves.
+local battleClock = nil
+function campaign.updateFight()
+    local p = campaign.profile
+    if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
+    if type(player) ~= "table" or player.gameState ~= 0 or player.gameType == 1 then return end
+    if net.role == "client" then return end
+    local m = p.coopMission
+    -- battle time: the frames' time while the battle runs (not paused; a long stall counts as half a second)
+    local now = love.timer.getTime()
+    local dt = battleClock and math.max(0, math.min(0.5, now - battleClock)) or 0
+    battleClock = now
+    if (tonumber(rawget(_G, "pause")) or 0) == 1 then dt = 0 end
+    watchRetreats(p)
+    updateChasers(p)
+    flankAttacks(p, m, dt)
+    if m.hold then updateHold(p, m, dt) end
+    local n, set = campaign.fightingCount(p)
+    -- the grunts: out when a teammate fights beside the lone player, back when he is alone again.
+    -- One left alone by a teammate who went (pulled back, left the lobby) gets them too, though the
+    -- battle started with two (topic 10); never in a Hold.
+    if n == 1 and (tonumber(m.menFor) or 1) >= 2 and not m.hold then m.gruntsAway = true end
+    local grunts = {}
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopGrunt == 1 and t.coopNpc ~= 1 and isAlive(t) then grunts[#grunts + 1] = t end
+    end
+    if n >= 2 and #grunts > 0 then
+        for _, t in ipairs(grunts) do pullOut(t) end
+        m.gruntsAway = true
+        print("[mnb_coop] the grunts pull out: a teammate has come")
+    elseif n == 1 and m.gruntsAway and #grunts == 0 and roomFor(p) >= campaign.GRUNTS then
+        m.gruntsAway = nil
+        local _, i = next(set)
+        local seat = (p.coopSlotSeats or {})[i] or 1
+        -- (near the front, behind the line, from the top or the bottom edge: never at the far left)
+        local front = type(alliedFrontLine) == "function" and alliedFrontLine() or 600
+        local top = randNbr(2) == 1
+        for k = 1, campaign.GRUNTS do
+            local x = math.max(360, front - 400) + k * 50
+            bringIn(p, asPlayer(p, newGrunt), seat, nil, x, top and -40 or 760, x, top and 160 + randNbr(120) or 440 + randNbr(120))
+        end
+        print("[mnb_coop] alone again: the grunts come back")
+    end
+    -- the Germans follow the players
+    local menFor = tonumber(m.menFor) or n
+    if n >= 1 and n ~= menFor then
+        local share = campaign.menShare(p)
+        if n > menFor then germansIn(share * (n - menFor)) else germansOut(share * (menFor - n)) end
+        m.menFor = n
+    end
+end
+
+-- =============================================================================
+-- WHAT A BATTLE PAYS (1.7.0; the level caps of 1.6 are gone). A soldier reaches level L at
+-- 10*(L-1) XP (giveXp, urb_engine.lua:14694-14730) and a hit pays damage/10/level, so levels
+-- grow about with the square root of what a soldier earns.
+-- =============================================================================
+
+-- Since 1.7.0 there are no level caps (plans/front-line.md topic 4: a forward-only campaign can't
+-- be farmed). What a battle pays goes by its difficulty (topic 3: EASY x0.5 ... BRUTAL x2) and, for
+-- each soldier, by where it is against his own player's war (topic 1: +25% per area ahead, at most
+-- +50%; -25% behind). XP that is not earned in the battle itself (the home soldiers' half of the
+-- average, worked out from what the field earned) is given with campaign.plainXp set.
+campaign.plainXp = false
+
+-- The sector the war of the player in `seat` is at (his roster says so; the host's own is the battle's).
+local function warAt(seat, op)
+    if seat == nil or (seat == 1 and not campaign.guest) then return op.sector end
+    local fr = campaign.friendRosters[seat]
+    return fr and fr.at or op.sector
+end
+
+-- The co-op ribbons of the player in `seat` (their bonuses are for his own soldiers): the war's own
+-- player's are on the profile, a teammate's come with his roster.
+local function ribsOf(seat)
+    if seat == nil then return nil end
+    if ownsTheWar(seat) or (seat == 1 and not campaign.guest) then return campaign.profile and campaign.profile.ribs end
+    local fr = campaign.friendRosters[seat]
+    return fr and fr.ribs
+end
+campaign.ribsOf = ribsOf
+
+-- Pocket Survivor (topic 8): that player's soldiers get one more veterancy save in a co-op battle,
+-- on top of what the game gave them at its start (bcChecks.lua:548, save = maxSave). Host, after the
+-- game's start; a soldier who comes in later gets it in bringIn.
+function campaign.ribbonStart()
+    local p = campaign.profile
+    if not ribbons or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopGrunt ~= 1 and t.coopNpc ~= 1 and ribbons.listHas(ribsOf((p.coopSlotSeats or {})[i]), 208) then
+            t.save = (tonumber(t.save) or 0) + 1
+        end
+    end
+end
+
+-- What a German is worth to soldier `dude` in this battle, times the game's own XP.
+function campaign.xpFactor(dude)
+    local p = campaign.profile
+    if type(p) ~= "table" or type(p.coopMission) ~= "table" or type(p.coopOp) ~= "table" then return 1 end
+    local op = p.coopOp
+    local squad = mnbCoop and mnbCoop.squad
+    local seat = squad and squad.ownerOf and squad.ownerOf(dude) or nil
+    local bonus = ribbons and ribbons.xpBonus(ribsOf(seat)) or 0 -- (the tier ribbons, Ten Days Ahead: topic 8)
+    return ops.diff(op.diff).xp * ops.positionXp(op.sector, warAt(seat, op)) * (1 + bonus)
 end
 
 -- =============================================================================
@@ -1287,7 +2048,7 @@ end
 -- A hit is worth damage/10 XP, divided by the shooter's level (soldierHit, urb_engine.lua:21980;
 -- cqc, 17482). Each standing soldier of the OTHER players near the shooter gets ASSIST_SHARE
 -- of that worth, divided by his own level. The shooter loses nothing, his own player's
--- other soldiers get nothing, and the difficulty's level cap counts as for any XP.
+-- other soldiers get nothing, and each helper's share is paid at his own rate (xpFactor).
 -- =============================================================================
 campaign.ASSIST_SHARE = 0.10
 campaign.ASSIST_RANGE = 2000 -- px, the game's own "in the fight" distance (isInFightBubble)
@@ -1326,7 +2087,8 @@ function campaign.assist(shooter, xp)
         if owner and owner ~= seat and (t.health or 0) > 10 and (t.dead or 0) == 0 and t.coopGone ~= 1 then
             local dx, dy = (t.x or 0) - (shooter.x or 0), (t.y or 0) - (shooter.y or 0)
             if dx * dx + dy * dy <= campaign.ASSIST_RANGE ^ 2 then
-                giveXp(t, worth / math.max(1, tonumber(t.level) or 1))
+                local relief = ribbons and ribbons.listHas(ribsOf(owner), 209) and 1.5 or 1 -- (Relief Column)
+                giveXp(t, worth * relief / math.max(1, tonumber(t.level) or 1))
             end
         end
     end
@@ -1340,16 +2102,9 @@ function campaign.wrapGiveXp(realGiveXp)
             and type(player) == "table" and player.gameType ~= 1 then
             if dude == hitBy then
                 hitBy = nil -- once per hit
-                campaign.assist(dude, xp) -- before his own cap: a veteran who earns nothing still helps the others
+                campaign.assist(dude, xp) -- the hit's own worth: each helper's rate is applied to his share
             end
-            local cap = campaign.currentCap()
-            local allowed = campaign.cappedXp(dude, xp, cap)
-            if allowed < xp and dude.coopCapNoted ~= 1 and player.gameState == 0 then
-                dude.coopCapNoted = 1 -- once per soldier per mission
-                pcall(floatyText, dude, "XP capped: level " .. cap .. " on this difficulty")
-            end
-            if allowed <= 0 then return end
-            return realGiveXp(dude, allowed, ...)
+            if not campaign.plainXp then xp = xp * campaign.xpFactor(dude) end
         end
         return realGiveXp(dude, xp, ...)
     end
@@ -1465,6 +2220,13 @@ function campaign.restart(kind)
                     fresh.deployedTroops[i] = s
                 end
             end
+            -- new game plus (plans/front-line.md topic 9): after a war won, the next one has the Germans
+            -- a step tougher on every difficulty. Starting over half way changes nothing. The landing on
+            -- Omaha is once per player, ever.
+            local won = ops.finished(p)
+            fresh.coopWar = ops.war(p) + (won and 1 or 0)
+            fresh.coopWars = (tonumber(p.coopWars) or 0) + (won and 1 or 0)
+            fresh.coopLanded = ops.landed(p) and 1 or nil
         else
             resetClassicSave()
         end
@@ -1520,6 +2282,8 @@ end
 -- Teammate: what the server host needs to play this campaign.
 function campaign.sheet(p)
     return { front = copyData(ops.progress(p), 0), bc = copyData(ops.rollMissing(p), 0),
+        war = ops.war(p), wars = p.coopWars, landed = ops.landed(p),
+        ahead = ops.ahead(p), encircled = ops.encircled(p), grace = p.coopGrace,
         rank = p.rank, experience = p.experience, winStreak = p.winStreak, noCasWin = p.noCasWin,
         ribs = sendable(p.ribs, tonumber),
         skill = sendable(p.skill, function(s) return { id = s.id, rarity = s.rarity, use = s.use, timer = s.timer } end) }
@@ -1535,6 +2299,9 @@ function campaign.cleanSheet(s)
     if type(s) ~= "table" then return nil end
     local out = { coopFront = ops.cleanProgress(s.front), coopBc = ops.cleanConditions(s.bc), rank = whole(s.rank, 0, 13),
         experience = whole(s.experience, 0, 1e9), winStreak = whole(s.winStreak, 0, 1e5), noCasWin = whole(s.noCasWin, 0, 1e5),
+        coopWar = whole(s.war, 1, 100), coopWars = whole(s.wars, 0, 100), coopLanded = s.landed == true and 1 or nil,
+        coopAhead = whole(s.ahead, 0, ops.MAX_AHEAD), coopEncircled = s.encircled == true and 1 or nil,
+        coopGrace = whole(s.grace, 0, ops.HOLD_GRACE) > 0 and whole(s.grace, 0, ops.HOLD_GRACE) or nil,
         ribs = {}, skill = {} }
     local has = {}
     for i, r in ipairs(type(s.ribs) == "table" and s.ribs or {}) do
@@ -1606,11 +2373,13 @@ function campaign.openGuest(seat, sheet)
     ops.rollMissing(p)
     -- this player's soldiers, the way a teammate's roster arrives
     local list = {}
-    for k = 1, 3 do
+    for k = 1, 6 do -- (all six, in order: a Hold takes them all, a mission the top four)
         local s = campaign.cardSoldier(own, PRIORITY[k])
         if type(s) == "table" then list[#list + 1] = { pos = PRIORITY[k], soldier = plainSoldier(s) } end
     end
-    campaign.friendRosters[1] = { steamId = net.seats[1] and net.seats[1].steamId, soldiers = list, finished = ops.finished(own) }
+    local w = warOf(own)
+    campaign.friendRosters[1] = { steamId = net.seats[1] and net.seats[1].steamId, soldiers = list,
+        finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(own) }
     print("[mnb_coop] playing " .. tostring(campaign.guest.name) .. "'s campaign")
     return true
 end
@@ -1643,7 +2412,7 @@ end
 
 -- The mission is over: what it gave the game host, if he is still here. (His career XP and the sector
 -- go to him as to everyone.)
-function campaign.sendCampaign(p, won)
+function campaign.sendCampaign(p, won, pulled)
     local seat
     for i = 2, net.MAX_SEATS do if campaign.personIn(i) == campaign.guest.id then seat = i end end
     if not seat or net.role ~= "host" then return end
@@ -1654,6 +2423,8 @@ function campaign.sendCampaign(p, won)
     local grades = {}
     for i, k in ipairs(GRADES) do grades[i] = type(p[k]) == "table" and p[k][#p[k]] or 0 end
     net.sendTo(seat, { t = "campaign", won = won or false, ribs = ribs, grades = grades, winStreak = p.winStreak, noCasWin = p.noCasWin,
+        brokeOut = (won and type(p.coopOp) == "table" and p.coopOp.hold) and true or nil, -- (his Hold won: out of his pocket)
+        pulled = (tonumber(pulled) or 0) > 0 and pulled or nil, -- (teammates pulled forward by his war: Pathfinder)
         diff = p.coopOp.diff, bc = p.coopBc,
         skill = sendable(p.skill, function(s) return { id = s.id, use = s.use, timer = s.timer } end) })
 end
@@ -1680,6 +2451,13 @@ function campaign.applyCampaign(msg)
             p[k][#p[k] + 1] = whole(type(msg.grades) == "table" and msg.grades[i], 0, 100)
         end
         p.winStreak, p.noCasWin = whole(msg.winStreak, 0, 1e5), whole(msg.noCasWin, 0, 1e5)
+        if msg.brokeOut == true and ops.encircled(p) then
+            ops.breakOut(p)
+            if ribbons then ribbons.giveOn(p, 208) end
+            if mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, "The Hold is won: your war is out of the pocket") end
+        end
+        local pulled = whole(msg.pulled, 0, net.MAX_SEATS)
+        if ribbons and pulled > 0 and ribbons.statOn(p, "pulled", pulled) >= 5 then ribbons.giveOn(p, 211) end
         for i, s in ipairs(type(p.skill) == "table" and p.skill or {}) do
             local now = type(msg.skill) == "table" and msg.skill[i]
             if type(now) == "table" and tonumber(now.id) == s.id and s.id ~= 0 then
@@ -1713,7 +2491,7 @@ function campaign.retag()
     end
 end
 
--- After the game set up the mission: soldiers 7+ (later 4-player mode) stand next
+-- After the game set up the mission: soldiers 7+ (two or three players) stand next
 -- to soldiers 1..6 and, on D-Day, get the same perks and rifles the game gives 1..6.
 -- Also: a teammate's soldier comes with the position he had when his roster was last
 -- saved (the end of some earlier mission, or, after a game closed mid-battle, wherever he
@@ -1724,6 +2502,10 @@ end
 function campaign.placeExtras(dday)
     if not campaign.active or campaign.resuming then return end -- (a battle carried on: everyone stays where he was)
     local troops = player.deployedTroops
+    for i = 1, coopSquadMax() do -- (the game's D-Day perk for slots 1-6: not for a grunt)
+        local t = troops[i]
+        if type(t) == "table" and t.coopGrunt == 1 then t.perks, t.og = {}, 0 end
+    end
     if not dday then
         local seats = (campaign.profile or player).coopSlotSeats or {}
         local sum, n = 0, 0
@@ -1751,7 +2533,8 @@ function campaign.placeExtras(dday)
             t.y = (buddy.y or 500) + 30 + randNbr(20)
             t.targetx, t.targety = t.x, t.y
             t.morale = 100
-            if dday then
+            -- (a veteran keeps his own, campaign.restoreVeterans; a grunt has none)
+            if dday and t.coopGrunt ~= 1 and (tonumber(t.xp) or 0) <= 0 then
                 t.og = 1
                 t.perks = { randNbr(21) }
                 pcall(assignNextPerk, t)
@@ -1759,11 +2542,26 @@ function campaign.placeExtras(dday)
             end
         end
     end
+    local okh, errh = pcall(campaign.setupHold) -- (a Hold: the camp, and everyone in it)
+    if not okh then print("[mnb_coop] the Hold: " .. tostring(errh)) end
+    -- a teammate's squad that came to a war ahead of its own, or into a pocket, came by parachute (topic 2)
+    local p = campaign.profile or player
+    if not dday and type(p.coopMission) == "table" then
+        local seats, k = p.coopSlotSeats or {}, 0
+        for i = 1, coopSquadMax() do
+            local t = troops[i]
+            if type(t) == "table" and t.coopGrunt ~= 1 and campaign.byChute(p, seats[i]) and tonumber(t.x) then
+                chuteOver(t)
+                k = k + 1
+            end
+        end
+        if k > 0 then print("[mnb_coop] " .. k .. " teammate soldier(s) came by parachute") end
+    end
 end
 
 -- ---------------------------------------------------------------- client: rosters
--- The top of this player's roster goes to the host (as many as the biggest share a
--- teammate can have: 3). Sent on joining, after results, and whenever it changed (watchRoster).
+-- This player's roster goes to the host, in his order (the top four go on a mission; a Hold takes all
+-- six). Sent on joining, after results, and whenever it changed (watchRoster).
 local rosterSent, rosterLooked = nil, 0
 
 -- Where roster card `pos` of profile p is kept: its squad slot, or, while the save holds a
@@ -1794,7 +2592,9 @@ local function rosterStamp(p)
                 tostring(type(s.weapon) == "table" and s.weapon.tag), type(s.perks) == "table" and #s.perks or 0 }, ",")
         end
     end
-    out[7] = tostring(ops.finished(p))
+    out[7] = tostring(ops.wonWar(p))
+    out[8] = tostring(ops.landed(p)) .. "," .. ops.current(p)
+    out[9] = table.concat(campaign.coopRibs(p), ",")
     return table.concat(out, ";")
 end
 
@@ -1815,12 +2615,13 @@ function campaign.sendRoster()
     campaign.withProfile(function(p)
         rosterSent = rosterStamp(p)
         local list = {}
-        for k = 1, 3 do
+        for k = 1, 6 do -- (all six, in order: a Hold takes them all, a mission the top four)
             local pos = PRIORITY[k]
             local s = campaign.cardSoldier(p, pos)
             if type(s) == "table" then list[#list + 1] = { pos = pos, soldier = copyData(s, 0) } end
         end
-        net.sendToHost({ t = "roster", soldiers = list, finished = ops.finished(p) })
+        local w = warOf(p)
+        net.sendToHost({ t = "roster", soldiers = list, finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(p) })
         log("sent my top %d soldiers to the host", #list)
     end)
 end
@@ -1901,22 +2702,19 @@ function campaign.applyResults(msg)
         for _, g in ipairs(gains) do sum = sum + g end
         local half = #gains > 0 and math.floor(sum / #gains / 2) or 0
         if half >= 1 then
-            -- home soldiers' half follows the level cap of the host's mission
-            local cap = tonumber(msg.cap) or 11
-            campaign.applyingCap = cap
+            -- (worked out from what the field earned, which already paid the battle's rate)
+            campaign.plainXp = true
             for pos = 1, 6 do
                 local s = campaign.cardSoldier(p, pos)
-                if not fielded[pos] and isAlive(s) and not s.coopFor then
-                    local amount = campaign.cappedXp(s, half, cap)
-                    if amount > 0 then pcall(giveXp, s, amount) end
-                end
+                if not fielded[pos] and isAlive(s) and not s.coopFor then pcall(giveXp, s, half) end
             end
-            campaign.applyingCap = nil
+            campaign.plainXp = false
         end
         for pos = 1, 6 do
             local s = campaign.cardSoldier(p, pos)
             if type(s) == "table" then s.coopFor = nil end
         end
+        campaign.awardOriginals(p)
         print(string.format("[mnb_coop] mission results: %d soldiers back, home soldiers +%d XP", #gains, half))
     end)
     campaign.sendRoster()
@@ -1971,7 +2769,7 @@ function campaign.goingCards(saved)
                 local want = campaign.personIn(seat)
                 for i = 1, tonumber(p.coopSquadTarget) or 6 do
                     local mine = not saved and (p.coopSlotSeats or {})[i] == 1
-                    if isAlive(p.deployedTroops[i]) and ((seat == 1 and mine) or ((seat ~= 1 or saved) and not mine and (p.coopSlotOwners or {})[i] == want)) then
+                    if isAlive(p.deployedTroops[i]) and p.deployedTroops[i].coopGrunt ~= 1 and p.deployedTroops[i].coopNpc ~= 1 and ((seat == 1 and mine) or ((seat ~= 1 or saved) and not mine and (p.coopSlotOwners or {})[i] == want)) then
                         cards[#cards + 1] = campaign.card(p.deployedTroops[i])
                     end
                 end
@@ -2232,7 +3030,6 @@ function campaign.drawSquadTags()
     if not campaign.active or menuPage ~= 3 then return end
     local font = nonoFont or love.graphics.getFont()
     love.graphics.setFont(font)
-    local players = campaign.playersNow()
     if campaign.underWay() then -- (these six are the battle's squad, teammates' soldiers too)
         love.graphics.setColor(0.85, 0.85, 0.85, 1)
         love.graphics.print("A battle is under way: this is the squad that is in it.", 50, 655)
@@ -2242,7 +3039,7 @@ function campaign.drawSquadTags()
     for c = 1, 3 do
         for r = 1, 2 do
             local slot = (c - 1) * 2 + r
-            local going = campaign.isGoing(slot, players)
+            local going = campaign.isGoing(slot)
             local x, y = CARD_X[c] + 6, CARD_Y[r] + 4
             love.graphics.setColor(0, 0, 0, 1)
             love.graphics.print(going and "GOING" or "HOME", x + 1, y + 1)
@@ -2250,9 +3047,7 @@ function campaign.drawSquadTags()
             love.graphics.print(going and "GOING" or "HOME", x, y)
         end
     end
-    local share = campaign.share(players)
-    local hint = "You bring " .. share .. (share == 1 and " soldier" or " soldiers") .. " with " .. players ..
-        (players == 1 and " player" or " players") .. ": pick them in the ready room, or right-drag a card onto another here."
+    local hint = "You bring " .. campaign.share() .. " soldiers (alone, two grunts come along): pick them in the ready room, or right-drag a card onto another here."
     love.graphics.setColor(0, 0, 0, 1)
     love.graphics.print(hint, 51, 656)
     love.graphics.setColor(0.85, 0.85, 0.85, 1)
