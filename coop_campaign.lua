@@ -1027,6 +1027,7 @@ end
 function campaign.reseat()
     local p = campaign.profile
     if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
+    if type(p.coopSlotUids) == "table" then campaign.followSwaps(p) end
     local seats, owners = p.coopSlotSeats or {}, p.coopSlotOwners or {}
     for i = 1, tonumber(p.coopSquadTarget) or 6 do
         if seats[i] and not isOwnersSeat(seats[i]) and owners[i] then
@@ -1083,11 +1084,50 @@ function campaign.tellFallen(seat, uid)
     tell(seat, { t = "kia", uid = uid, soldier = body and plainSoldier(body) or nil, day = p.dayz })
 end
 
+-- Faces swapped in the face bar (the game's drag, main.lua:6908-6912; a teammate's, coop_squad.lua
+-- runSwap) move soldiers between squad slots. Each slot's records (seat, card, owner, uid) go with
+-- their soldier, found by his coopUid. (Until 1.7.1 they stayed behind: the next frame both slots
+-- looked replaced, and the two who swapped were told to their player as fallen, 2026-12-20.)
+-- A slot whose soldier came from nowhere (the game's replacement) keeps its own, or the ones left.
+local SLOT_FIELDS = { "coopSlotSeats", "coopSlotPos", "coopSlotOwners", "coopSlotUids", "coopSlotFirst" }
+
+function campaign.followSwaps(p)
+    local uids, troops = p.coopSlotUids, p.deployedTroops
+    local n = tonumber(p.coopSquadTarget) or 6
+    local at = {}
+    for i = 1, n do if type(uids[i]) == "string" then at[uids[i]] = i end end
+    local from, used, moved = {}, {}, false
+    for i = 1, n do
+        local t = troops[i]
+        local k = type(t) == "table" and type(t.coopUid) == "string" and at[t.coopUid] or nil
+        if k and not used[k] then
+            from[i], used[k] = k, true
+            if k ~= i then moved = true end
+        end
+    end
+    if not moved then return false end
+    for i = 1, n do if not from[i] and not used[i] then from[i], used[i] = i, true end end
+    local left = {}
+    for k = 1, n do if not used[k] then left[#left + 1] = k end end
+    for i = 1, n do if not from[i] then from[i] = table.remove(left, 1) or i end end
+    for _, field in ipairs(SLOT_FIELDS) do
+        local old = p[field]
+        if type(old) == "table" then
+            local new = {}
+            for k, v in pairs(old) do new[k] = v end
+            for i = 1, n do new[i] = old[from[i]] end
+            p[field] = new
+        end
+    end
+    return true
+end
+
 -- Every battle frame: a squad soldier who died is told to his player at once. It is final
 -- then: leaving, a crash or a lost mission doesn't bring him back.
 function campaign.watchCasualties()
     local p = campaign.profile
     if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" or type(p.coopSlotUids) ~= "table" then return end
+    campaign.followSwaps(p)
     local troops, uids, mission = p.deployedTroops, p.coopSlotUids, p.coopMission
     mission.fallen = mission.fallen or {}
     for i = 1, tonumber(p.coopSquadTarget) or 6 do
