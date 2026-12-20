@@ -274,15 +274,23 @@ function comms.closeChat()
     if love.keyboard.setKeyRepeat then love.keyboard.setKeyRepeat(keyRepeat == true) end
 end
 
--- While the chat line is open, the game sees no key held: its camera (A/D, urb_engine.lua:17196)
--- and Shift checks read the keyboard directly, and "a" or "d" in a sentence would scroll the field.
-local realIsDown = love.keyboard.isDown
-love.keyboard.isDown = function(...)
-    if typing then return false end
-    return realIsDown(...)
+-- While the chat line is open the camera stays put: the game's camera reads A/D straight from the
+-- keyboard (screenControl, urb_engine.lua:17196), so "a" or "d" in a sentence would scroll the field.
+-- The frame's update runs between these two (mnb_coop_main.lua). (1.8.0 hid every key from
+-- love.keyboard.isDown instead: QuarterMaster's input layer wraps that function too, took ours for
+-- the game's, and the two called each other until the stack ran out: the 1.8.0 crash.)
+function comms.holdCamera()
+    if not typing or type(player) ~= "table" then return nil end
+    return { player.screenx, player.screeny, player.masterScreenx, player.masterScreeny }
 end
 
-local function ctrlHeld() return realIsDown("lctrl") or realIsDown("rctrl") end
+function comms.releaseCamera(held)
+    if held and type(player) == "table" then
+        player.screenx, player.screeny, player.masterScreenx, player.masterScreeny = held[1], held[2], held[3], held[4]
+    end
+end
+
+local function ctrlHeld() return love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl") end
 
 -- the last letter off the end (a whole UTF-8 letter)
 local function dropLast(s)
