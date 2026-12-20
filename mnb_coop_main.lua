@@ -349,7 +349,9 @@ function love.update(dt, ...)
     if battle.viewing then
         pcall(defense.aliasSprites) -- the defense radar's pictures
         -- watching: the host runs the battle, this machine only animates the mirror
+        local held = comms.holdCamera() -- (typing in the chat: A and D don't scroll the field)
         local ok, err = pcall(battle.clientUpdate, dt)
+        comms.releaseCamera(held)
         if not ok then print("[mnb_coop] watching: " .. tostring(err)) end
         runWatchExtensions(dt) -- other mods' looks (their pictures, names)
         pcall(wallet.clientApply) -- my own TP in the mirror, not the host's
@@ -371,7 +373,9 @@ function love.update(dt, ...)
     if not okd then print("[mnb_coop] defense: " .. tostring(errd)) end
     local okw2, errw2 = pcall(wallet.hostUpdate) -- (first frame of a battle: the wallets start here)
     if not okw2 then print("[mnb_coop] wallets: " .. tostring(errw2)) end
+    local held = comms.holdCamera() -- (typing in the chat: A and D don't scroll the field)
     local result = coopUpdate(dt, ...)
+    comms.releaseCamera(held)
     if campaign.active then
         if type(player) == "table" and player.gameState == 0 then
             local okk, errk = pcall(campaign.watchCasualties) -- who fell this frame: final, and his player is told

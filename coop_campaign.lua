@@ -582,6 +582,35 @@ local function newGrunt()
     return s
 end
 
+-- The middle value of `key` among the soldiers in `list` (grunts left out): the median, so one
+-- veteran or one rookie doesn't pull it. nil if there is nobody.
+local function median(list, key)
+    local xs = {}
+    for _, t in ipairs(list) do
+        if type(t) == "table" and t.coopGrunt ~= 1 and tonumber(t[key]) then xs[#xs + 1] = tonumber(t[key]) end
+    end
+    if #xs == 0 then return nil end
+    table.sort(xs)
+    local mid = math.floor((#xs + 1) / 2)
+    return #xs % 2 == 1 and xs[mid] or (xs[mid] + xs[mid + 1]) / 2
+end
+
+-- 1.8.2 (owner): a grunt is as good as the middle man of the squad he joins. His aim: the median
+-- skill (in the campaign skill is the whole of a soldier's aim, urb_engine.lua:9871, and never
+-- grows for a player's soldier). His XP: the median, with the level the game gives for it
+-- (giveXp, urb_engine.lua:14694: a level each 10 XP, 11 at most); set, not given: no promotion
+-- sound or perk points for a man who is gone after the mission. Still no perks, no veterancy saves.
+local function gruntLike(s, mates)
+    local skill, xp = median(mates, "skill"), median(mates, "xp")
+    if skill and skill > 0 then s.skill = math.floor(skill + 0.5) end
+    if xp and xp > 0 then
+        s.xp = xp
+        s.level = math.min(11, math.floor(xp / 10) + 1)
+    end
+    return s
+end
+campaign._gruntLike = gruntLike
+
 local function isAlive(t)
     return type(t) == "table" and (tonumber(t.health) or 0) > 0 and (tonumber(t.dead) or 0) == 0
 end
@@ -1001,7 +1030,9 @@ function campaign.arrangeSquad()
         if not fighting[slotSeats[k]] then fighting[slotSeats[k]], lone = true, (lone == nil) and slotSeats[k] or false end
     end
     if lone and not hold then
-        for _ = 1, campaign.GRUNTS do add(asPlayer(p, newGrunt), lone, nil) end
+        local mates = {}
+        for k = 1, #slots do if slotSeats[k] == lone then mates[#mates + 1] = slots[k] end end
+        for _ = 1, campaign.GRUNTS do add(gruntLike(asPlayer(p, newGrunt), mates), lone, nil) end
     end
 
     for i = #slots, 1, -1 do table.insert(troops, 1, slots[i]) end
@@ -2034,6 +2065,94 @@ local function germansIn(n)
     print("[mnb_coop] " .. n .. " more Germans come in for the new player")
 end
 
+-- A co-op campaign battle fought on this machine (offline alone too; a teammate only watches).
+local function coopBattleHere()
+    return campaign.active and net.role ~= "client" and type(player) == "table" and player.gameType == 0
+        and type(player.coopOp) == "table"
+end
+
+-- HARD and BRUTAL (1.8.2): our own small step on each German as the game makes him, wherever he
+-- comes from (the field, flank attacks, Germans for a newcomer). The game's SS, FJ... are made from
+-- these men afterwards (bcChecks.lua:633) and add theirs on top.
+local spawnAxisTroopsBeforeCoop = spawnAxisTroops
+if type(spawnAxisTroopsBeforeCoop) == "function" then
+    function spawnAxisTroops(...)
+        local troops = type(player) == "table" and player.deployedTroops
+        local before = type(troops) == "table" and #troops or 0
+        local results = { spawnAxisTroopsBeforeCoop(...) }
+        if coopBattleHere() and type(player.deployedTroops) == "table" then
+            local aim, health = ops.bump(player.coopOp.diff)
+            if aim ~= 0 or health ~= 0 then
+                for i = before + 1, #player.deployedTroops do
+                    local d = player.deployedTroops[i]
+                    if type(d) == "table" and d.faction == "axis" and not d.coopBumped then
+                        d.coopBumped = true
+                        if type(d.skill) == "number" then d.skill = d.skill + aim end
+                        if type(d.maxHealth) == "number" then d.maxHealth = d.maxHealth + health end
+                        if type(d.health) == "number" then d.health = d.health + health end
+                    end
+                end
+            end
+        end
+        return unpack(results)
+    end
+end
+
+-- The game's creep (urb_engine.lua:41250 skillCreep, 41344 combatCreep) makes every German
+-- tougher and a better shot for the player's squad: +2 a man for two or more of one class (the
+-- anti-cheese rule) and the squad's XP. It counts every player-controlled soldier, so a team
+-- was punished for two gunners in two players' squads, and teammates' XP added up. Here it is
+-- each player's own, and the Germans get the highest. (Grunts are nobody's choice: left out.)
+local function perPlayer(orig, ...)
+    local p = player
+    local n = tonumber(p.coopSquadTarget) or 6
+    local people, order, grunts = {}, {}, {}
+    for i = 1, n do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.faction == "allied" and t.playerControlled == 1 then
+            if t.coopGrunt == 1 then
+                grunts[#grunts + 1] = t
+            else
+                local who = slotPerson(p, i)
+                if not people[who] then people[who] = {} order[#order + 1] = who end
+                local list = people[who]
+                list[#list + 1] = t
+            end
+        end
+    end
+    if #order == 0 or (#order == 1 and #grunts == 0) then return orig(...) end
+    local best = nil
+    for _, who in ipairs(order) do
+        local hidden = {}
+        for _, other in ipairs(order) do
+            if other ~= who then for _, t in ipairs(people[other]) do hidden[#hidden + 1] = t end end
+        end
+        for _, t in ipairs(grunts) do hidden[#hidden + 1] = t end
+        for _, t in ipairs(hidden) do t.playerControlled = 0 end
+        local ok, v = pcall(orig, ...)
+        for _, t in ipairs(hidden) do t.playerControlled = 1 end
+        if ok and type(v) == "number" and (best == nil or v > best) then best = v end
+    end
+    return best or orig(...)
+end
+
+local skillCreepBeforeCoop = skillCreep
+if type(skillCreepBeforeCoop) == "function" then
+    function skillCreep(...)
+        if coopBattleHere() and type(player.deployedTroops) == "table" then return perPlayer(skillCreepBeforeCoop, ...) end
+        return skillCreepBeforeCoop(...)
+    end
+end
+
+local combatCreepBeforeCoop = combatCreep
+if type(combatCreepBeforeCoop) == "function" then
+    function combatCreep(...)
+        if coopBattleHere() and type(player.deployedTroops) == "table" then return perPlayer(combatCreepBeforeCoop, ...) end
+        return combatCreepBeforeCoop(...)
+    end
+end
+campaign._perPlayerCreep = perPlayer
+
 -- n Germans with nobody in sight (enemyDetected, urb_engine.lua:19080) leave the map, the ones
 -- furthest from the front first: off the nearest edge, top or bottom.
 local CHASE_TIMEOUT = 40
@@ -2392,9 +2511,14 @@ function campaign.updateFight()
         -- (near the front, behind the line, from the top or the bottom edge: never at the far left)
         local front = type(alliedFrontLine) == "function" and alliedFrontLine() or 600
         local top = randNbr(2) == 1
+        local mates = {} -- (the one player left: his own soldiers in the squad)
+        for k = 1, tonumber(p.coopSquadTarget) or 6 do
+            local t = p.deployedTroops[k]
+            if type(t) == "table" and t.faction == "allied" and t.coopNpc ~= 1 and t.coopGrunt ~= 1 then mates[#mates + 1] = t end
+        end
         for k = 1, campaign.GRUNTS do
             local x = math.max(360, front - 400) + k * 50
-            bringIn(p, asPlayer(p, newGrunt), seat, nil, x, top and -40 or 760, x, top and 160 + randNbr(120) or 440 + randNbr(120))
+            bringIn(p, gruntLike(asPlayer(p, newGrunt), mates), seat, nil, x, top and -40 or 760, x, top and 160 + randNbr(120) or 440 + randNbr(120))
         end
         print("[mnb_coop] alone again: the grunts come back")
     end

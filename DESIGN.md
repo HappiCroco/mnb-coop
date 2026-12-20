@@ -686,7 +686,15 @@ ability lived, isn't used any more), for the picked difficulty, not after a lost
 
 **Whose difficulty?** The host's pick for that mission, and nothing else: neither player's solo campaign mode counts
 (co-op has its own save), and `ops.prepare` overwrites the +1 the game gives player.diff after the Elbe. The game's modes
-are normal, hard, unfair, brutal, masters (player.diff 0-4); ours use 0, 0, 1, 2 and 4. New game plus here is MASTER
+are normal, hard, unfair, brutal, masters (player.diff 0-4); ours use 0, 0, 0, 0 and 4. **Since 1.8.2 HARD and BRUTAL
+don't use the game's step** (it was 1 and 2 before): each step is +15 aim on a German whose aim starts at 6, so HARD had
+every German hitting three and a half times as often as the game's own first campaign. The owner's first Omaha on HARD
+(2026-12-20): 29 Wehrmacht at aim 21, 9 SS at 31 and 165 HP, 8 FJ at 26; five of six men lost, a level 11 commando
+among them. HARD now adds +5 aim and +15 health to each German, BRUTAL +10 and +25 (`ops.DIFFS` aim/health, put on in
+a `spawnAxisTroops` wrapper, so the game's SS/FJ made from them add theirs on top). The game's creep (`skillCreep`:
++2 a man for two of one class, the winning streak; `combatCreep`: the squad's XP), which it adds to German aim and
+health, counted every player's soldiers together; it is each player's own now, the highest goes, grunts left out.
+New game plus here is MASTER
 (diff 4, BRUTAL's number of Germans), which the owner agreed opens only when everyone in the lobby has secured all 18
 sectors: a newbie is never taken there. Teammates say so with their roster (`finished`); checked when the mission is
 picked and again at START (`campaign.closedFor`). Whoever joins a MASTER battle without it watches, no soldiers in.
@@ -736,6 +744,11 @@ code in gametest; not tried in game yet.
   (`watchCasualties` takes the game's headstone off again; a replacement the game sends into a grunt's slot is a grunt).
   They pull out when a teammate comes in and two fresh ones come back when one player is left (`gruntsAway`), near the
   front from the top or the bottom edge, never at the far left (topic 10). On D-Day the game's perk for slots 1-6 is taken off them.
+  Since 1.8.2 (owner) a grunt is as good as the middle man of the player's soldiers in the squad: their **median skill**
+  (in the campaign `skill` is the whole of a soldier's aim and never grows for a player's soldier; levels only bring
+  perks between missions) and their **median XP** with the level it gives (set, not `giveXp`: no promotion sound, no
+  perk points for a man gone after the mission). Still no perks and no veterancy saves. Grunts are left out of the
+  game's creep (German aim from the squad's XP), so their XP doesn't make the Germans better.
 - **Germans follow players.** `campaign.menShare` = a quarter of the field's (30 or 45 plus the conditions' and the
   difficulty's, rounded): 8 on a plain NORMAL field. A new field gets it once per player past the first (the
   `resetEnemies` wrapper adds it to `bcModAxisTroopBonus` for that call only). After that `updateFight` compares the players
@@ -826,7 +839,10 @@ keys, Enter for chat, the game's own icons. `coop_comms.lua`; headless `tests/co
   the caller's soldier nearest that spot (3.5 s, one a player); talk callouts go in the chat. Icons: the game's
   46 px round UI badges and speciality marks.
 - **Chat**: Enter opens it anywhere while connected (lobby, room, battle, report). While it is open every key is the
-  chat's, and `love.keyboard.isDown` answers false (the camera reads A/D directly, urb_engine.lua:17196). Esc may never
+  chat's, and the camera is put back after each frame's update (`comms.holdCamera`: the game's camera reads A/D straight
+  from the keyboard, urb_engine.lua:17196). **Never wrap `love.keyboard.isDown`**: 1.8.0 did (false while typing), and
+  QuarterMaster's input layer wraps it too and re-installs itself: it took ours for the game's, ours called it back, and
+  every battle frame overflowed the stack in screenControl (the 1.8.0 crash, fixed in 1.8.1). Esc may never
   arrive under QuarterMaster 2 (it takes Escape for the pause), so Enter on an empty line closes too. Lines: 120 letters,
   valid UTF-8, no control characters; shown 10 s above the game's tip line, 8 while typing.
 - **Network**: `{t = "comm", k = ping|call|chat}` to the host, who checks it (`comms.check`: places clamped, wheel and

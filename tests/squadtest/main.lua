@@ -220,6 +220,26 @@ do
   check(player.coopSquadTarget == 6 and T()[5].coopGrunt == 1 and T()[6].coopGrunt == 1 and T()[5].coopPos == nil and T()[5].coopSeat == 1,
     "alone: four of the roster and two grunts")
   check(T()[5].health == 100 and #T()[5].perks == 0 and T()[5].maxSave == 0, "a grunt: 100 health, no perks, no veterancy saves")
+  local function median(list)
+    local xs = {}
+    for _, t in ipairs(list) do xs[#xs + 1] = t.xp or 0 end
+    table.sort(xs)
+    local m = math.floor((#xs + 1) / 2)
+    return #xs % 2 == 1 and xs[m] or (xs[m] + xs[m + 1]) / 2
+  end
+  local four = median({ T()[1], T()[2], T()[3], T()[4] })
+  check(T()[5].xp == four and T()[6].xp == four and (four == 0 or T()[5].level == math.min(11, math.floor(four / 10) + 1)),
+    ("a grunt comes with the squad's median XP (%s, level %s)"):format(tostring(T()[5].xp), tostring(T()[5].level)))
+  -- (this test's soldiers are made without a skill: give the four one and make a grunt for them)
+  for k = 1, 4 do T()[k].skill = 20 + k * 10 end
+  local made = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { T()[1], T()[2], T()[3], T()[4] })
+  check(made.skill == 45, ("a grunt aims as well as the squad's middle man (skill %s, wanted 45)"):format(tostring(made.skill)))
+  local g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { { xp = 5, skill = 30 }, { xp = 100, skill = 60 }, { xp = 30, skill = 35 }, { xp = 40, skill = 99, coopGrunt = 1 } })
+  check(g.xp == 30 and g.level == 4 and g.skill == 35, "the median: 5, 30, 100 gives 30 XP (level 4), skill 35; another grunt doesn't count")
+  g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { { xp = 10, skill = 30 }, { xp = 200, skill = 40 }, { xp = 20, skill = 31 }, { xp = 300, skill = 50 } })
+  check(g.xp == 110 and g.level == 11 and g.skill == 36, "an even count: the two middle ones' average (skill 35.5 rounds to 36), the level capped at 11")
+  g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, {})
+  check(g.xp == 0 and g.level == 1 and g.skill == 20, "nobody to match: the grunt as the game made him")
   check(player.coopHome[4] and player.coopHome[6] and player.coopMission.menFor == 1, "cards 4 and 6 at home; the Germans sized for one")
   player.cimetery = {}
   T()[5].health, T()[5].dead = 0, 1

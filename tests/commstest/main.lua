@@ -18,6 +18,7 @@ love.keyboard.isDown = function(...)
     return false
 end
 
+local realIsDownWrap = love.keyboard.isDown
 local net = require("includes/mods/mnb_coop/coop_net")
 local comms = require("includes/mods/mnb_coop/coop_comms")
 local S = comms._state
@@ -140,8 +141,12 @@ player.gameState = 0
 
 -- ---- chat
 check(comms.keypressed("return") == true and comms.wantsKeyboard(), "Enter opens the chat line")
-held.a = true
-check(love.keyboard.isDown("a") == false, "while typing the game sees no key held (its camera)")
+check(love.keyboard.isDown == realIsDownWrap, "love.keyboard.isDown is left alone (QuarterMaster wraps it too)")
+player.screenx, player.screeny = 500, 0
+local hold = comms.holdCamera()
+player.screenx = 530 -- (the game's A/D)
+comms.releaseCamera(hold)
+check(player.screenx == 500, "while typing the camera stays put")
 for c in ("hi a"):gmatch(".") do comms.textinput(c) end
 comms.textinput(" ")
 comms.textinput("x")
@@ -150,9 +155,8 @@ check(S().typing == "hi a ", "typed, a letter taken back: '" .. tostring(S().typ
 check(comms.keypressed("h") == true and comms.keypressed("space") == true, "every key is the chat's")
 sent = {}
 comms.keypressed("return")
-check(not comms.wantsKeyboard() and love.keyboard.isDown("a") == true, "sent: closed, keys the game's again")
+check(not comms.wantsKeyboard() and comms.holdCamera() == nil, "sent: closed, the camera free again")
 check(sent[1].msg.k == "chat" and sent[1].msg.text == "hi a" and S().chat[#S().chat].seat == 1, "sent and shown")
-held.a = nil
 comms.keypressed("return")
 comms.keypressed("return")
 check(not comms.wantsKeyboard() and #sent == 2, "Enter on an empty line: closed, nothing sent")

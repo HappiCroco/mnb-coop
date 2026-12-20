@@ -53,6 +53,11 @@ ops.AREAS = { "NORMANDY", "BRITTANY", "THE WEST WALL", "ARDENNES AND ROER", "INT
 
 -- men: Germans on the field, times the game's 30 (45 in an assault). tough: the game's own
 -- difficulty step (player.diff: +25 health, +15 skill, +10 XP each, ai.lua:2632-2753).
+-- aim, health: our own smaller step on top of each German as he is made (campaign.lua,
+-- spawnAxisTroops). Until 1.8.2 HARD was the game's step 1 and BRUTAL step 2: the game gives
+-- step 1 only after a war won, and +15 on a base aim of 6 made every German hit three and a
+-- half times as often (an Omaha on HARD: 29 men at aim 21, SS at 31; the owner lost five of
+-- six men on the first mission). So the step stays for MASTER and the wars after a win.
 -- xp: what each German is worth, times the game's own (plans/front-line.md topic 3: the
 -- difficulty is the part of the line you hit, a gap or a strongpoint). There are no level caps
 -- since 1.7.0: a forward-only campaign can't be farmed. (Days ahead came from the difficulty
@@ -60,8 +65,8 @@ ops.AREAS = { "NORMANDY", "BRITTANY", "THE WEST WALL", "ARDENNES AND ROER", "INT
 ops.DIFFS = {
     { name = "EASY", men = 0.8, tough = 0, xp = 0.5, text = "A gap in their line: a fifth fewer Germans, each worth half the XP. A place to learn." },
     { name = "NORMAL", men = 1, tough = 0, xp = 1, text = "The campaign as the game made it." },
-    { name = "HARD", men = 1.35, tough = 1, xp = 1.5, text = "A third more Germans, tougher and better shots, each worth half again the XP." },
-    { name = "BRUTAL", men = 1.75, tough = 2, xp = 2, text = "Their strongpoint: three quarters more Germans, all veterans, each worth double the XP." },
+    { name = "HARD", men = 1.35, tough = 0, aim = 5, health = 15, xp = 1.5, text = "A third more Germans, a little tougher and better shots, each worth half again the XP." },
+    { name = "BRUTAL", men = 1.75, tough = 0, aim = 10, health = 25, xp = 2, text = "Their strongpoint: three quarters more Germans, tougher and better shots, each worth double the XP." },
     -- the game's "masters" mode (player.diff 4: +100 health, +60 skill), the top of its new game
     -- plus. finished: only when everyone in the lobby has won the war once (campaign.unfinished)
     { name = "MASTER", men = 1.75, tough = 4, xp = 2, finished = true,
@@ -89,6 +94,12 @@ function ops.war(p) return math.max(1, math.floor(tonumber(type(p) == "table" an
 -- the game's own difficulty step for difficulty d in this war: the new game plus stacks on it,
 -- up to the game's top (4, its "masters")
 function ops.toughness(p, d) return math.min(4, ops.diff(d).tough + ops.war(p) - 1) end
+
+-- our own step for difficulty d: aim and health added to each German (0, 0 for most)
+function ops.bump(d)
+    local D = ops.diff(d)
+    return tonumber(D.aim) or 0, tonumber(D.health) or 0
+end
 
 -- ---------------------------------------------------------------- progress
 -- The progress of profile `p`; one from before 1.6 gets it from how far its war was.

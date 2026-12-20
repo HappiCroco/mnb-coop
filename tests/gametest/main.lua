@@ -173,6 +173,28 @@ for i, s in ipairs(ops.SECTORS) do
             counts[D] = counts[D] or { 0, 0 }
             counts[D] = { counts[D][1] + n, counts[D][2] + 1 }
         end
+        -- HARD and BRUTAL: our own small step on each German, not the game's (1.8.2)
+        local aim, hp = ops.bump(D)
+        local bumped, axis, plainOk = 0, 0, true
+        for _, t in ipairs(T()) do
+            if t.faction == "axis" then
+                axis = axis + 1
+                if t.coopBumped then bumped = bumped + 1 end
+                if t.tag == "axis" and t.maxHealth < 50 + hp then plainOk = false end
+            end
+        end
+        check((aim > 0) == (bumped == axis) and (aim > 0 or bumped == 0) and plainOk,
+            ("%s: %s's step on its Germans (%d of %d)"):format(s.name, ops.DIFFS[D].name, bumped, axis))
+        if i == 1 then
+            -- the game's creep counts each player's own men: the Germans get the highest
+            local function counted()
+                local c = 0
+                for k = 1, SQ() do if T()[k].playerControlled == 1 and T()[k].faction == "allied" then c = c + 1 end end
+                return c
+            end
+            local all = counted()
+            check(all == 8 and campaign._perPlayerCreep(counted) == 4 and counted() == 8, "the creep: each player's four, not all eight")
+        end
         frames(120)
         win()
         check(menuPage == 4, s.name .. ": won (page " .. tostring(menuPage) .. ")")
