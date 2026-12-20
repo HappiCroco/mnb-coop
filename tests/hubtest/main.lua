@@ -129,6 +129,46 @@ local at = zones()
 check(at.coopTab_career and at.coopTab_squad and at.coopHost and at.coopJoin and at.coopCampaign and at.coopClassic, "lobby: the tabs, host, join and the two modes")
 check(draws(), "lobby draws")
 sound("lobby")
+-- OPEN GAMES: Steam's list lies over seats 2 and 3 while not in a lobby
+do
+  local netH = require("includes/mods/mnb_coop/coop_net")
+  local realSteam, realJoin, joined = lobby.steam, netH.join, nil
+  netH.join = function(a) joined = a return false end
+  lobby.steam = { ok = true, lobbies = true, looking = false, gamesAt = 1, findGames = function() return true end, games = {
+    { host = "76561198000000002", name = "Open", v = netH.VERSION, n = 1, max = 3, where = "campaign", code = "ABCDE", same = true, ping = 80 },
+    { host = "76561198000000003", name = "Locked", v = netH.VERSION, n = 2, max = 3, where = "battle", locked = true, same = true, ping = 250 },
+    { host = "76561198000000004", name = "Full", v = netH.VERSION, n = 3, max = 3, where = "lobby", full = true, same = true },
+    { host = "76561198000000005", name = "Old", v = "0.0.1", n = 1, max = 3, where = "lobby", same = false } } }
+  at = zones()
+  check(at.coopGame1 and at.coopGame4 and not at.coopGame5 and at.coopGamesRefresh and at.coopSeat1 and not at.coopSeat2,
+    "open games: a row each and REFRESH, no empty seats under them")
+  check(draws(), "open games draw")
+  sound("lobby with open games")
+  coopGame1Button()
+  check(joined == "steam:76561198000000002#ABCDE", "an open game is joined through Steam, with its code")
+  joined = nil
+  coopGame2Button()
+  check(joined == nil and lobby.address == "steam:76561198000000003#" and lobby.fieldFocus, "a locked one asks for the code")
+  lobby.fieldFocus = false
+  coopGame3Button()
+  coopGame4Button()
+  check(joined == nil, "full ones and other versions aren't joined")
+  lobby.steam.games = {}
+  check(draws(), "an empty list draws")
+  lobby.steam = nil
+  check(draws() and not zones().coopGamesRefresh, "without Steam it draws, with no REFRESH")
+  -- hosting: what our Steam lobby carries
+  local realRole, realAddr, realCode = netH.role, netH.steamAddress, netH.joinCode
+  netH.role, netH.steamAddress, netH.joinCode = "host", function() return "steam:76561198000000001" end, "QWERT"
+  local card = lobby.listCard()
+  check(card and card.host == "76561198000000001" and card.code == "QWERT" and card.locked == "0" and card.v == netH.VERSION
+    and card.max == tostring(netH.MAX_SEATS), "hosting through Steam: listed, open to anyone (the code is on the card)")
+  netH.steamAddress = function() return nil end
+  check(lobby.listCard() == nil, "not hosting through Steam: not listed")
+  netH.role, netH.steamAddress, netH.joinCode = realRole, realAddr, realCode
+  check(lobby.listCard() == nil, "not hosting: not listed")
+  netH.join, lobby.steam, lobby.address = realJoin, realSteam, nil
+end
 careerOpened = false
 coopCareerButton()
 check(careerOpened and campaign.active and menuPage == 2, "lobby Career opens the co-op career")

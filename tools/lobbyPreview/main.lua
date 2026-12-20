@@ -131,6 +131,20 @@ function love.load()
     -- the lobby: alone, hosting, as a teammate
     menuPage = lobby.getPage()
     shot("lobby_offline")
+    -- OPEN GAMES with a few lobbies on Steam (the mouse on the first)
+    lobby.steam = { ok = true, lobbies = true, gamesAt = 1, games = {
+        { host = "1", name = "Kowalski", v = net.VERSION, n = 1, max = 3, where = "campaign", same = true, ping = 74 },
+        { host = "2", name = "Sgt. Rock", v = net.VERSION, n = 2, max = 3, where = "battle", same = true, ping = 163 },
+        { host = "3", name = "Ann with a long name", v = net.VERSION, n = 1, max = 3, where = "lobby", locked = true, same = true, ping = 240 },
+        { host = "4", name = "Bob", v = net.VERSION, n = 3, max = 3, where = "classic", full = true, same = true, ping = 58 },
+        { host = "5", name = "Old Timer", v = "1.6.0", n = 1, max = 3, where = "lobby", same = false } } }
+    local m1, m2 = mouse[1], mouse[2]
+    mouse[1], mouse[2] = 420, 246
+    shot("lobby_open_games")
+    lobby.steam.games = {}
+    shot("lobby_open_games_empty")
+    mouse[1], mouse[2] = m1, m2
+    lobby.steam = { ok = true }
     net.seats = party(2)
     net.role, net.mySeat, net.status, net.joinCode = "host", 1, "Hosting through Steam and on UDP port 47913", "AB12C"
     shot("lobby_host")

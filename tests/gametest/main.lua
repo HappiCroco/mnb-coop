@@ -94,7 +94,17 @@ local function mine(seat)
     return out
 end
 
-local function start(sector, diff)
+-- Whoever comes by parachute (Ann, in a war ahead of hers) is down at once: the drop itself is
+-- tried in the encircled battle below.
+local function landDrops()
+    for i = 1, tonumber(player.coopSquadTarget) or 6 do
+        local d = type(player.deployedTroops[i]) == "table" and player.deployedTroops[i].coopDrop
+        if type(d) == "table" then d.t, d.chute = 99, true end
+    end
+    frames(1)
+end
+
+local function start(sector, diff, keepDrops)
     menuPage = lobby.getHubPage()
     lobby.sector, lobby.diffPick = sector, diff
     sent = {}
@@ -104,6 +114,7 @@ local function start(sector, diff)
     check(player.gameState ~= 0, "waits for Ann's READY")
     net.seats[2].ready = true
     coopRoomStartButton()
+    if player.gameState == 0 and not keepDrops then landDrops() end
 end
 
 -- The war of profile p, put at sector i (the ones before secured, it and the ones after not;
@@ -144,6 +155,13 @@ for i, s in ipairs(ops.SECTORS) do
         check(player.diff == ops.DIFFS[D].tough and (player.landed == 0) == (i == 1), s.name .. ": difficulty and landing")
         check(#mine(1) == 4 and #mine(2) == 4 and mine(1)[1].coopUid == hostUids[1] and SQ() == 8, s.name .. ": four soldiers each")
         if i == 1 then
+            -- a boat for each: the host's men in the game's, Ann's in her own beside it
+            local inOwn = true
+            for _, t in ipairs(mine(1)) do if t.coopBoat or t.x < 600 or t.x > 870 or math.abs(t.y - 360) > 50 then inOwn = false end end
+            for _, t in ipairs(mine(2)) do if not t.coopBoat or t.x < 600 or t.x > 870 or math.abs(t.y - campaign.BOAT_ROWS[2]) > 50 then inOwn = false end end
+            local boats = 0
+            for _, pl in ipairs(player.placeables) do if pl.coopBoat and pl.name == "lvcpSprite" and pl.x == 640 then boats = boats + 1 end end
+            check(inOwn and boats == 1, "Omaha Beach: the host's four in the game's boat, Ann's in her own beside it")
             -- (the boat ride, skipped)
             player.landed, player.beachFade, player.keyboardBypass, player.ui_squadLostFade = 1, -12, 0, 0
         end
@@ -266,6 +284,16 @@ for i = 1, squadN do if names[i] ~= T()[i].name .. T()[i].health then same = fal
 check(player.gameState == 0 and same and SQ() == squadN, "carried on with the same soldiers, the dead still dead")
 frames(30)
 check(#mine(2) == 4 and squad.ownerOf(mine(2)[2]) == 2, "Ann commands hers again")
+-- a loot crate another mod made, which isn't loaded here (German Side's loot_Beute, 2026-12-20):
+-- drawn as nothing, nothing left behind
+do
+    player.lootables[#player.lootables + 1] = { name = "loot_NotLoadedHere", x = 4000, y = 400, flagged = 1, size = 10, rotation = 0 }
+    local before = getmetatable(_G)
+    local ok, err = pcall(love.draw)
+    check(ok, "a crate with no picture doesn't stop the draw: " .. tostring(err))
+    check(rawget(_G, "loot_NotLoadedHere") == nil and getmetatable(_G) == before, "and leaves no global or metatable behind")
+    table.remove(player.lootables)
+end
 win()
 check(menuPage == 4, "won")
 local res = sentOf("results")[1]
@@ -405,6 +433,7 @@ do
     check(#mine(2) == 0, "Ann's roster alone brings nobody in")
     campaign.onClientMessage(2, { t = "joinFight", n = 4 })
     frames(5)
+    landDrops()
     check(#mine(2) == 4 and SQ() == 10, "her DEPLOY: her four come in, the squad grows to ten")
     check(totalAxis() >= before + campaign.menShare(player) - 2, ("a quarter more Germans come in (%d to %d)"):format(before, totalAxis()))
     local out = 0
@@ -443,17 +472,139 @@ do
     net.seats[2] = { name = "Ann", steamId = "222" }
 end
 
+-- ---------------------------------------------------------------- Omaha Beach: boats catching up, and a late one
+do
+    net.seats[2], net.seats[3], campaign.friendRosters[2], campaign.friendRosters[3] = nil, nil, nil, nil
+    warAt(player, 1)
+    menuPage = lobby.getHubPage()
+    lobby.sector, lobby.diffPick = 1, 2
+    sent = {}
+    coopDeployButton()
+    coopRoomStartButton()
+    check(player.gameState == 0 and player.landed == 0 and SQ() == 6, "Omaha alone: six in the game's boat")
+    local function boatOf(row)
+        for _, pl in ipairs(player.placeables) do
+            if pl.coopBoat and pl.y == campaign.BOAT_ROWS[row] then return pl end
+        end
+    end
+    local function rowOf(list, row)
+        for _, t in ipairs(list) do
+            if t.x < 600 or t.x > 1000 or math.abs(t.y - campaign.BOAT_ROWS[row]) > 50 then return false end
+        end
+        return #list > 0
+    end
+    check(boatOf(2) == nil and rowOf(mine(1), 1), "no other boat while he's alone")
+    -- (the battle's clock is the wall clock: here it runs a 60th of a second a frame)
+    local clock, ahead = love.timer.getTime, 0
+    love.timer.getTime = function() return clock() + ahead end
+    local function frames(n) for _ = 1, n do ahead = ahead + 1 / 60 love.update(1 / 60) end end
+    frames(30)
+    -- Ann joins on the way in: her boat comes from behind the screen
+    net.seats[2] = { name = "Ann", steamId = "222" }
+    roster("beach")
+    campaign.onClientMessage(2, { t = "joinFight", n = 4 })
+    frames(2)
+    local hers = boatOf(2)
+    check(#mine(2) == 4 and hers and hers.x < 0 and mine(2)[1].coopBoat and mine(2)[1].x < 300, "Ann joins on the way in: her boat comes from behind")
+    local near = 0
+    for _, t in ipairs(T()) do
+        if t.faction == "axis" and t.health > 10 and t.x < 2900 then near = near + 1 end
+    end
+    check(near == 0, "the Germans she brings wait behind the bunkers")
+    local leaving = 0
+    for i = 1, SQ() do if T()[i].coopGrunt == 1 and T()[i].coopLeaving == 1 then leaving = leaving + 1 end end
+    check(leaving == 0, "the grunts stay aboard while the boats come in")
+    -- an order while it catches up: they stay put
+    local ids = {}
+    for _, t in ipairs(mine(2)) do ids[#ids + 1] = t.id end
+    squad.onClientMessage(2, { t = "move", ids = ids, x = 850, y = campaign.BOAT_ROWS[2] })
+    frames(400)
+    check(hers.x == 640 and rowOf(mine(2), 2) and mine(2)[1].coopBoat and mine(2)[1].x == 665, "it catches up and keeps station beside the host's")
+    -- her order in her boat: her men go to the bow of their own boat
+    squad.onClientMessage(2, { t = "move", ids = ids, x = 850, y = campaign.BOAT_ROWS[2] - 10 })
+    frames(2)
+    local atBow = true
+    for _, t in ipairs(mine(2)) do
+        if t.targetx < 600 or t.targetx > 870 or math.abs(t.targety - campaign.BOAT_ROWS[2]) > 60 then atBow = false end
+    end
+    check(atBow and mine(2)[1].targetx == 850, "her order in her boat: to the bow of her own boat")
+    -- the landing: her ramp drops with the host's
+    bgSlide()
+    for _ = 1, 40 do
+        frames(30)
+        if player.landed == 1 then break end
+    end
+    frames(2)
+    check(player.landed == 1 and hers.name == "lvcpSprite_open" and hers.x == 683 and mine(2)[1].coopBoat == nil,
+        "the landing: her ramp drops with the host's")
+    leaving = 0
+    for i = 1, SQ() do if T()[i].coopGrunt == 1 and T()[i].coopLeaving == 1 then leaving = leaving + 1 end end
+    check(leaving == 2, "ashore, the grunts pull out")
+    -- Bob joins with the fight still on the sand: a boat of his own lands after the others
+    net.seats[3] = { name = "Bob", steamId = "333" }
+    local list = {}
+    for k = 1, 2 do
+        local s = {}
+        createAlliedSoldier(s)
+        s.perks, s.coopUid, s.name = { 3 }, "bob" .. k, "Bob " .. k
+        list[k] = { pos = campaign.PRIORITY[k], soldier = s }
+    end
+    campaign.onClientMessage(3, { t = "roster", soldiers = list })
+    campaign.onClientMessage(3, { t = "joinFight", n = 2 })
+    frames(2)
+    local his = boatOf(3)
+    check(#mine(3) == 2 and his and his.name == "lvcpSprite" and his.x < 0, "Bob joins with the fight on the sand: his boat comes in")
+    frames(400)
+    check(his.name == "lvcpSprite_open" and his.x == 683 and mine(3)[1].coopBoat == nil and rowOf(mine(3), 3),
+        "it lands after the others, and opens on the beach")
+    check(#caught == 0, "no errors")
+    love.timer.getTime = clock
+    sent = {}
+    win()
+    check(menuPage == 4, "won")
+    menu_backButton()
+    mnbCoop.registerMenuButtons()
+    net.seats[3], campaign.friendRosters[3] = nil, nil
+    net.seats[2] = { name = "Ann", steamId = "222" }
+end
+
 -- ---------------------------------------------------------------- encircled: flank attacks, then the Hold
 do
     warAt(player, 6)
     player.coopAhead, player.coopEncircled, player.coopGrace = 8, 1, nil
     roster("pocket")
-    start(6, 2)
+    start(6, 2, true)
     check(player.gameState == 0 and player.coopMission.encircled, "8 days ahead: an encircled battle")
     local overland = false
     for _, b in ipairs(player.bc) do if M.ops.OVERLAND[b.id] then overland = true end end
     check(not overland, "no condition bringing friendlies overland")
     check(player.gainz - player.dayz == 8, "the game's days ahead are the war's (its sector ribbons go by them)")
+    -- into a pocket a teammate comes by parachute: off the field until he lands
+    do
+        local hers = mine(2)
+        local parked = #hers > 0
+        for _, t in ipairs(hers) do
+            if not (t.coopDrop and t.x == -9999 and t.playerControlled == 0) then parked = false end
+        end
+        check(parked and #mine(1) > 0 and mine(1)[1].coopDrop == nil, "Ann's squad drops into the pocket: off the field until they land; the host's men stand")
+        local clock, ahead = love.timer.getTime, 0
+        love.timer.getTime = function() return clock() + ahead end
+        frames(1)
+        local plane
+        for _, pl in ipairs(player.planes or {}) do if pl.typez == "alliedCargoSprite" then plane = pl end end
+        check(plane and plane.x < hers[1].coopDrop.x - 1280, "a C-47 comes in from behind, off the screen")
+        for _ = 1, 4 do ahead = ahead + 0.5 frames(1) end
+        local chutes = 0
+        for _, part in ipairs(player.topParticles or {}) do if part.typez == "coopChute" then chutes = chutes + 1 end end
+        check(chutes == #hers and hers[1].x == -9999, ("their parachutes open as it passes over (%d), nobody down yet"):format(chutes))
+        for _ = 1, 12 do ahead = ahead + 0.5 frames(1) end
+        love.timer.getTime = clock
+        local down = true
+        for _, t in ipairs(hers) do
+            if t.coopDrop or t.playerControlled ~= 1 or t.x < 0 or t.y < 0 then down = false end
+        end
+        check(down and menuPage ~= 5, "down: in the battle where they landed, theirs to command")
+    end
     frames(30)
     local before, n0 = totalAxis(), #T()
     local realRandom = love.math.random
@@ -482,14 +633,17 @@ do
     sent = {}
     coopRoomStartButton()
     check(player.gameState == 0 and player.coopMission.hold and SQ() == 12 and #mine(1) == 6 and #mine(2) == 6, "a Hold: six each, no grunts (" .. SQ() .. ")")
-    check(campaign.germansLeft() == 0, "an empty field at the start")
+    check(campaign.germansLeft() == 0, "an empty field at the start, no German vehicle left either")
     local tent, trench = false, 0
     for _, b in ipairs(player.buildings) do if b.name == "tent" and b.x == campaign.HOLD_X then tent = true end end
     for _, d in ipairs(player.deco) do if d.name == "trench" then trench = trench + 1 end end
     check(tent and trench >= 2, "the camp: the HQ tent in the middle, the trench on the right")
     local inCamp = true
-    for i = 1, SQ() do if math.abs(T()[i].x - campaign.HOLD_X) > 300 then inCamp = false end end
-    check(inCamp, "everyone in the camp")
+    for i = 1, SQ() do
+        local x = T()[i].coopDrop and T()[i].coopDrop.x or T()[i].x -- (the relief comes down by parachute)
+        if math.abs(x - campaign.HOLD_X) > 300 then inCamp = false end
+    end
+    check(inCamp and mine(2)[1].coopDrop, "everyone in the camp, the relief by parachute")
     local clock, ahead = love.timer.getTime, 0
     love.timer.getTime = function() return clock() + ahead end
     local function pass(seconds) for _ = 1, seconds * 2 do ahead = ahead + 0.5 frames(1) end end

@@ -39,6 +39,8 @@ local TABS_Y, TABS_H = 92, 32
 -- lobby
 local CARD = { x = 40, y = ui.TOP, w = 258, h = 336, step = 270, lead = 270, leadH = 28 } -- lead: the game host strip
 local CONN = { x = 860, y = ui.TOP, w = 380, h = 336 }
+-- OPEN GAMES lies over seats 2 and 3 while you aren't in a lobby
+local GAMES = { x = CARD.x + CARD.step, y = CARD.y, w = 2 * CARD.step - 12, h = CARD.h, rows = 6, rowY = 80, rowH = 40, step = 42 }
 local FIELD = { x = CONN.x + 20, y = CONN.y + 62, w = CONN.w - 40, h = 34 }
 local MODE = { y = 498, h = 170, camp = 40, classic = 650, w = 590 }
 local SIDE = { us = { MODE.classic + 404, MODE.y + 62, 165, 34 }, german = { MODE.classic + 404, MODE.y + 104, 165, 34 } }
@@ -117,6 +119,74 @@ function lobby.inviteAddress()
     local sa = net.steamAddress and net.steamAddress()
     if sa then return sa .. (net.joinCode and ("#" .. net.joinCode) or "") end
     return shareAddress()
+end
+
+-- ---------------------------------------------------------------- open games (coop_steam.lua)
+-- Not in a lobby: the list shows. Hosting through Steam: our lobby is on it (option listLobby).
+local function showGames() return net.role == "offline" or net.role == "connecting" end
+
+function lobby.browsing()
+    return menuPage ~= nil and menuPage == lobby.page and net.role == "offline"
+end
+
+-- the keys our Steam lobby carries (coop_steam.readCard reads them), or nil: not listed
+function lobby.listCard()
+    if net.role ~= "host" then return nil end
+    local sa = net.steamAddress and net.steamAddress()
+    local sid = sa and sa:match("^steam:(%d+)$")
+    local mode = tonumber(net.option("listLobby", 1)) or 1
+    if not sid or mode == 0 then return nil end
+    local me = net.seats[1] or {}
+    local locked = mode == 2 and net.joinCode ~= nil
+    return {
+        mnb_coop = "1", v = net.VERSION, host = sid, name = tostring(me.name or "Host"),
+        n = tostring(net.playerCount()), max = tostring(net.MAX_SEATS), where = tostring(me.where or "lobby"),
+        locked = locked and "1" or "0", code = (not locked and net.joinCode) or "",
+    }
+end
+
+local function games()
+    return lobby.steam and lobby.steam.games or {}
+end
+
+-- what a row says about joining: tag, colour, tooltip line
+local function gameState(g)
+    if not g.same then return "v" .. g.v, ui.FAINT, "Needs Co-op " .. g.v .. " (you have " .. net.VERSION .. ")" end
+    if g.full then return "FULL", ui.FAINT, "Every seat is taken" end
+    if g.locked then return "CODE", ui.GOLD, "Locked: click, then type the join code the host gave you" end
+    return "JOIN", ui.GREEN, "Click to join"
+end
+
+local function gameTip(g)
+    local where = net.WHERE[g.where]
+    local lines = { g.name, where and where[2] or "", g.n .. " of " .. g.max .. " players",
+        g.ping and ("Ping about " .. math.floor(g.ping) .. " ms") or "Ping unknown" }
+    lines[#lines + 1] = select(3, gameState(g))
+    return table.concat(lines, "\n")
+end
+
+local function gameClick(k)
+    local g = games()[k]
+    if not g or net.role ~= "offline" then return end
+    if not g.same then return flash("Needs Co-op " .. g.v .. ": you have " .. net.VERSION) end
+    if g.full then return flash("That game is full") end
+    if g.locked then
+        click()
+        lobby.address, lobby.fieldFocus = "steam:" .. g.host .. "#", true
+        net.status = "Locked: type the join code " .. g.name .. " gave you after the #, then press Enter"
+        return
+    end
+    lobby.address = "steam:" .. g.host .. (g.code and ("#" .. g.code) or "")
+    coopJoinButton()
+end
+for k = 1, GAMES.rows do
+    _G["coopGame" .. k .. "Button"] = function() gameClick(k) end
+end
+
+function coopGamesRefreshButton()
+    if not (lobby.steam and lobby.steam.findGames) then return end
+    click()
+    if not lobby.steam.findGames() and not lobby.steam.looking then flash("Open games need Steam") end
 end
 
 local function clipboardAddress()
@@ -815,7 +885,16 @@ local function registerMap()
 end
 
 local function registerLobby()
-    for i = 1, net.MAX_SEATS do
+    if showGames() then
+        local list = games()
+        for k = 1, math.min(#list, GAMES.rows) do
+            addButton(GAMES.x + 8, GAMES.y + GAMES.rowY + (k - 1) * GAMES.step, GAMES.w - 16, GAMES.rowH, "coopGame" .. k, gameTip(list[k]))
+        end
+        if lobby.steam and lobby.steam.lobbies then
+            addButton(GAMES.x + GAMES.w - 112, GAMES.y + 14, 96, 28, "coopGamesRefresh", "Look again now (the list also updates by itself)")
+        end
+    end
+    for i = 1, showGames() and 1 or net.MAX_SEATS do
         local x, strip = CARD.x + (i - 1) * CARD.step, lobby.canLead(i)
         addButton(x, CARD.y, CARD.w, strip and CARD.lead - 4 or CARD.h, "coopSeat" .. i, seatTip(i))
         if strip then
@@ -1328,10 +1407,14 @@ local function drawConnection()
     if lobby.flash and love.timer.getTime() - lobby.flashAt < 2 then status = lobby.flash end
     if hosting then
         ui.para(status, x + 20, y + 104, w - 40, "left", "small")
-        ui.line((net.joinCode and "Join code " .. net.joinCode .. " (the copied address has it)" or "No join code: anyone with the address can join") ..
-            (net.blocked > 0 and ("   turned away: " .. net.blocked) or ""), x + 20, y + 146, w - 40, "left", { "small", "tiny" }, ui.FAINT)
+        local card = lobby.listCard()
+        local codeText = net.joinCode and "Join code " .. net.joinCode .. " (the copied address has it)" or "No join code: anyone with the address can join"
+        if card and lobby.steam and lobby.steam.lobbies then
+            codeText = card.locked == "1" and ("In OPEN GAMES, locked: join code " .. net.joinCode) or "In OPEN GAMES: anyone can join"
+        end
+        ui.line(codeText .. (net.blocked > 0 and ("   turned away: " .. net.blocked) or ""), x + 20, y + 146, w - 40, "left", { "small", "tiny" }, ui.FAINT)
     elseif off then
-        ui.para(status == "Offline" and "Or accept a friend's Steam invite, or Join Game on them in your Steam friends list." or status,
+        ui.para(status == "Offline" and "Or pick one in OPEN GAMES, accept a friend's Steam invite, or Join Game on them in your Steam friends list." or status,
             x + 20, y + 152, w - 40, "left", "small")
         ui.heading("OR OPEN YOUR OWN", x + 20, y + 236, w - 40)
     else
@@ -1377,8 +1460,64 @@ local function campaignLines()
     return { "Next: " .. ops.sector(ops.current(p)).name, n .. " of " .. total .. " sectors secured" }
 end
 
+local function pingColor(ms)
+    if not ms then return ui.FAINT end
+    return ms < 120 and ui.GREEN or ms < 220 and ui.GOLD or ui.HOT
+end
+
+local function drawGames()
+    local x, y, w = GAMES.x, GAMES.y, GAMES.w
+    ui.panel(x, y, w, GAMES.h)
+    ui.heading("OPEN GAMES", x + 20, y + 16, w - 150)
+    local st, list = lobby.steam, games()
+    local can = st and st.lobbies
+    if can then ui.button(x + w - 112, y + 14, 96, 28, st.looking and "LOOKING" or "REFRESH", { size = { "small", "tiny" } }) end
+    ui.line(can and (#list > GAMES.rows and (#list .. " games, the best " .. GAMES.rows .. " shown") or "Lobbies hosted through Steam: click one to join")
+        or "", x + 20, y + 42, w - 40, "left", "small", ui.FAINT)
+    local cols = { { "HOST", 16, 190 }, { "DOING", 214, 110 }, { "PLAYERS", 330, 66 }, { "PING", 400, 60 } }
+    if can and #list > 0 then
+        for _, c in ipairs(cols) do ui.line(c[1], x + 8 + c[2], y + 62, c[3], "left", "tiny", ui.FAINT) end
+    end
+    for k = 1, math.min(#list, GAMES.rows) do
+        local g = list[k]
+        local rx, ry, rw = x + 8, y + GAMES.rowY + (k - 1) * GAMES.step, w - 16
+        local tag, color = gameState(g)
+        local open = tag == "JOIN" or tag == "CODE"
+        local hot = open and net.role == "offline" and ui.hovered(rx, ry, rw, GAMES.rowH)
+        ui.color(hot and ui.RAISED or ui.BG, hot and 1 or 0.55)
+        love.graphics.rectangle("fill", rx, ry, rw, GAMES.rowH)
+        local ty = ry + 12
+        ui.line(g.name, rx + cols[1][2], ry + 10, cols[1][3], "left", { "mid", "small", "tiny" }, open and ui.TEXT or ui.FAINT)
+        local where = net.WHERE[g.where]
+        ui.line(where and where[1] or "", rx + cols[2][2], ty, cols[2][3], "left", { "small", "tiny" }, open and ui.SOFT or ui.FAINT)
+        ui.line(g.n .. " / " .. g.max, rx + cols[3][2], ty, cols[3][3], "left", "small", open and ui.SOFT or ui.FAINT)
+        ui.line(g.ping and (math.floor(g.ping) .. " ms") or "?", rx + cols[4][2], ty, cols[4][3], "left", "small", open and pingColor(g.ping) or ui.FAINT)
+        ui.line(tag, rx + rw - 78, ty, 66, "right", { "small", "tiny" }, hot and ui.HOT or color)
+    end
+    if #list == 0 then
+        local text
+        if not st or not st.ok then
+            text = "Open games need Steam: start the game from Steam." .. (st and st.why and ("\n(" .. st.why .. ")") or "")
+        elseif not st.lobbies then
+            text = "This copy of Steam can't list games."
+        elseif st.gamesWhy then
+            text = "Couldn't get the list: " .. st.gamesWhy .. ". REFRESH tries again."
+        elseif st.looking and not st.gamesAt then
+            text = "Looking for games..."
+        else
+            text = "No open games right now.\n\nHost a lobby: it shows here for everyone with the co-op mod, no friend request needed."
+        end
+        ui.para(text, x + 40, y + 120, w - 80, "center", "small", ui.FAINT)
+    end
+end
+
 local function drawLobby()
-    for i = 1, net.MAX_SEATS do drawSeat(i) end
+    if showGames() then
+        drawSeat(1)
+        drawGames()
+    else
+        for i = 1, net.MAX_SEATS do drawSeat(i) end
+    end
     drawConnection()
     local lines = campaignLines()
     if not leading() then lines[3] = seatName(net.leader) .. " picks the missions" end

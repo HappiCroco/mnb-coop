@@ -427,6 +427,23 @@ restore()
 check(mp.beachFade == -3, "the mirrored step is put back after drawing")
 mp.beachFade = -9
 check(battle.beforeDraw() == nil and T.getClient().hostChoosing == nil, "other intro steps draw as they are")
+-- a teammate's boat catching up glides between the host's updates; a jump is taken at once
+do
+  local savedPl, delta = mp.placeables, love.timer.getDelta
+  love.timer.getDelta = function() return 1 / 60 end
+  local boat = { name = "lvcpSprite", x = 100, y = 185, coopBoat = 1 }
+  mp.placeables = { boat }
+  battle.beforeDraw()
+  boat.x = 160 -- (the host's next update)
+  battle.beforeDraw()
+  check(boat.x > 100 and boat.x < 160, "a boat catching up glides toward where the host put it (" .. boat.x .. ")")
+  for _ = 1, 60 do battle.beforeDraw() end
+  check(math.abs(boat.x - 160) < 1, "and gets there")
+  boat.x = 683
+  battle.beforeDraw()
+  check(boat.x == 683, "a jump (its ramp down on the beach) is taken at once")
+  mp.placeables, love.timer.getDelta = savedPl, delta
+end
 mp.landed = 1
 battle.beforeDraw()
 r = love.graphics.getBackgroundColor()

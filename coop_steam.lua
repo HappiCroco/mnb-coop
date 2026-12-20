@@ -11,8 +11,9 @@
 --     game's luasteam already runs Steam's callbacks (steamz, every second, external.lua:27);
 --     ours is registered next to its own with SteamAPI_RegisterCallback, as a hand-built
 --     callback object (a vtable of LuaJIT callbacks).
---   * Either way the address is joined the usual way (coop_net). Step 2 (later) moves the
---     game data itself onto Steam's relays (ISteamNetworkingMessages).
+--   * Either way the address is joined the usual way (coop_net). The game data itself can
+--     go over Steam's relays (ISteamNetworkingMessages, below).
+--   * OPEN GAMES (below): hosted lobbies listed on Steam, joined without a friend request.
 -- Anything missing (no Steam, an older DLL, tests) and this module just reports unavailable.
 -- =============================================================================
 local net = require("includes/mods/mnb_coop/coop_net")
@@ -26,7 +27,10 @@ local JOIN_SIZE = 8 + 256       -- GameRichPresenceJoinRequested_t: CSteamID, ch
 local ffi, lib = nil, nil
 local friends, apps, user = nil, nil, nil
 local msgs = nil               -- ISteamNetworkingMessages
+local nutils = nil             -- ISteamNetworkingUtils (ping locations)
+local mm, sutils = nil, nil    -- ISteamMatchmaking, ISteamUtils (OPEN GAMES)
 steam.p2p = false              -- the game data can go over Steam
+steam.lobbies = false          -- OPEN GAMES can list and be listed
 steam.SESSION_REQUEST = 1251   -- SteamNetworkingMessagesSessionRequest_t (k_iSteamNetworkingMessagesCallbacks + 1)
 local SNI_SIZE = 136           -- SteamNetworkingIdentity
 steam.ok = false
@@ -92,6 +96,28 @@ function steam.init()
         void SteamAPI_SteamNetworkingIdentity_SetSteamID64(coop_sni *self, uint64_t id);
         uint64_t SteamAPI_SteamNetworkingIdentity_GetSteamID64(coop_sni *self);
         void SteamAPI_RunCallbacks(void);
+        typedef struct { int32_t result; uint64_t lobby; } coop_lobby_made;
+        typedef struct { uint32_t count; } coop_lobby_list;
+        typedef struct { uint8_t data[512]; } coop_pingloc;
+        void *SteamAPI_SteamMatchmaking_v009(void);
+        void *SteamAPI_SteamUtils_v010(void);
+        uint64_t SteamAPI_ISteamMatchmaking_CreateLobby(void *self, int lobbyType, int maxMembers);
+        bool SteamAPI_ISteamMatchmaking_SetLobbyData(void *self, uint64_t lobby, const char *key, const char *value);
+        void SteamAPI_ISteamMatchmaking_LeaveLobby(void *self, uint64_t lobby);
+        void SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(void *self, const char *key, const char *value, int cmp);
+        void SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(void *self, int distance);
+        void SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter(void *self, int max);
+        uint64_t SteamAPI_ISteamMatchmaking_RequestLobbyList(void *self);
+        uint64_t SteamAPI_ISteamMatchmaking_GetLobbyByIndex(void *self, int i);
+        const char *SteamAPI_ISteamMatchmaking_GetLobbyData(void *self, uint64_t lobby, const char *key);
+        bool SteamAPI_ISteamUtils_IsAPICallCompleted(void *self, uint64_t call, bool *failed);
+        bool SteamAPI_ISteamUtils_GetAPICallResult(void *self, uint64_t call, void *out, int size, int expected, bool *failed);
+        void SteamAPI_RegisterCallResult(void *cb, uint64_t call);
+        void SteamAPI_UnregisterCallResult(void *cb, uint64_t call);
+        float SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation(void *self, coop_pingloc *out);
+        int SteamAPI_ISteamNetworkingUtils_EstimatePingTimeFromLocalHost(void *self, const coop_pingloc *loc);
+        void SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString(void *self, const coop_pingloc *loc, char *buf, int size);
+        bool SteamAPI_ISteamNetworkingUtils_ParsePingLocationString(void *self, const char *s, coop_pingloc *out);
     ]])
     if not okd then steam.why = "cdef: " .. tostring(err) return false end
     local okl, l = pcall(ffi.load, "steam_api64")
@@ -112,11 +138,20 @@ function steam.init()
     pcall(function()
         msgs = lib.SteamAPI_SteamNetworkingMessages_SteamAPI_v002()
         local utils = lib.SteamAPI_SteamNetworkingUtils_SteamAPI_v004()
-        if utils ~= nil and utils ~= ffi.NULL then lib.SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(utils) end
+        if utils ~= nil and utils ~= ffi.NULL then
+            lib.SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(utils)
+            nutils = utils
+        end
     end)
     steam.p2p = msgs ~= nil and msgs ~= ffi.NULL
     if steam.p2p then steam.hookSessionRequests() end
-    print("[mnb_coop] steam: ready (Join Game and invites" .. (steam.p2p and ", connections over Steam)" or ")"))
+    -- Steam's lobbies, for OPEN GAMES (below)
+    pcall(function()
+        mm, sutils = lib.SteamAPI_SteamMatchmaking_v009(), lib.SteamAPI_SteamUtils_v010()
+    end)
+    steam.lobbies = steam.p2p and mm ~= nil and mm ~= ffi.NULL and sutils ~= nil and sutils ~= ffi.NULL
+    print("[mnb_coop] steam: ready (Join Game and invites" .. (steam.p2p and ", connections over Steam" or "") ..
+        (steam.lobbies and ", open games)" or ")"))
     return true
 end
 
@@ -211,6 +246,7 @@ end
 
 function steam.shutdown()
     if steam.ok then setPresence("") end
+    pcall(steam.updateGames, nil, false) -- (our listing comes down at once)
 end
 
 -- =============================================================================
@@ -422,11 +458,267 @@ function Transport:destroy()
     if self.role == "host" then steam.acceptAll = false end
 end
 
+-- =============================================================================
+-- OPEN GAMES: lobbies listed on Steam, so anyone can join without a friend request
+-- A host who hosts through Steam makes a public Steam lobby and writes its card on it, as
+-- text keys: mnb_coop = "1" (what the list asks for), v (co-op version), host (its Steam id),
+-- name, n / max (players), where (net.WHERE), ping (its Steam ping location), and code
+-- when it is open to anyone (a locked one says locked = "1" and keeps its code).
+-- Anyone can ask Steam for those lobbies, worldwide, and join the host through Steam's relays
+-- with "steam:<host>#<code>", the usual way (coop_net). Nobody enters the Steam lobby itself:
+-- it is only a notice board, and Steam takes it down when the host's game closes.
+-- Steam answers later (call results). Each answer is asked for every frame, and our object
+-- is also registered with Steam in case its own callback run takes the answer first.
+-- =============================================================================
+steam.LOBBY_MADE = 513         -- LobbyCreated_t (k_iSteamMatchmakingCallbacks 500 + 13)
+steam.LOBBY_LIST = 510         -- LobbyMatchList_t (+ 10)
+steam.REFRESH = 15             -- seconds between two looks while OPEN GAMES shows
+local PUBLIC, WORLDWIDE, EQUAL = 2, 3, 0 -- ELobbyType, ELobbyDistanceFilter, ELobbyComparison
+local ANSWER_WAIT = 20         -- seconds before an unanswered request is given up
+
+steam.games = {}               -- the last list (steam.readCard entries, best first)
+steam.gamesAt = nil            -- when it came
+steam.looking = false          -- a request is out
+steam.gamesWhy = nil           -- why the last look failed
+local listing = { lobby = nil, want = false, making = false, retryAt = 0, data = {}, pingAt = -100 }
+local slots = {}               -- call results: kind -> { cb, vtbl, run, sizeFn, buf, size, id, call, got, done, at }
+
+local function slot(kind, id, ctype)
+    if slots[kind] then return slots[kind] end
+    local s = { id = id, buf = ffi.new(ctype), size = ffi.sizeof(ctype) }
+    s.run = ffi.cast("void (*)(void *, void *, bool, uint64_t)", function(_, param)
+        if s.call and not s.got then
+            ffi.copy(s.buf, param, s.size)
+            s.got = true
+        end
+    end)
+    s.sizeFn = ffi.cast("int (*)(void *)", function() return s.size end)
+    s.vtbl = ffi.new("void *[3]")
+    s.vtbl[0], s.vtbl[1], s.vtbl[2] = ffi.cast("void *", s.run), ffi.cast("void *", s.run), ffi.cast("void *", s.sizeFn)
+    s.cb = ffi.new("coop_steam_cb")
+    s.cb.vtbl, s.cb.flags, s.cb.icallback = s.vtbl, 0, id
+    slots[kind] = s
+    return s
+end
+
+-- `call` = what Steam returned for a request; `done(result or nil)` runs when it answers
+local function ask(kind, id, ctype, call, done)
+    local s = slot(kind, id, ctype)
+    if call == nil or call == 0 then return done(nil) end
+    s.call, s.got, s.done, s.at = call, false, done, love.timer.getTime()
+    pcall(function() lib.SteamAPI_RegisterCallResult(s.cb, call) end)
+end
+
+local function pumpCalls()
+    local now = love.timer.getTime()
+    for kind, s in pairs(slots) do
+        if s.call then
+            local gaveUp = now - s.at > ANSWER_WAIT
+            if not s.got then
+                pcall(function()
+                    local failed = ffi.new("bool[1]")
+                    if lib.SteamAPI_ISteamUtils_IsAPICallCompleted(sutils, s.call, failed) then
+                        if failed[0] then gaveUp = true
+                        elseif lib.SteamAPI_ISteamUtils_GetAPICallResult(sutils, s.call, s.buf, s.size, s.id, failed)
+                            and not failed[0] then s.got = true end
+                    end
+                end)
+            end
+            if s.got or gaveUp then
+                local call, done = s.call, s.done
+                s.call, s.done = nil, nil
+                pcall(function() lib.SteamAPI_UnregisterCallResult(s.cb, call) end)
+                local ok, err = pcall(done, s.got and s.buf or nil)
+                if not ok then print("[mnb_coop] steam " .. kind .. ": " .. tostring(err)) end
+            end
+        end
+    end
+end
+
+-- Steam's text for where this PC sits on its network, or nil until it has measured it
+local function myPingLocation()
+    if not nutils then return nil end
+    local ok, text = pcall(function()
+        local loc = ffi.new("coop_pingloc")
+        if lib.SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation(nutils, loc) < 0 then return nil end
+        local buf = ffi.new("char[1024]")
+        lib.SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString(nutils, loc, buf, 1024)
+        return ffi.string(buf)
+    end)
+    return ok and text ~= "" and text or nil
+end
+
+-- the ping (ms, round trip) from here to a host's ping location, or nil
+local function estimatePing(text)
+    if not nutils or type(text) ~= "string" or text == "" or #text > 1024 then return nil end
+    local ok, rtt = pcall(function()
+        local loc = ffi.new("coop_pingloc")
+        if not lib.SteamAPI_ISteamNetworkingUtils_ParsePingLocationString(nutils, text, loc) then return nil end
+        return lib.SteamAPI_ISteamNetworkingUtils_EstimatePingTimeFromLocalHost(nutils, loc)
+    end)
+    rtt = ok and tonumber(rtt) or nil
+    return rtt and rtt >= 0 and rtt or nil
+end
+
+-- text from a stranger's lobby: no control characters, valid UTF-8 (the font refuses
+-- anything else), at most `max` letters
+local okUtf8, utf8 = pcall(require, "utf8")
+local function clean(s, max)
+    s = tostring(s or ""):gsub("%c", "")
+    if not (okUtf8 and utf8.len(s)) then s = s:gsub("[\128-\255]", "") end
+    if okUtf8 then
+        local n = utf8.len(s)
+        if n and n > max then s = s:sub(1, utf8.offset(s, max + 1) - 1) end
+    else
+        s = s:sub(1, max)
+    end
+    return s
+end
+
+-- One lobby's card, from `get(key) -> text` ("" when missing), checked; nil if it isn't ours.
+function steam.readCard(get)
+    if get("mnb_coop") ~= "1" then return nil end
+    local host = get("host")
+    if not steam.validId(host) then return nil end
+    local code, where = get("code"), get("where")
+    local g = {
+        host = host,
+        name = clean(get("name"), 24),
+        v = get("v"):match("^%d+%.%d+%.%d+$") or "?",
+        n = math.max(1, math.min(math.floor(tonumber(get("n")) or 1), 9)),
+        max = math.max(1, math.min(math.floor(tonumber(get("max")) or 3), 9)),
+        where = net.WHERE[where] and where or "lobby",
+        code = (#code <= 12 and code:match("^%w+$")) and code:upper() or nil,
+        locked = get("locked") == "1",
+        pingText = get("ping"),
+    }
+    if g.name == "" then g.name = "A player" end
+    g.full = g.n >= g.max
+    g.same = g.v == net.VERSION
+    return g
+end
+
+-- best first: games you can join (same version, a free seat), then the nearest
+function steam.sortGames(list)
+    table.sort(list, function(a, b)
+        if a.same ~= b.same then return a.same end
+        if a.full ~= b.full then return b.full end
+        local pa, pb = a.ping or 9999, b.ping or 9999
+        if pa ~= pb then return pa < pb end
+        if a.name:lower() ~= b.name:lower() then return a.name:lower() < b.name:lower() end
+        return a.host < b.host
+    end)
+    return list
+end
+
+-- Ask Steam for the open games now (the answer lands in steam.games). False if it can't.
+function steam.findGames()
+    if not steam.lobbies or steam.looking then return false end
+    local ok, call = pcall(function()
+        lib.SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(mm, "mnb_coop", "1", EQUAL)
+        lib.SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(mm, WORLDWIDE)
+        lib.SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter(mm, 50)
+        return lib.SteamAPI_ISteamMatchmaking_RequestLobbyList(mm)
+    end)
+    if not ok then
+        steam.gamesWhy = "Steam refused: " .. tostring(call)
+        return false
+    end
+    steam.looking = true
+    ask("list", steam.LOBBY_LIST, "coop_lobby_list", call, function(res)
+        steam.looking, steam.gamesAt = false, love.timer.getTime()
+        if not res then
+            steam.gamesWhy = "Steam didn't answer"
+            return
+        end
+        steam.gamesWhy = nil
+        local me, seen, list = steam.mySteamId(), {}, {}
+        for i = 0, math.min(tonumber(res.count) or 0, 50) - 1 do
+            local id = lib.SteamAPI_ISteamMatchmaking_GetLobbyByIndex(mm, i)
+            local g = steam.readCard(function(k)
+                local p = lib.SteamAPI_ISteamMatchmaking_GetLobbyData(mm, id, k)
+                return (p ~= nil and p ~= ffi.NULL) and ffi.string(p) or ""
+            end)
+            if g and g.host ~= me and not seen[g.host] then
+                seen[g.host] = true
+                g.ping, g.pingText = estimatePing(g.pingText), nil
+                list[#list + 1] = g
+            end
+        end
+        steam.games = steam.sortGames(list)
+        log("open games: %d", #list)
+    end)
+    return true
+end
+
+-- Every frame. `card` = our lobby's keys while it should be listed (nil: not listed);
+-- `browsing` = OPEN GAMES shows: the list is refreshed every steam.REFRESH seconds.
+function steam.updateGames(card, browsing)
+    if not steam.lobbies then return end
+    pumpCalls()
+    local now = love.timer.getTime()
+    listing.want = card ~= nil
+    if not card then
+        if listing.lobby then
+            local id = listing.lobby
+            listing.lobby, listing.data = nil, {}
+            pcall(function() lib.SteamAPI_ISteamMatchmaking_LeaveLobby(mm, id) end)
+            print("[mnb_coop] steam: no longer in open games")
+        end
+    elseif listing.lobby then
+        if now - listing.pingAt > 60 then
+            listing.pingAt = now
+            listing.ping = myPingLocation() or listing.ping
+            if not listing.ping then listing.pingAt = now - 55 end -- (not measured yet: again in 5 s)
+        end
+        card.ping = listing.ping
+        for k, v in pairs(card) do
+            v = tostring(v)
+            if listing.data[k] ~= v then
+                local ok = pcall(function() return lib.SteamAPI_ISteamMatchmaking_SetLobbyData(mm, listing.lobby, k, v) end)
+                if ok then listing.data[k] = v end
+            end
+        end
+    elseif not listing.making and now >= listing.retryAt then
+        local ok, call = pcall(function() return lib.SteamAPI_ISteamMatchmaking_CreateLobby(mm, PUBLIC, 4) end)
+        if ok then
+            listing.making = true
+            ask("made", steam.LOBBY_MADE, "coop_lobby_made", call, function(res)
+                listing.making = false
+                if not res or res.result ~= 1 then
+                    listing.retryAt = love.timer.getTime() + 30
+                    print("[mnb_coop] steam: couldn't list the lobby in open games (" .. (res and ("result " .. res.result) or "no answer") .. ")")
+                    return
+                end
+                local id = ffi.new("uint64_t", res.lobby)
+                if not listing.want then -- (closed while Steam was making it)
+                    pcall(function() lib.SteamAPI_ISteamMatchmaking_LeaveLobby(mm, id) end)
+                    return
+                end
+                listing.lobby, listing.data, listing.pingAt = id, {}, -100
+                print("[mnb_coop] steam: listed in open games")
+            end)
+        else
+            listing.retryAt = now + 30
+        end
+    end
+    if browsing and not steam.looking and (not steam.gamesAt or now - steam.gamesAt >= steam.REFRESH) then
+        steam.findGames()
+    end
+end
+
+function steam.listed() return listing.lobby ~= nil end
+
 -- tests: a stand-in for Steam's DLL (after init has declared the types)
-function steam._install(fakeLib, fakeMsgs)
+function steam._install(fakeLib, fakeMsgs, fakeMm, fakeUtils, fakeNetUtils)
     lib, msgs = fakeLib, fakeMsgs
+    mm, sutils, nutils = fakeMm, fakeUtils, fakeNetUtils
     ffi = ffi or require("ffi")
     steam.ok, steam.p2p = fakeLib ~= nil, fakeLib ~= nil
+    steam.lobbies = fakeMm ~= nil
+    listing = { lobby = nil, want = false, making = false, retryAt = 0, data = {}, pingAt = -100 }
+    steam.games, steam.gamesAt, steam.looking, steam.gamesWhy = {}, nil, false, nil
+    for _, s in pairs(slots) do s.call, s.done = nil, nil end
 end
 
 -- Steam callbacks (session requests, join requests) also run here every frame while a

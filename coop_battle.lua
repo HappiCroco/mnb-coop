@@ -2259,6 +2259,30 @@ end
 local SEA = { 28 / 255, 39 / 255, 49 / 255 }
 local HOST_CHOICE = { [-3] = "difficulty", [-5] = "map cycle", [-7] = "whether to read the brief" }
 
+-- A teammate's D-Day boat catching up (coop_campaign.lua "the D-Day boats") is one of the game's
+-- placeables, which aren't smoothed between the host's updates as soldiers are: drawn here gliding
+-- after where the host last put it. (A jump of more than 300 px is a new place: taken at once.)
+local boatShown = setmetatable({}, { __mode = "k" })
+local function glideBoats(dt)
+    for _, b in ipairs(type(player.placeables) == "table" and player.placeables or {}) do
+        if type(b) == "table" and b.coopBoat and type(b.x) == "number" then
+            local s = boatShown[b]
+            if not s then
+                s = { shown = b.x, goal = b.x }
+                boatShown[b] = s
+            elseif b.x ~= s.shown then
+                s.goal = b.x -- (the host's update wrote it)
+            end
+            if math.abs(s.goal - s.shown) > 300 then
+                s.shown = s.goal
+            else
+                s.shown = s.shown + (s.goal - s.shown) * math.min(1, dt * 12)
+            end
+            b.x = s.shown
+        end
+    end
+end
+
 function battle.beforeDraw()
     if not C or type(player) ~= "table" then return end
     local boatRide = player.gainz == 1 and player.landed == 0 and player.gameState == 0
@@ -2267,6 +2291,7 @@ function battle.beforeDraw()
     else
         love.graphics.setBackgroundColor(0, 0, 0)
     end
+    if player.gainz == 1 and player.gameState == 0 then pcall(glideBoats, love.timer.getDelta()) end
     C.hostChoosing = nil
     local step = tonumber(player.beachFade)
     if boatRide and step and HOST_CHOICE[step] then

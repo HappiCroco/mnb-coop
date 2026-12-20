@@ -123,12 +123,17 @@ for f = 1, total do
             x = c.x, y = c.y, spots = c.spots } }
     end
     local o = orders[1] and clock >= orders[1].at and table.remove(orders, 1).msg
-    if o then M.squad.onClientMessage(2, o) end
+    if o then
+        -- (Wayfinder's goal from an earlier walk, still on them: it must not keep the game's own places)
+        for k = 1, 3 do hostTroops[4 + k]._pfGoalX, hostTroops[4 + k]._pfGoalY = 5, 5 end
+        M.squad.onClientMessage(2, o)
+    end
     frames(1)
     if o and battle.motion then
         for k = 1, 3 do
             local t = hostTroops[4 + k]
-            check(math.abs(t.targetx - o.x - o.spots[k][1]) < 1 and math.abs(t.targety - o.y - o.spots[k][2]) < 1, "the host sends soldier " .. k .. " to the place she picked")
+            check(math.abs(t.targetx - o.x - o.spots[k][1]) < 1 and math.abs(t.targety - o.y - o.spots[k][2]) < 1 and t._pfGoalX == nil,
+                "the host sends soldier " .. k .. " to the place she picked (a Wayfinder goal left on him is cleared)")
         end
     end
     note()

@@ -229,6 +229,30 @@ What was built differs from the plan below in one way: no hand-kept field list. 
   the host's game sets (urb_engine.lua:40176) and a teammate's never did; `battle.beforeDraw` sets it from the mirror
   each frame. The start choices (beachFade -3/-5/-7, diffSelect1..6) are the host's: the teammate's frame draws the
   empty step before it plus "Host is choosing the ...". The two-copies canvas clears to the background colour too.
+- **A boat for each player** (1.8.0, the owner's ask: "each boat was for 1 player... if a player joins in the middle, the
+  boat is catching up"; coop_campaign.lua "the D-Day boats"; gametest). The host's men ride the game's boat (row 1, y 360);
+  each teammate's squad gets a boat of its own above (185) or below (535): a placeable `lvcpSprite` with `coopBoat` = its
+  id, metal underfoot and the game's sea (`water`, which slows a man) cut away under it. State in `coopMission.boats`
+  ({id, row, dock, x, state}) and on the men (`coopBoat`, `coopBoatSpot`), so a saved battle carries on.
+  - At the start (`boardAtStart`, from placeExtras): each player's men to the game's six places (and three between) of
+    his own boat.
+  - **Joining on the way in** (Omaha joins no longer wait for the landing): the boat sails up from x -300 (420 px/s,
+    slowing to 90 near the end, about 4 s), the men riding it where they stand (pinned every frame, orders wait). Then
+    it keeps station at x 640 (`ride`), and the ramp drops with the game's at the landing.
+  - **Too late for that** (it hasn't caught up when the game lands), **or after the landing while the front is still on
+    the sand** (`campaign.BOAT_UNTIL` 2600: the bunkers are at 3000): the boat sails on to the beach and opens there,
+    with the game's slam and splash. Past the sand a joiner comes in from the edge as anywhere else.
+  - Rows 2-3 first; then the emptiest boat not yet ashore; then a boat docked behind a beached one (x 110); none: from
+    the edge.
+  - Orders: the game's order code knows only its own boat (main.lua:6678 area check, 6733-6746 clamp), so a teammate's
+    click in his boat is replayed as if in the game's and his men's targets shifted back (`campaign.boatShift`, runMove).
+  - The grunts stay aboard while the boats come in and pull out (or come back) once ashore; still in the game's boat,
+    they walk back to its stern and are taken off there (`coopExitBoat`), not off an edge through the sea.
+  - Germans a joiner brings before the landing come in behind the bunkers (x 3000+). A leaver's men still in a boat are
+    taken off at once. `watchRetreats` skips men in a boat (a boat from behind starts left of the start line).
+  - `lovec tools/boatPreview` plays it on the real game code with real pictures and saves the frames as png.
+  - Teammate's window: a sailing boat is a placeable, which isn't smoothed between snapshots like soldiers:
+    `glideBoats` (battle.beforeDraw) eases its x toward the host's last value; a jump over 300 px is taken at once.
 
 ## Control (clients → host)
 **Rules (2026-11-11), built in v0.5.0 (`coop_squad.lua`, headless test 25 checks):** up to **3 players**; in the campaign
@@ -389,6 +413,20 @@ four soldiers each since 1.7.0 (alone: four and two grunts), before that the van
     Steam account) still use 127.0.0.1.
   * Option steamJoin (on) switches all of it off at the next start. Test: steamtest (a fake Steam routing between
     ids in one process: transport, then the real lobby code on top; struct layouts checked).
+  * (1.8.0) OPEN GAMES, the server browser (the owner's point: join strangers without a friend request). A host
+    hosting through Steam makes a public ISteamMatchmaking lobby (Matchmaking v009) as a notice board: nobody enters
+    it, Steam drops it when the host's game closes. Keys: mnb_coop=1, v, host (Steam id: GetLobbyOwner needs
+    membership), name, n, max, where, locked, code (open listing only: a listed open game is meant for anyone),
+    ping (GetLocalPingLocation as text; the browser's EstimatePingTimeFromLocalHost gives each row's ping without
+    connecting). The list asks worldwide (distance filter 3), mnb_coop=1, at most 50, every 15 s while the offline
+    lobby page shows, sorted joinable (same version, a seat free) then nearest. Joining = the usual "steam:<id>#code".
+    Call results (LobbyCreated_t 513, LobbyMatchList_t 510) are polled each frame through ISteamUtils v010
+    IsAPICallCompleted/GetAPICallResult, and a callback object is also registered (SteamAPI_RegisterCallResult)
+    in case the game's own once-a-second callback run takes the answer first. Strangers' text is cleaned (valid
+    UTF-8, no control characters, cut) before the font sees it. The list lies over seats 2-3 while not in a lobby.
+    Option listLobby: open (1, default) / locked (2: no code on the card, the row puts "steam:<id>#" in the address
+    box) / not listed (0). Tests: steamtest (a fake lobby service), hubtest (rows, clicks), lobbyPreview
+    lobby_open_games*.png.
 - (v1.1.2) Gliding fix: a snap that changes other fields of a moving element no longer finishes its glide at once
   (it jumped to the end of its move: the jitter); untouched gliding fields restart from where they are.
 - (v0.9.11) Co-op ribbons (`coop_ribbons.lua`, ids from 201): a registry that defines `_G["rib<id>"]` (png from the mod's
@@ -710,7 +748,8 @@ code in gametest; not tried in game yet.
   roster, sends it, then `joinFight {n}`. The host brings them in once there is room (a slot whose soldier has gone, or a
   new slot after the last, up to 12, whoever stood there moved to the end of the list), near the front (x front-260 and
   on) from the top or the bottom edge. Refused (`joinNo`, said on the screen): not landed on Omaha, MASTER without the war
-  won, or pulled back from this battle. Not while the boats come in. A roster that arrives alone brings nobody any more.
+  won, or pulled back from this battle. On Omaha Beach he comes by boat (since 1.8.0; before, he waited for the landing:
+  see "A boat for each player"). A roster that arrives alone brings nobody any more.
 - **A player pulls back alone** (`watchRetreats`): everyone of his still standing behind the start line (x < 300, the
   game's own retreat line) for a second, after he had been past it (x >= 320), while a teammate still fights further on.
   His men walk off the left edge; a teammate's results go to him at once (`results`, then `pulledBack`), the owner's wait
@@ -740,9 +779,14 @@ pocket"). Headless: squadtest, gametest (an encircled battle and its flank attac
   Infantry 32, Gravy Train 60, Tiger Hunt 68: a stored set with one is rolled again).
 - The map draws the front line across the way just ahead of the war's sector, or a broken red ring and ENCIRCLED; the info
   panel and the footer give the days ahead.
-- **Parachutes** (topic 2, a look only): a teammate's squad in a battle ahead of his own war, or in a pocket, gets the
-  game's parachute over each man at the start (and a joiner lands where he would have walked to). Its particle is renamed
-  `coopChute`, since the game's `parachuteAllied` lands a paratrooper of its own when it ends (particlesSystem.lua:73-86).
+- **Parachutes** (topic 2; a real drop since 1.8.0, the owner's ask): a teammate's squad in a battle ahead of his own war,
+  or in a pocket (a Hold too), comes down by parachute, at the battle's start or when he joins. The game's C-47
+  (`spawnAlliedCargo`) starts 2400 px behind the drop and crosses the screen; each man's parachute opens as its middle
+  passes over him, and he is in the battle when it lands, 5 s later (the game's chute life), with the game's landing
+  sound and a parachute left on the ground. Until then he keeps his squad slot but is parked off the map, not
+  player-controlled (`t.coopDrop`, so the game's win and retreat checks and the lone retreat leave him out; a battle saved
+  half way carries on). The particle is renamed `coopChute`, since the game's `parachuteAllied` lands a paratrooper of its
+  own when it ends (particlesSystem.lua:73-86).
 
 **The Hold** (topic 7; coop_campaign.lua "the Hold"). HOLD beside PUSH ON on the map while encircled. A campaign battle on
 the sector's own ground: `resetEnemies` skipped (no Germans), the camp built where the squad stands with Classic's own
@@ -762,6 +806,33 @@ Difficulty points for every mission won (EASY 1 ... MASTER 5; tiers at 34, 68, 1
 Assault +5% XP, Breakthrough +10%, Iron Line +15%), Pocket Survivor (your Hold won: one more veterancy save per co-op battle),
 Relief Column (a teammate's Hold won: assist XP x1.5), Ten Days Ahead (+5% XP), Pathfinder (5 teammates pulled forward,
 honour). Bonuses for that player's own soldiers (`campaign.ribsOf`, the XP in `xpFactor`).
+
+## Teammate communication: pings, callout wheels, chat (1.8.0, 2026-12-20)
+The owner's ask: "middle mouse for pinging... once for attention and twice for danger", wheels of specific messages on
+keys, Enter for chat, the game's own icons. `coop_comms.lua`; headless `tests/commstest`; drawn on the real game by
+`lovec tools/boatPreview` (comms_*.png).
+- **Keys** (checked free 2026-12-20): the game uses A/D and arrows, 1-7, H, R, Tab, Space, Backspace, Esc, F1-F9; the
+  co-op G; Wayfinder's Direct Move is **X** (held while ordering), so the wheels are **Z / C / V**, not X. The cinema
+  editor's C, X and Enter only count while its F11 editor is open. Nothing used the middle button, but the game's
+  mousepressed starts a selection box on any button (main.lua:4410), so both the press and the release are taken.
+- **Ping**: middle click = "look here" (the game's `attention` mark, the seat's colour, 5 s); a second click within
+  0.35 s and 40 px = DANGER at the first click's spot (`designate` + the red `actionableIntelligenceCursor` ring, 7 s),
+  taking the first ping's place. Three a player at once. Off the screen: an arrow at its edge.
+- **Wheels**: hold the key, the wheel opens at the mouse (kept 130 px from the edges), let go on a callout (or left
+  click; right click / the middle cancels). Eight each, from the top clockwise, opposites facing: COMBAT (Attack here,
+  Go go go!, Covering fire, Armour here, Fall back, Hold here, Watch the flank, Sniper here), SUPPLY (Ammo here, Weapon
+  here, Supplies here, Calling support, Need TP, Wire here, Mines here, Need a medic), TALK (Yes, Thanks, Nice one,
+  Ready, No, Sorry, Wait, Help!). Combat and supply are pinned where the wheel opened (6 s); every callout is a bubble over
+  the caller's soldier nearest that spot (3.5 s, one a player); talk callouts go in the chat. Icons: the game's
+  46 px round UI badges and speciality marks.
+- **Chat**: Enter opens it anywhere while connected (lobby, room, battle, report). While it is open every key is the
+  chat's, and `love.keyboard.isDown` answers false (the camera reads A/D directly, urb_engine.lua:17196). Esc may never
+  arrive under QuarterMaster 2 (it takes Escape for the pause), so Enter on an empty line closes too. Lines: 120 letters,
+  valid UTF-8, no control characters; shown 10 s above the game's tip line, 8 while typing.
+- **Network**: `{t = "comm", k = ping|call|chat}` to the host, who checks it (`comms.check`: places clamped, wheel and
+  item numbers that exist, text cleaned), rate-limits it (6 at once, then 2 a second, per seat), shows it and passes it
+  to the others with `s` = the sender. The sender shows his own at once. Nothing touches the battle.
+- Sounds: the game's `mapClick` (ping), `backLine` (danger), `perkClick` (callout, chat), played as this window's own.
 
 ## Saves in QuarterMaster's slots, and held keys (1.5.0, 2026-12-19)
 - Owner: "right now the save system is pretty odd, we need to make it work with the Quartermaster save system". QM

@@ -30,11 +30,18 @@ invite (**INVITE A FRIEND**), click **Join Game** on the host in their Steam fri
 `192.168.0.10:47913`, or a [playit.gg](https://playit.gg) UDP tunnel, still works too.) Each player's card shows where
 they are (lobby, campaign, battle report...).
 
+**Open games.** Every lobby hosted through Steam shows in everyone's **OPEN GAMES** list on the Multiplayer screen,
+with what the host is doing, the free seats and the ping. Click one to join, no friend request needed. A host picks how
+it is listed in the co-op options: open to anyone (the default), locked (players also type the join code you send
+them), or not listed.
+
 **Campaign.** Your war only goes forward: you fight the sector it is at, and securing it opens the next one. Everyone's
 war starts with a win on Omaha Beach. Pick a difficulty, then DEPLOY. Everyone lands in the ready room and picks who
 goes: click one of your soldiers who is going, then one who stays home, and they trade places. Each player brings four
 of his six; alone, two grunts come along. Teammates press **READY**, the host presses **START**. A win in your own
-sector counts on your map whoever hosts it; one in a teammate's war ahead of yours moves you one step forward.
+sector counts on your map whoever hosts it; one in a teammate's war ahead of yours moves you one step forward. On
+Omaha Beach each player rides a landing craft of his own; one who joins on the way in catches up with the others, or
+lands a little after them.
 
 | Difficulty | Germans | XP per German |
 |---|---|---|
@@ -74,6 +81,12 @@ around or seem to ignore your orders, pick **Resync with the host**: your game g
 again, and the battle waits for you meanwhile (a few seconds at most). Your game also does this by itself when its
 copy of the battle stops matching the host's (option **Automatic resync**, on by default).
 **Ctrl+F8** shows the connection (ping, how far behind you are).
+
+**Talking to your team.** **Middle mouse** puts a ping where you click; click twice quickly for **DANGER**. Hold **Z**
+(combat), **C** (supply) or **V** (talk) for a wheel of callouts and let go on one, or click it. Combat and supply
+callouts are pinned where the wheel opened, your nearest soldier shouts every callout, and talk ones go in the chat.
+Pings off the screen show as arrows at its edge. **Enter** opens the chat: Enter sends, Esc or Enter on an empty line
+closes it.
 
 In co-op Classic, **right-click one of your soldiers** to give him to another player: pick their name in the little
 menu, and he's theirs to command. **Ctrl and a number** (1 to 6) makes a group of your selected soldiers; the number

@@ -180,6 +180,8 @@ campaign.updateLeavers()
 check(T()[9].coopGone == 1 and T()[9].x == -9999 and T()[9].playerControlled == 0, "off the map: taken off")
 check(T()[10].coopLeaving == 1, "the others are still walking")
 -- Cid joins during the mission: his roster alone brings nobody; DEPLOY on the pre-join screen does
+-- (not on Omaha Beach: there he would come by boat, tried in gametest)
+player.gainz = 3
 net.seats[3] = { name = "Cid", steamId = "444" }
 campaign.onClientMessage(3, { t = "roster", soldiers = {
   { pos = 1, soldier = friendSoldier("Cid1", "C1", 5) }, { pos = 3, soldier = friendSoldier("Cid3", "C3", 5) } } })

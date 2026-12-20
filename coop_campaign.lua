@@ -628,8 +628,15 @@ function campaign.replaceFallen(p)
 end
 
 -- fields only a mission uses; a soldier going home or abroad loses them
-local BATTLE_TAGS = { "coopSeat", "coopOwner", "coopXpBefore", "coopNew", "coopNpc", "coopCapNoted", "selected" }
+local BATTLE_TAGS = { "coopSeat", "coopOwner", "coopXpBefore", "coopNew", "coopNpc", "coopCapNoted", "selected", "coopDrop",
+    "coopBoat", "coopBoatSpot" }
+-- one whose battle ended while he was still coming down by parachute (campaign.startDrop) is
+-- an ordinary soldier again at home
+local function downFromDrop(s)
+    if type(s) == "table" and s.coopDrop then s.playerControlled, s.npc = 1, 0 end
+end
 local function untag(s)
+    downFromDrop(s)
     for _, k in ipairs(BATTLE_TAGS) do s[k] = nil end
     s.coopSquad = 1
     return s
@@ -1074,6 +1081,7 @@ end
 
 local function plainSoldier(s)
     local c = copyData(s, 0)
+    downFromDrop(c)
     for _, tag in ipairs(BATTLE_TAGS) do c[tag] = nil end
     return c
 end
@@ -1437,8 +1445,10 @@ function campaign.updateLeavers()
         if type(t) == "table" and t.coopLeaving == 1 then
             local gone = hurry or (tonumber(t.y) or 0) < -80 or (tonumber(t.y) or 0) > 800 or (tonumber(t.x) or 0) < -80
                 or now - (t.coopLeftAt or now) > LEAVE_TIMEOUT or now < (t.coopLeftAt or now) or not isAlive(t)
+                or t.coopBoat -- (still in a D-Day boat: nowhere to walk to)
+                or (t.coopExitBoat and math.abs((tonumber(t.x) or 0) - (t.coopExitX or 0)) + math.abs((tonumber(t.y) or 0) - (t.coopExitY or 0)) < 30)
             if gone then
-                t.coopLeaving, t.coopGone = nil, 1
+                t.coopLeaving, t.coopGone, t.coopBoat, t.coopBoatSpot, t.coopExitBoat = nil, 1, nil, nil, nil
                 t.playerControlled, t.npc = 0, 1
                 t.x, t.y, t.targetx, t.targety = -9999, -9999, -9999, -9999
             else
@@ -1563,7 +1573,7 @@ end
 
 -- (plans/front-line.md topic 2) A squad joining a battle ahead of its own war comes by parachute; one
 -- behind walks in, attached to the company; into a pocket (encircled), always by parachute. The
--- war's own player never does. A look only: the men stand where they would have walked to.
+-- war's own player never does. They come down where they would have walked to.
 function campaign.byChute(p, seat)
     if seat == nil or ownsTheWar(seat) then return false end
     local m, op = p.coopMission, p.coopOp
@@ -1572,14 +1582,350 @@ function campaign.byChute(p, seat)
     return fr ~= nil and tonumber(fr.at) ~= nil and type(op) == "table" and fr.at < (tonumber(op.sector) or 0)
 end
 
--- the game's own parachute over soldier t, coming down (createAirborneParachute, urb_engine.lua:17038).
--- Its kind is renamed: the game's would land a paratrooper of its own (particlesSystem.lua:73-86).
-local function chuteOver(t)
+-- A drop (owner, 2026-12-20: "the men must not be on the field until they land"). The game's C-47
+-- (spawnAlliedCargo, urb_engine.lua:17166, as A Bridge Too Far flies it) starts DROP_LEAD px behind
+-- the drop and crosses the screen; each man's parachute opens as its middle passes over him, and he
+-- is in the battle when his parachute comes down, CHUTE_TIME later (the game's own parachuteAllied
+-- lives 5 s, particlesSystem.lua:468). Until then he keeps his squad slot but is parked off the map,
+-- not player-controlled (so the game's win and retreat checks, urb_engine.lua:6634, leave him out).
+-- Everything is kept on the soldier (t.coopDrop), so a battle saved half way carries on.
+local DROP_LEAD, CHUTE_TIME, PLANE_SPEED, PLANE_MIDDLE = 2400, 5, 3250, 450
+campaign.CHUTE_TIME = CHUTE_TIME
+
+local function parkForDrop(t)
+    t.playerControlled, t.npc, t.selected = 0, 1, false
+    t.x, t.y, t.targetx, t.targety = -9999, -9999, -9999, -9999
+end
+
+-- squad slots `slots` of profile p come down by parachute, from where they stand now
+local function startDrop(p, slots)
+    local minX
+    for _, i in ipairs(slots) do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and tonumber(t.x) then minX = math.min(minX or t.x, t.x) end
+    end
+    if not minX then return end
+    local plane, first = minX - DROP_LEAD, true
+    for _, i in ipairs(slots) do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and tonumber(t.x) then
+            local open = math.max(0, (t.x - plane - PLANE_MIDDLE) / PLANE_SPEED) -- (the plane's middle over him)
+            t.coopDrop = { x = t.x, y = tonumber(t.y) or 360, t = 0, open = open, land = open + CHUTE_TIME, plane = first and plane or nil }
+            first = false
+            parkForDrop(t)
+        end
+    end
+end
+campaign._startDrop = startDrop -- (tests)
+
+-- the game's own parachute at x, y (createAirborneParachute, urb_engine.lua:17038). Its kind is
+-- renamed: the game's would land a paratrooper of its own when it ends (particlesSystem.lua:73-86).
+local function chuteAt(x, y)
     if type(addParticle) ~= "function" or type(player) ~= "table" or type(player.topParticles) ~= "table" then return end
     local part = {}
-    addParticle(part, "parachuteAllied", t.x, t.y, 0)
+    addParticle(part, "parachuteAllied", x, y, 0)
     part.typez = "coopChute"
     table.insert(player.topParticles, part)
+end
+
+local function playAt(sound, x)
+    if not sound then return end
+    pcall(function()
+        local s = sound:clone()
+        if type(ambiantScale) == "function" then s:setVolume(ambiantScale(x, 360)) end
+        s:play()
+    end)
+end
+
+-- Host, every battle frame (battle time dt): the planes, the parachutes, the landings.
+local lastOpenSound = -10
+local function updateDrops(p, dt)
+    local now = love.timer.getTime()
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        local d = type(t) == "table" and t.coopDrop
+        if type(d) == "table" then
+            d.t = (tonumber(d.t) or 0) + dt
+            if d.plane then
+                if type(spawnAlliedCargo) == "function" then pcall(spawnAlliedCargo, d.plane) end
+                d.plane = nil
+            end
+            if not d.chute and d.t >= (tonumber(d.open) or 0) then
+                d.chute = true
+                chuteAt(d.x, d.y)
+                if now - lastOpenSound > 1 then
+                    lastOpenSound = now
+                    playAt(rawget(_G, "paraDrop"), d.x)
+                end
+            end
+            if d.t >= (tonumber(d.land) or CHUTE_TIME) or not isAlive(t) then
+                -- down: in the battle where his parachute landed, the parachute left on the ground
+                t.coopDrop = nil
+                t.x, t.y, t.targetx, t.targety = d.x, d.y, d.x, d.y
+                t.playerControlled, t.npc, t.selected = 1, 0, false
+                if type(player.deco) == "table" then
+                    player.deco[#player.deco + 1] = { name = "groundParachute", x = d.x, y = d.y, size = 10, rotation = math.rad(randNbr(360)) }
+                end
+                playAt(rawget(_G, "paraLand" .. randNbr(6)), d.x)
+            else
+                parkForDrop(t) -- (an order given on the way waits for the ground)
+            end
+        end
+    end
+end
+campaign._updateDrops = updateDrops -- (tests)
+
+-- ---------------------------------------------------------------- host: the D-Day boats
+-- (owner, 2026-12-20: "each boat was for 1 player... if a player joins in the middle, the boat is
+-- catching up") On Omaha Beach every player's squad rides a landing craft of its own: the host's is
+-- the game's (the middle one, urb_engine.lua:40184), a teammate's sails beside it, above or below.
+-- The ride stays the game's: the boats keep still while the sea and then the beach slide past
+-- (drawFiles.lua:2100). One who joins on the way in sails up from behind the screen and keeps
+-- station beside the others, and his ramp drops with theirs. One who joins too late for that
+-- (or once they are ashore, while the fight is still on the sand) lands a moment after them: his
+-- boat goes on to the beach and opens there. Until his boat is beside the others his men ride it
+-- where they stand; then they move about in it as the game's own men do, and go ashore when
+-- the ramp drops. Everything is kept in the mission (coopMission.boats, t.coopBoat), so a battle
+-- saved half way carries on.
+local BOAT_X, BOAT_OPEN_DX, BOAT_START, BOAT_LENGTH = 640, 43, -300, 530 -- (closed at 640 and open at 683: the same hull)
+local BOAT_ROWS = { 360, 185, 535 } -- row 1: the game's own boat
+-- where the men stand in a boat, from its middle: the game's six (urb_engine.lua:40218-40272), then three between
+local BOAT_SPOTS = { { 25, -45 }, { 88, -45 }, { 170, -45 }, { 25, 35 }, { 88, 35 }, { 170, 35 }, { 25, -5 }, { 88, -5 }, { 170, -5 } }
+local BOAT_FAST, BOAT_SLOW, BOAT_SMOKE = 420, 90, 12 -- px/s while catching up; exhaust puffs a second
+campaign.BOAT_UNTIL = 2600 -- a newcomer comes by boat while the front is still on the sand (the bunkers: 3000)
+campaign.BOAT_ROWS = BOAT_ROWS
+
+local function boatsOf(p)
+    local m = p.coopMission
+    m.boats = type(m.boats) == "table" and m.boats or {}
+    return m.boats
+end
+
+local function landedNow() return (tonumber(player.landed) or 1) ~= 0 end
+
+-- Omaha Beach (campaign day 1), not a Hold: a newcomer comes by boat while the boats are still coming
+-- in, or while the front is still on the sand.
+function campaign.byBoat(p)
+    p = p or campaign.profile
+    local m = type(p) == "table" and p.coopMission
+    if type(m) ~= "table" or m.hold or type(player) ~= "table" or player.gameType == 1 or tonumber(player.gainz) ~= 1 then return false end
+    if not landedNow() then return true end
+    local front = type(alliedFrontLine) == "function" and tonumber(alliedFrontLine()) or 0
+    return front < campaign.BOAT_UNTIL
+end
+
+local function boatY(b) return BOAT_ROWS[b.row] or BOAT_ROWS[1] end
+
+-- the squad's men aboard boat b (alive or not; not the ones gone)
+local function ridersOf(p, b)
+    local out = {}
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopBoat == b.id and t.coopGone ~= 1 then out[#out + 1] = t end
+    end
+    return out
+end
+
+-- (a rectangle of ground: x, y, width, length)
+local function cutOut(g, hx, hy, hw, hh)
+    local x2, y2 = g.x + g.width, g.y + g.length
+    local ix, iy, ix2, iy2 = math.max(g.x, hx), math.max(g.y, hy), math.min(x2, hx + hw), math.min(y2, hy + hh)
+    if ix >= ix2 or iy >= iy2 then return nil end
+    local pieces = {}
+    local function piece(x, y, w, h)
+        if w <= 0 or h <= 0 then return end
+        local c = {}
+        for k, v in pairs(g) do c[k] = v end
+        c.x, c.y, c.width, c.length, c.cheeseID = x, y, w, h, randNbr(9999999999)
+        pieces[#pieces + 1] = c
+    end
+    piece(g.x, g.y, g.width, iy - g.y)       -- above
+    piece(g.x, iy2, g.width, y2 - iy2)       -- below
+    piece(g.x, iy, ix - g.x, iy2 - iy)       -- left
+    piece(ix2, iy, x2 - ix2, iy2 - iy)       -- right
+    return pieces
+end
+
+-- The boat's deck: metal underfoot, as the game's own boat (urb_engine.lua:40323), and the sea the
+-- game lays around its boat (40284-40321, which slows a man down) cut away under it.
+local function boatGround(b)
+    local ground = player.groundType
+    if type(ground) ~= "table" then return end
+    for _, g in ipairs(ground) do if g.coopBoat == b.id then return end end
+    local hx, hy, hw, hh = b.dock - BOAT_X + 376, boatY(b) - 68, 524, 150
+    for i = #ground, 1, -1 do
+        local g = ground[i]
+        if type(g) == "table" and g.name == "water" and (tonumber(g.radius) or 0) == 0 and tonumber(g.width) and tonumber(g.length) then
+            local pieces = cutOut(g, hx, hy, hw, hh)
+            if pieces then
+                table.remove(ground, i)
+                for _, c in ipairs(pieces) do table.insert(ground, i, c) end
+            end
+        end
+    end
+    ground[#ground + 1] = { name = "metal", incline = 0, x = hx, y = hy, radius = 0, width = hw, length = hh, offSet = 0,
+        noisy = "yes", noiseRange = 300, slowy = "no", parts = "no", smoke = "no", water = "no", cover = 0, midpoint = 0,
+        cheeseID = randNbr(9999999999), coopBoat = b.id }
+end
+
+-- boat b's picture (one of player.placeables, as the game's boat is), made again if the battle lost it
+local function boatPicture(b)
+    player.placeables = type(player.placeables) == "table" and player.placeables or {}
+    for _, pl in ipairs(player.placeables) do
+        if type(pl) == "table" and pl.coopBoat == b.id then return pl end
+    end
+    local pl = { name = "lvcpSprite", x = b.x, y = boatY(b), size = 10, rotation = 0, losBlocker = 0, cover = 0, save = 0,
+        cheeseID = randNbr(9999999999), coopBoat = b.id }
+    player.placeables[#player.placeables + 1] = pl
+    boatGround(b)
+    return pl
+end
+
+-- men into boat b, from its place `first` on: where they stand, as it is now
+local function seatRiders(p, b, slots, first)
+    for k, i in ipairs(slots) do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" then
+            local spot = BOAT_SPOTS[(first + k - 2) % #BOAT_SPOTS + 1]
+            t.coopBoat, t.coopBoatSpot = b.id, { spot[1], spot[2] }
+            t.x, t.y = b.x + spot[1], boatY(b) + spot[2]
+            t.targetx, t.targety, t._pfGoalX, t._pfGoalY, t.pathQueue = t.x, t.y, nil, nil, nil
+            t.selected = false
+        end
+    end
+end
+
+-- A boat for a newcomer's n men (on rows 2 and 3; row 1 is the host's): a row with no boat; else one
+-- not yet ashore, the emptiest; else one more boat behind the ones on the beach. Returns the boat and
+-- his first place in it, or nil (no room: he comes in as he would elsewhere).
+local function boatFor(p, sail)
+    local boats = boatsOf(p)
+    local onRow = {}
+    for _, b in ipairs(boats) do onRow[b.row] = (onRow[b.row] or 0) + 1 end
+    local id = 0
+    for _, b in ipairs(boats) do id = math.max(id, tonumber(b.id) or 0) end
+    local function new(row, behind)
+        local dock = BOAT_X - BOAT_LENGTH * behind
+        local b = { id = id + 1, row = row, dock = dock, x = sail and BOAT_START - BOAT_LENGTH * behind or dock, state = sail and "sail" or "ride" }
+        boats[#boats + 1] = b
+        boatPicture(b)
+        return b, 1
+    end
+    for row = 2, #BOAT_ROWS do
+        if not onRow[row] then return new(row, 0) end
+    end
+    local best, bestN
+    for _, b in ipairs(boats) do
+        if b.row ~= 1 and b.state ~= "open" then
+            local n = #ridersOf(p, b)
+            if not best or n < bestN then best, bestN = b, n end
+        end
+    end
+    if best then return best, bestN + 1 end
+    for row = 2, #BOAT_ROWS do
+        if (onRow[row] or 0) < 2 then return new(row, onRow[row]) end
+    end
+    return nil
+end
+
+-- The ramp drops: the open boat's picture, the splash at its bow (drawFiles.lua:2127-2172), and
+-- its men free to go ashore.
+local function openBoat(p, b, late)
+    b.state, b.x = "open", b.dock
+    local pl = boatPicture(b)
+    pl.name, pl.x, pl.y = "lvcpSprite_open", b.dock + BOAT_OPEN_DX, boatY(b)
+    local bowX, y = b.dock + 310, boatY(b)
+    if type(addParticle) == "function" and type(player.particles) == "table" then
+        for _ = 1, 30 do
+            local part = {}
+            addParticle(part, "pix" .. (randNbr(3) + 3), bowX, y, math.rad(180))
+            table.insert(player.particles, part)
+            part = {}
+            addParticle(part, "waterDrip", bowX, y, math.rad(180))
+            table.insert(player.particles, part)
+        end
+    end
+    if late then playAt(rawget(_G, "metalSlam"), bowX) end -- (on time, the game's own slam is heard)
+    for _, t in ipairs(ridersOf(p, b)) do t.coopBoat, t.coopBoatSpot = nil, nil end
+end
+
+-- Host, every battle frame: boats catching up, their men riding them, the ramps.
+local smokeDue = 0
+local function updateBoats(p, dt)
+    local boats = type(p.coopMission.boats) == "table" and p.coopMission.boats
+    if not boats or #boats == 0 or type(player.placeables) ~= "table" then return end
+    local landed = landedNow()
+    smokeDue = smokeDue + dt * BOAT_SMOKE
+    local puff = smokeDue >= 1
+    if puff then smokeDue = smokeDue - 1 end
+    for _, b in ipairs(boats) do
+        if b.state == "sail" then
+            local left = b.dock - b.x
+            b.x = math.min(b.dock, b.x + math.max(BOAT_SLOW, math.min(BOAT_FAST, left)) * dt)
+            for _, t in ipairs(ridersOf(p, b)) do -- (they ride it where they stand)
+                local s = type(t.coopBoatSpot) == "table" and t.coopBoatSpot or BOAT_SPOTS[1]
+                t.x, t.y = b.x + s[1], boatY(b) + s[2]
+                t.targetx, t.targety, t._pfGoalX, t._pfGoalY, t.pathQueue = t.x, t.y, nil, nil, nil
+            end
+            if b.x >= b.dock then
+                if landed then openBoat(p, b, true) else b.state = "ride" end
+            end
+        elseif b.state == "ride" and landed then
+            openBoat(p, b, false)
+        end
+        if b.state ~= "open" then
+            local pl = boatPicture(b)
+            pl.name, pl.x, pl.y = "lvcpSprite", b.x, boatY(b) -- (the game's landing sends every closed boat away)
+            -- the exhaust, as the game's boat smokes (drawFiles.lua:2080-2098)
+            if puff and type(addParticle) == "function" and type(player.particles) == "table" then
+                local part = {}
+                addParticle(part, "smoke2", b.x, boatY(b), math.rad(90 + randNbr(20) - 10))
+                part.velocity, part.fade, part.expand, part.alpha, part.scale = 300, 0, 1, 10, randNbr(15) / 10
+                table.insert(player.particles, part)
+            end
+        end
+    end
+end
+campaign._updateBoats = updateBoats -- (tests)
+
+-- At the start of the battle on Omaha (the game has put its six in its own boat): the host's men in
+-- the game's boat, each teammate's in a boat of his own beside it.
+local function boardAtStart(p)
+    local seats, groups, order = p.coopSlotSeats or {}, {}, {}
+    for i = 1, coopSquadMax() do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.faction == "allied" and t.coopNpc ~= 1 then
+            local who = (seats[i] or 1) == 1 and "host" or slotPerson(p, i)
+            if not groups[who] then groups[who] = {} order[#order + 1] = who end
+            table.insert(groups[who], i)
+        end
+    end
+    p.coopMission.boats = {}
+    for _, who in ipairs(order) do
+        if who == "host" then
+            seatRiders(p, { id = nil, x = BOAT_X, row = 1 }, groups[who], 1)
+            for _, i in ipairs(groups[who]) do p.deployedTroops[i].coopBoat, p.deployedTroops[i].coopBoatSpot = nil, nil end
+        else
+            local b, first = boatFor(p, false)
+            if b then seatRiders(p, b, groups[who], first) end
+        end
+    end
+    if #order > 1 then print("[mnb_coop] Omaha Beach: " .. #order .. " boats, one for each player") end
+end
+
+-- Host, a teammate's order (coop_squad runMove): where his man's boat is against the game's own, whose
+-- place the game's order code knows (main.lua:6678, 6733-6746). nil: none (ashore, or in the game's
+-- boat); false: his boat is still catching up, he stays where he is.
+function campaign.boatShift(t)
+    local p = campaign.profile
+    if type(t) ~= "table" or not t.coopBoat or type(p) ~= "table" or type(p.coopMission) ~= "table" or landedNow() then return nil end
+    for _, b in ipairs(boatsOf(p)) do
+        if b.id == t.coopBoat then
+            if b.state == "sail" then return false end
+            if b.state == "ride" then return { b.dock - BOAT_X, boatY(b) - BOAT_ROWS[1] } end
+        end
+    end
+    return nil
 end
 
 -- Why the teammate in `seat` (roster fr, person who) can't come into this battle now, or nil.
@@ -1607,7 +1953,8 @@ function campaign.fillFreeSlots()
     for seat = 2, net.MAX_SEATS do
         local fr, who = campaign.friendRosters[seat], campaign.personIn(seat)
         if fr and fr.deploy and who and set[who] then fr.deploy = nil end -- (in it already)
-        if fr and fr.deploy and who and (tonumber(player.landed) or 1) ~= 0 then -- (not while the boats come in)
+        local boat = campaign.byBoat(p)
+        if fr and fr.deploy and who and (landedNow() or boat) then
             local why = campaign.whyNotJoin(fr, who)
             local list = {}
             for _, e in ipairs(fr.soldiers) do if isAlive(e.soldier) then list[#list + 1] = e end end
@@ -1624,17 +1971,30 @@ function campaign.fillFreeSlots()
                 local chute = campaign.byChute(p, seat)
                 local front = type(alliedFrontLine) == "function" and alliedFrontLine() or 600
                 local x0 = math.max(360, front - 260)
+                local dropped = {}
+                -- On Omaha Beach: by boat (from behind the screen, at the boat's pace: it is placed as it goes)
+                local b, first = nil, nil
+                if boat then b, first = boatFor(p, true) end
+                local aboard = {}
                 for k, e in ipairs(list) do
                     local x = x0 + (k - 1) * 45 + randNbr(30)
                     local ty = top and 140 + randNbr(140) or 440 + randNbr(140)
-                    -- (by parachute: down where he would have walked to)
-                    local i = bringIn(p, copyData(e.soldier, 0), seat, e.pos, x, chute and ty or (top and -40 or 760), x, ty)
-                    if i and chute then chuteOver(p.deployedTroops[i]) end
+                    if b then
+                        local i = bringIn(p, copyData(e.soldier, 0), seat, e.pos, b.x, boatY(b), b.x, boatY(b))
+                        if i then aboard[#aboard + 1] = i end
+                    else
+                        -- (by parachute: down where he would have walked to)
+                        local i = bringIn(p, copyData(e.soldier, 0), seat, e.pos, x, chute and ty or (top and -40 or 760), x, ty)
+                        if i and chute then dropped[#dropped + 1] = i end
+                    end
                 end
-                m.seats[seat], m.forward[who] = who, true
+                if #dropped > 0 then startDrop(p, dropped) end
+                if b then seatRiders(p, b, aboard, first) end
+                m.seats[seat] = who
+                if not b then m.forward[who] = true end -- (by boat: once he is ashore and past the start line)
                 set[who] = true
                 print(string.format("[mnb_coop] seat %d comes into the battle with %d soldiers, %s", seat, #list,
-                    chute and "by parachute" or ("from the " .. (top and "top" or "bottom"))))
+                    b and ("by boat (" .. b.state .. ")") or chute and "by parachute" or ("from the " .. (top and "top" or "bottom"))))
             end
         end
     end
@@ -1667,6 +2027,8 @@ end
 local function germansIn(n)
     if n <= 0 or type(spawnAxisTroops) ~= "function" then return end
     local front = type(alliedFrontLine) == "function" and alliedFrontLine() or 300
+    -- (the boats still coming in: behind the bunkers, where the game keeps its own, urb_engine.lua:40513)
+    if not landedNow() then front = math.max(front, 2100) end
     local far = (tonumber(player.endLine) or 12600) - 100
     for _ = 1, n do spawnAxisTroops(math.min(front + 900 + randNbr(900), far), randNbr(720), "") end
     print("[mnb_coop] " .. n .. " more Germans come in for the new player")
@@ -1756,7 +2118,8 @@ local function watchRetreats(p)
     local per = {}
     for i = 1, tonumber(p.coopSquadTarget) or 6 do
         local t = p.deployedTroops[i]
-        if type(t) == "table" and t.coopNpc ~= 1 and t.coopGrunt ~= 1 and t.faction == "allied" then
+        -- (one still coming down by parachute isn't on the field yet; one in a boat isn't ashore)
+        if type(t) == "table" and t.coopNpc ~= 1 and t.coopGrunt ~= 1 and t.faction == "allied" and not t.coopDrop and not t.coopBoat then
             local who = slotPerson(p, i)
             local e = per[who] or { slots = {}, standing = 0, back = 0 }
             per[who] = e
@@ -1799,7 +2162,7 @@ local function flankAttacks(p, m, dt)
     local sx, sy, n = 0, 0, 0
     for i = 1, tonumber(p.coopSquadTarget) or 6 do
         local t = p.deployedTroops[i]
-        if type(t) == "table" and t.coopNpc ~= 1 and isAlive(t) and tonumber(t.x) then sx, sy, n = sx + t.x, sy + (tonumber(t.y) or 360), n + 1 end
+        if type(t) == "table" and t.coopNpc ~= 1 and not t.coopDrop and isAlive(t) and tonumber(t.x) then sx, sy, n = sx + t.x, sy + (tonumber(t.y) or 360), n + 1 end
     end
     if n == 0 then return end
     sx, sy = sx / n, sy / n
@@ -1860,6 +2223,12 @@ function campaign.setupHold()
     m.camp, m.wave, m.waveT = 1, 0, 0
     local cx = campaign.HOLD_X
     if type(clearEnemyNPCs) == "function" then pcall(clearEnemyNPCs) end -- (an assault's armour, anything the game put out)
+    -- (its vehicle loop runs forward while removing, so of two German vehicles in a row it misses the
+    -- second, urb_engine.lua:40640)
+    local vehicles = type(player.deployedVehicles) == "table" and player.deployedVehicles or {}
+    for k = #vehicles, 1, -1 do
+        if type(vehicles[k]) == "table" and vehicles[k].faction ~= "allied" then table.remove(vehicles, k) end
+    end
     clearCamp(cx - 360, cx + 560)
     local function build(fn, ...) if type(_G[fn]) == "function" then pcall(_G[fn], ...) end end
     build("createMNB2Tent", cx, 360) -- the HQ
@@ -1988,6 +2357,8 @@ function campaign.updateFight()
     local dt = battleClock and math.max(0, math.min(0.5, now - battleClock)) or 0
     battleClock = now
     if (tonumber(rawget(_G, "pause")) or 0) == 1 then dt = 0 end
+    updateDrops(p, dt)
+    updateBoats(p, dt)
     watchRetreats(p)
     updateChasers(p)
     flankAttacks(p, m, dt)
@@ -1995,18 +2366,26 @@ function campaign.updateFight()
     local n, set = campaign.fightingCount(p)
     -- the grunts: out when a teammate fights beside the lone player, back when he is alone again.
     -- One left alone by a teammate who went (pulled back, left the lobby) gets them too, though the
-    -- battle started with two (topic 10); never in a Hold.
+    -- battle started with two (topic 10); never in a Hold. On the boats coming in to Omaha they stay
+    -- aboard, and go or come once everyone is ashore.
     if n == 1 and (tonumber(m.menFor) or 1) >= 2 and not m.hold then m.gruntsAway = true end
+    local ashore = landedNow() -- (the grunts wait for it; the Germans below don't)
     local grunts = {}
     for i = 1, tonumber(p.coopSquadTarget) or 6 do
         local t = p.deployedTroops[i]
         if type(t) == "table" and t.coopGrunt == 1 and t.coopNpc ~= 1 and isAlive(t) then grunts[#grunts + 1] = t end
     end
-    if n >= 2 and #grunts > 0 then
-        for _, t in ipairs(grunts) do pullOut(t) end
+    if ashore and n >= 2 and #grunts > 0 then
+        for _, t in ipairs(grunts) do
+            pullOut(t)
+            -- (still in the game's boat on Omaha: no walking off into the sea, they stay with the boat)
+            if tonumber(player.gainz) == 1 and (tonumber(t.x) or 0) < 1000 then
+                t.coopExitX, t.coopExitY, t.coopExitBoat = 620, math.max(310, math.min(410, tonumber(t.y) or 360)), true
+            end
+        end
         m.gruntsAway = true
         print("[mnb_coop] the grunts pull out: a teammate has come")
-    elseif n == 1 and m.gruntsAway and #grunts == 0 and roomFor(p) >= campaign.GRUNTS then
+    elseif ashore and n == 1 and m.gruntsAway and #grunts == 0 and roomFor(p) >= campaign.GRUNTS then
         m.gruntsAway = nil
         local _, i = next(set)
         local seat = (p.coopSlotSeats or {})[i] or 1
@@ -2582,20 +2961,28 @@ function campaign.placeExtras(dday)
             end
         end
     end
+    local pm = campaign.profile or player
+    if dday and type(pm.coopMission) == "table" and not pm.coopMission.hold then
+        local okb, errb = pcall(boardAtStart, pm) -- (a boat for each player)
+        if not okb then print("[mnb_coop] the D-Day boats: " .. tostring(errb)) end
+    end
     local okh, errh = pcall(campaign.setupHold) -- (a Hold: the camp, and everyone in it)
     if not okh then print("[mnb_coop] the Hold: " .. tostring(errh)) end
-    -- a teammate's squad that came to a war ahead of its own, or into a pocket, came by parachute (topic 2)
+    -- a teammate's squad that comes to a war ahead of its own, or into a pocket, comes by parachute
+    -- (topic 2): a plane for each player's squad, the men in the battle once they land
     local p = campaign.profile or player
     if not dday and type(p.coopMission) == "table" then
-        local seats, k = p.coopSlotSeats or {}, 0
+        local seats, k, bySeat, order = p.coopSlotSeats or {}, 0, {}, {}
         for i = 1, coopSquadMax() do
             local t = troops[i]
             if type(t) == "table" and t.coopGrunt ~= 1 and campaign.byChute(p, seats[i]) and tonumber(t.x) then
-                chuteOver(t)
+                if not bySeat[seats[i]] then bySeat[seats[i]] = {} order[#order + 1] = seats[i] end
+                table.insert(bySeat[seats[i]], i)
                 k = k + 1
             end
         end
-        if k > 0 then print("[mnb_coop] " .. k .. " teammate soldier(s) came by parachute") end
+        for _, seat in ipairs(order) do startDrop(p, bySeat[seat]) end
+        if k > 0 then print("[mnb_coop] " .. k .. " teammate soldier(s) come by parachute") end
     end
 end
 

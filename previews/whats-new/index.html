@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Co-op what's new</title>
+<meta name="claude:search" content="An informal, in-depth tour of what changed recently in the Mud and Blood co-op mod: every player's own war with drop-in co-op, how a squad arrives in someone else's battle, the campaign map, encirclement and Holds, the ready room, joining mid-fight, the open games browser, new ribbons, Classic changes and smoother online play. Dark game-menu look with screenshots of each screen. A changelog or patch notes page.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#100f0e;--panel:#1c1a18;--line:#4a443d;--ink:#e8e2d4;--soft:#a8a093;--red:#7d1c18;--gold:#d4a84f}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);font:17px/1.65 Barlow,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Oswald,"Arial Narrow",Impact,sans-serif;font-weight:600;line-height:1.05;margin:0 0 14px}
+h1{font-size:clamp(36px,6vw,56px)}
+h2{font-size:clamp(28px,3.6vw,38px)}
+p{margin:0 0 14px;max-width:68ch}
+b{color:#fff}
+img{max-width:100%;height:auto;display:block;border:1px solid var(--line)}
+.band{padding:clamp(28px,4vw,60px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header{background:linear-gradient(#1a1715,var(--bg));border-bottom:1px solid var(--line)}
+header .wrap,section .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,48px);align-items:start}
+header .wrap{align-items:center}
+.kicker{color:var(--soft);font-family:Oswald,sans-serif;font-size:17px;margin-bottom:6px;border-left:5px solid var(--red);padding-left:10px}
+.lede{font-size:19px}
+.versions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.versions span{background:var(--panel);border:1px solid var(--line);padding:4px 10px;font-size:14px;color:var(--soft)}
+.versions span.new{border-color:var(--gold);color:var(--gold)}
+section:nth-of-type(even){background:var(--panel)}
+section:nth-of-type(even) .wrap > div:first-child{order:2}
+.tag{display:inline-block;border:1px solid var(--gold);color:var(--gold);font-size:13px;padding:1px 8px;margin-right:4px;vertical-align:1px;font-family:Barlow,sans-serif;font-weight:600}
+figure{margin:0}
+figcaption{color:var(--soft);font-size:14px;margin-top:8px}
+.tall img{max-height:760px;width:auto;margin:0 auto}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:6px 0 18px}
+.ways div{background:var(--bg);border:1px solid var(--line);padding:12px}
+section:nth-of-type(odd) .ways div{background:var(--panel)}
+.ways strong{display:block;font-family:Oswald,sans-serif;font-size:22px;color:var(--gold);line-height:1.15;margin-bottom:4px}
+.ways span{font-size:15px;color:var(--soft)}
+footer{border-top:1px solid var(--line);color:var(--soft)}
+@media(max-width:820px){header .wrap,section .wrap{grid-template-columns:minmax(0,1fr)}section:nth-of-type(even) .wrap > div:first-child{order:0}}
+</style>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+  <div>
+    <div class="kicker">Mud and Blood co-op</div>
+    <h1>What's new in co-op</h1>
+    <p class="lede">The last few updates changed what co-op is. It used to be "play the host's game together". Now every player has a war of their own, and you can still drop into anyone else's at any time. Here's what that means in practice, and everything else that came with it.</p>
+    <div class="versions"><span>1.4</span><span>1.5</span><span>1.6</span><span>1.7</span><span class="new">1.8 new</span></div>
+  </div>
+  <figure><img src="img/front_encircled.png" alt="The campaign map: the West Wall area, Aachen encircled, with HOLD and PUSH ON buttons" width="1280" height="720"><figcaption>The front. This war is 8 days ahead and Aachen is encircled, so the choice is Hold or Push on.</figcaption></figure>
+</div></header>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>Your own war, and everyone else's</h2>
+    <p>We went for the same idea as Destiny 2 or Dark Souls: <b>everyone has their own campaign</b>, with their own map, their own progress and their own six soldiers, but you're never locked out of playing together. Wherever your teammate is in their war, you can join them, and wherever you are in yours, they can join you.</p>
+    <p>The battle you fight together is in one player's war, and it still counts for everyone else. Fighting in a teammate's war that's ahead of yours moves your own war a step forward, and your soldiers earn a quarter more XP for each area ahead you're fighting. If you help someone who's behind you, the XP is a quarter lower per area, but you're still leveling your men and they're getting the help.</p>
+    <p>By default the host's war is the one being played. <b>MAKE GAME HOST</b> on a player's card switches to their campaign: their map, their picks, their battle conditions, their abilities and ribbons. The battle still runs on the host's PC, so whoever has the best connection can host no matter whose war it is.</p>
+  </div>
+  <figure><img src="img/lobby_host.png" alt="The co-op lobby while hosting: two player cards, one with MAKE GAME HOST" width="1280" height="720" loading="lazy"><figcaption>Ann's card has MAKE GAME HOST: one click and her war is played.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>So how did your squad get there?</h2>
+    <p>If my war is at Omaha and yours is at Aachen, what are my men doing in Aachen? We didn't want a plot hole there, so how your squad arrives depends on where your war is compared to the battle:</p>
+    <div class="ways">
+      <div><strong>Your war is behind</strong><span>Your squad walks in from the edge of the map, attached to the company that's fighting there.</span></div>
+      <div><strong>Your war is ahead</strong><span>You can't have walked back through the lines, so you come in by parachute.</span></div>
+      <div><strong>Into a pocket</strong><span>Nothing gets in overland when a war is encircled. Everyone joining comes by parachute.</span></div>
+    </div>
+    <p><span class="tag">New in 1.8</span> The paradrop is a real one now. A C-47 starts behind the screen and flies across it, each chute opens as the plane passes over, and your men aren't on the field until they actually land, about five seconds later. Until then they can't be shot or given orders. It costs a few seconds at the start, but it feels a lot better than men popping out of thin air.</p>
+  </div>
+  <figure><img src="img/join_pick.png" alt="The JOIN THE FIGHT panel with six soldier cards, four marked going" width="1280" height="720" loading="lazy"><figcaption>Joining a battle that's already going: pick four, then deploy.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2><span class="tag">1.8</span> Omaha: a boat for every player</h2>
+    <p>Omaha Beach had the same question, and a bigger one: you can't walk onto a beach from the sea. Now <b>every player rides a landing craft of their own</b>. The host's men are in the game's boat in the middle, and each teammate's squad gets a boat beside it, one above and one below.</p>
+    <p>That means you can join at any moment. Join while the boats are still coming in and yours sails up from behind the screen, catches up in a few seconds, and stays alongside; its ramp drops together with everyone else's. Join just before the landing, or after it while the fight is still on the sand, and your boat simply lands a little after the others, like a second wave. Once the fight has moved off the beach, you come in the usual way.</p>
+  </div>
+  <figure><img src="img/boats_three.png" alt="Three landing craft side by side at sea, four soldiers in each" width="1280" height="720" loading="lazy"><figcaption>Three players, three boats, four men in each.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>A war that only moves forward</h2>
+    <p>The campaign is a map now: <b>18 sectors in 5 areas</b>, from Normandy to the Rhine. Everyone's war starts with a win on Omaha Beach, which gives your whole roster the Original Six award. From there you fight the sector your war is at, and securing it opens the next one. You don't go back and farm earlier sectors. The war only moves forward, and when you win it the next one starts with the Germans a step tougher.</p>
+    <p>Difficulty isn't a level cap any more, it's about the pay. <b>EASY</b> Germans are worth half the XP, <b>NORMAL</b> is the game as it was made, <b>HARD</b> brings more and tougher Germans worth one and a half times as much, and <b>BRUTAL</b> pays double. Each difficulty rolls its own battle conditions, and you can spend Tactical Advantage to reroll them. <b>MASTER</b> only opens once everyone in the lobby has secured the whole map, so a newer player never gets dragged into it by a veteran.</p>
+    <p>Your war also keeps a schedule. A win on the first try puts it a day ahead, a win after a loss keeps it where it was, and a lost battle sets it a day back. That matters for the next part. And one more rule: <b>deaths are final</b>. A soldier who dies stays dead, the host's soldiers included.</p>
+  </div>
+  <figure><img src="img/front_new.png" alt="The campaign map at the start of a new war, Omaha Beach selected" width="1280" height="720" loading="lazy"><figcaption>A fresh war: Omaha Beach first, everything else locked.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>Push too far and you're encircled</h2>
+    <p>Co-op adds a new battle condition: <b>Encircled</b>. Once your war reaches <b>8 days ahead</b>, you've outrun the front and the line closes behind you. Every battle in your war is now fought in a pocket. Germans come at your flanks from the top and bottom of the map every so often (more often the further ahead you are), the conditions that would bring friendly troops in overland stop showing up, and anyone joining you has to parachute in.</p>
+    <p>You can keep pushing deeper in that state, or you can break out. To break out you choose <b>HOLD</b>: dig in around a camp and survive three heavy waves, and you bring all six of your soldiers instead of four. Win it and relief reaches you. The pocket opens, you keep the days you gained, and you get <b>five first-try wins</b> of breathing room before the line can close around you again.</p>
+    <p>It's a hard mechanic, but it's doable solo. A teammate who comes to help with your Hold is fighting your fight, and there's a ribbon for that.</p>
+  </div>
+  <figure><img src="img/front_underway.png" alt="The campaign map with a battle under way and CARRY ON / GIVE IT UP" width="1280" height="720" loading="lazy"><figcaption>Had to stop half-way? The battle is saved as it stood: carry it on or give it up.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>The ready room: who goes, who stays</h2>
+    <p>When a mission is picked, everyone lands in the ready room. Each player brings <b>four of their six</b> soldiers, however many people are playing. If you're alone, two grunts come with you to fill the gap, and they step aside when a teammate joins. Click a soldier who's going, then one who's staying home, and they swap places.</p>
+    <p>The soldiers who stay home aren't wasted: they get half of what their squadmates earned. And because a veteran tends to take most of the kills, there's <b>assist XP</b>. When your soldier hits a German, your teammates' soldiers nearby get a share of what it's worth. That way a new player can level up next to someone who's been playing for months.</p>
+  </div>
+  <figure><img src="img/room_three.png" alt="The ready room with three players, their soldiers and READY states" width="1280" height="720" loading="lazy"><figcaption>Three players, one still not ready.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>Jump into a fight that's already going</h2>
+    <p>You don't have to wait for the next mission. Join a lobby while a battle is running and the <b>JOIN THE FIGHT</b> panel comes up over the live battle: you can watch what's happening, pick your four and deploy whenever you're ready. Your squad comes in the way described above, walking in or by parachute.</p>
+    <p>The battle scales with the players in it. Each player who joins brings more Germans, and some of them leave again when a player drops out. If things go badly and you want out, you can pull your own soldiers back past the start line alone: you leave the fight and keep the XP they've earned so far, while everyone else carries on. If the last teammate leaves, the two grunts come back so the host isn't left short.</p>
+  </div>
+  <figure><img src="img/room_teammate.png" alt="The ready room seen by a teammate" width="1280" height="720" loading="lazy"><figcaption>The ready room on a teammate's screen.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2><span class="tag">1.8</span> Find a game without adding anyone</h2>
+    <p>All the co-op menus were rebuilt with one header and one set of tabs: lobby, campaign, Classic, squad, career and options. And now there's <b>OPEN GAMES</b>, a server browser built into the lobby. Every lobby someone hosts through Steam shows up there for everyone who has the mod, with the host's name, what they're doing, the free seats and an estimated ping. Click one and you're in. You don't need to send a friend request, paste an address or set up playit.gg.</p>
+    <p>Hosts choose how they're listed in the co-op options: <b>open to anyone</b>, <b>locked</b> (players also need the join code you send them), or <b>not listed</b> at all. Steam invites and Join Game from the friends list still work as before.</p>
+  </div>
+  <figure><img src="img/lobby_open_games.png" alt="The co-op lobby with the OPEN GAMES list: host names, what they are doing, players and ping" width="1280" height="720" loading="lazy"><figcaption>Games you can join are listed first, nearest first.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2><span class="tag">1.8</span> Talk to your team without a mic</h2>
+    <p>Playing with strangers from OPEN GAMES means you can't count on everyone being in voice, so co-op has its own way to talk now. <b>Middle mouse</b> pings a spot on the map. <b>Click twice quickly</b> and it becomes a red DANGER marker. A ping that's off your screen shows as an arrow at the edge pointing to it.</p>
+    <p>For anything more specific, hold <b>Z</b> (combat), <b>C</b> (supply) or <b>V</b> (talk) and a wheel opens at your mouse: Attack here, Armour here, Sniper here, Fall back, Need a medic, Ammo here, Yes, No, Thanks and more, each with the game's own icon. Let go on one and it's pinned where you opened the wheel, and your nearest soldier shouts it in a speech bubble. <b>Enter</b> opens a chat line for everything else.</p>
+  </div>
+  <figure><img src="img/comms_pings.png" alt="A battle on Omaha Beach with a ping, a DANGER marker, two pinned callouts with speech bubbles, and chat" width="1280" height="720" loading="lazy"><figcaption>A ping, a DANGER, "Armour here" and "Need a medic", and the chat in the corner.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>Eleven co-op ribbons, all redrawn</h2>
+    <p>The campaign brought eight new ribbons. Four of them grow with your campaign wins, where each win is worth more points the harder the difficulty. The others are for surviving your own Hold, coming to relieve a teammate's pocket, getting your war ten days ahead, and pulling teammates forward by winning in their war while yours is behind. Most of them give your soldiers something in co-op battles, like a bit more XP or an extra veteran save.</p>
+    <p>The three older co-op ribbons got redrawn too, so all eleven now look like they belong in the game.</p>
+  </div>
+  <figure class="tall"><img src="img/ribbons.png" alt="The eleven co-op ribbons, 201 to 211, with what each one takes and gives" width="900" height="1424" loading="lazy"></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>Classic got some love too</h2>
+    <p>Co-op Classic is a defense now. Your squads start in the middle around a radar and the Germans come from both sides. With more players the <b>waves grow</b>: half a wave more for each extra player, infantry only, and specials are never doubled, so it stays fair. With the German Side mod installed there's a <b>U.S. Army / Wehrmacht</b> switch on the Multiplayer page. The host picks the side, and you play with a co-op German career.</p>
+    <p>Some quality-of-life changes too. You can right-click one of your own Classic soldiers to <b>give him to another player</b>. Ctrl+1 to 6 groups work for teammates, and held keys (Ctrl, Shift, Alt and other mods' keybinds) go along with every click. Co-op saves now live in QuarterMaster's save slots, with a separate co-op career in each slot.</p>
+  </div>
+  <figure><img src="img/lobby_teammate.png" alt="The co-op lobby seen by a teammate, with three players, their pings and the Classic tile" width="1280" height="720" loading="lazy"><figcaption>The lobby on a teammate's screen, with everyone's ping and where they are.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div>
+    <h2>Smoother over a slow connection</h2>
+    <p>The goal was for a teammate at 300 ms to still feel in control, so the network side was rebuilt. Your orders show <b>the moment you click</b>, whatever your ping. Your soldiers set off right away and the host confirms it afterwards. Soldier positions travel in their own packets, so one lost packet no longer holds everything up, and about <b>half as much data</b> goes over the line as before.</p>
+    <p>Blood, sparks and smoke are now made on each player's own PC instead of being sent across. A big explosion or a gib used to slow a teammate's game to a crawl, and that's gone. The effects can look a little different on each screen, but grenades still land in the same place for everyone. If your copy of the battle ever drifts from the host's, it <b>resyncs by itself</b>.</p>
+    <p>Co-op also works with Gamiseus's Wayfinder and TrueSight mods. <span class="tag">1.8</span> Group moves now end where you put your men, instead of getting shuffled to new spots when the host's answer arrives.</p>
+  </div>
+  <figure><img src="img/room_three.png" alt="The ready room with each player's ping" width="1280" height="720" loading="lazy"><figcaption>Everyone's ping shows on their row.</figcaption></figure>
+</div></section>
+
+<section class="band"><div class="wrap" style="grid-template-columns:minmax(0,1fr)">
+  <div>
+    <h2>Bugs squashed</h2>
+    <p>Swapping two soldiers' faces in the bottom-left bar during a campaign battle killed both of them on your roster. Their records now move with them (1.7.1). A crash when a mission was won while a teammate's soldiers were walking off the map is fixed. The Germans no longer lose track of a teammate's soldiers when the host's squad is down; they fight whoever is nearest.</p>
+    <p><span class="tag">1.8</span> A Hold could start with a German vehicle already sitting on the field; it can't any more. There's also a freeze finder in the co-op options for the odd "not responding" freeze. Turn it on, and if it happens again the log will say where the game got stuck.</p>
+  </div>
+</div></section>
+
+<footer class="band"><div class="wrap">
+  <p>Everyone in a lobby needs the same co-op version: update in the QuarterMaster launcher. The newest is 1.8.0.</p>
+</div></footer>
+
+</body>
+</html>

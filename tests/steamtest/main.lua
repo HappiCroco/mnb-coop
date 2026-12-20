@@ -200,6 +200,170 @@ joinNet.leave()
 pump(10)
 check(hostNet.playerCount() == 1, "leaving frees the seat")
 me = H hostNet.leave()
+
+-- ---- OPEN GAMES: a fake Steam lobby service (lobbies with key/value cards, answers by call id)
+check(ffi.sizeof("coop_lobby_made") == 16 and ffi.offsetof("coop_lobby_made", "lobby") == 8 and ffi.sizeof("coop_lobby_list") == 4
+  and ffi.sizeof("coop_pingloc") == 512, "LobbyCreated_t, LobbyMatchList_t, SteamNetworkPingLocation_t layouts")
+local VERSION = hostNet.VERSION
+local lobbies, answers, lastList, nextCall, requests, keepStr = {}, {}, {}, 100, 0, {}
+local function key(id) return (tostring(id):gsub("ULL$", "")) end
+local function cstr(s) local b = ffi.new("char[?]", #s + 1, s) keepStr[#keepStr + 1] = b return b end
+local function newCall(a) nextCall = nextCall + 1 answers[nextCall] = a return ffi.new("uint64_t", nextCall) end
+fake.SteamAPI_ISteamMatchmaking_CreateLobby = function(_, kind, max)
+  local lid = tostring(9000 + nextCall)
+  lobbies[lid] = { owner = me, data = {}, kind = kind }
+  return newCall({ id = 513, lobby = tonumber(lid) })
+end
+fake.SteamAPI_ISteamMatchmaking_SetLobbyData = function(_, id, k, v)
+  local l = lobbies[key(id)]
+  if not l then return false end
+  l.data[k] = v
+  return true
+end
+fake.SteamAPI_ISteamMatchmaking_LeaveLobby = function(_, id) lobbies[key(id)] = nil end
+local filters = {}
+fake.SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter = function(_, k, v) filters[k] = v end
+fake.SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter = function(_, d) filters.distance = d end
+fake.SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter = function() end
+fake.SteamAPI_ISteamMatchmaking_RequestLobbyList = function()
+  requests = requests + 1
+  local list = {}
+  for lid, l in pairs(lobbies) do
+    local ok = true
+    for k, v in pairs(filters) do if k ~= "distance" and l.data[k] ~= v then ok = false end end
+    if ok then list[#list + 1] = lid end
+  end
+  return newCall({ id = 510, list = list })
+end
+fake.SteamAPI_ISteamMatchmaking_GetLobbyByIndex = function(_, i)
+  local v = ffi.new("uint64_t", 0)
+  for d in (lastList[i + 1] or "0"):gmatch("%d") do v = v * 10 + (d:byte() - 48) end
+  return v
+end
+fake.SteamAPI_ISteamMatchmaking_GetLobbyData = function(_, id, k)
+  local l = lobbies[key(id)]
+  return cstr(l and l.data[k] or "")
+end
+fake.SteamAPI_ISteamUtils_IsAPICallCompleted = function(_, call, failed)
+  failed[0] = false
+  return answers[tonumber(call)] ~= nil
+end
+fake.SteamAPI_ISteamUtils_GetAPICallResult = function(_, call, out, size, expected, failed)
+  local a = answers[tonumber(call)]
+  if not a or a.id ~= expected then return false end
+  answers[tonumber(call)] = nil
+  failed[0] = false
+  if expected == 513 then
+    local r = ffi.cast("coop_lobby_made *", out)
+    r.result, r.lobby = 1, a.lobby
+  else
+    ffi.cast("coop_lobby_list *", out).count = #a.list
+    lastList = a.list
+  end
+  return true
+end
+fake.SteamAPI_RegisterCallResult = function() end
+fake.SteamAPI_UnregisterCallResult = function() end
+fake.SteamAPI_ISteamNetworkingUtils_GetLocalPingLocation = function() return 1.0 end
+fake.SteamAPI_ISteamNetworkingUtils_ConvertPingLocationToString = function(_, _, buf) ffi.copy(buf, "loc:" .. me) end
+fake.SteamAPI_ISteamNetworkingUtils_ParsePingLocationString = function(_, s, loc)
+  if not s:match("^loc:") then return false end
+  loc.data[0] = 42
+  return true
+end
+fake.SteamAPI_ISteamNetworkingUtils_EstimatePingTimeFromLocalHost = function(_, loc) return loc.data[0] == 42 and 85 or -1 end
+steam._install(fake, ffi.cast("void *", 1), ffi.cast("void *", 2), ffi.cast("void *", 3), ffi.cast("void *", 4))
+check(steam.lobbies, "open games: available with Steam's lobbies")
+
+-- the host lists its lobby: made by Steam, then its card written on it
+me = H
+local card = { mnb_coop = "1", v = VERSION, host = H, name = "Host\1Name", n = "1", max = "3", where = "campaign", locked = "0", code = "ABCDE" }
+steam.updateGames(card, false)
+check(not steam.listed(), "listed only once Steam answers")
+steam.updateGames(card, false)
+local mine = nil
+for _, l in pairs(lobbies) do if l.owner == H then mine = l end end
+check(steam.listed() and mine and mine.kind == 2 and mine.data.name == "Host\1Name" and mine.data.code == "ABCDE"
+  and mine.data.ping == "loc:" .. H, "listed: a public lobby with the card and the ping location")
+card.n = "2"
+steam.updateGames(card, false)
+check(mine.data.n == "2", "the card follows the lobby (players)")
+-- other lobbies out there: an older co-op, a full one, a junk one, a strange name, and someone else's game
+lobbies["7001"] = { owner = X, data = { mnb_coop = "1", v = "0.0.1", host = X, name = "Old", n = "1", max = "3" } }
+lobbies["7002"] = { owner = "4", data = { mnb_coop = "1", v = VERSION, host = "76561198000000004", name = "Full", n = "3", max = "3" } }
+lobbies["7003"] = { owner = "5", data = { mnb_coop = "1", v = VERSION, host = "nope", name = "Junk" } }
+lobbies["7004"] = { owner = "6", data = { mnb_coop = "1", v = VERSION, host = "76561198000000006", name = "\255\254Bad", n = "1", max = "3",
+  where = "<script>", locked = "1", code = "SECRET" } }
+lobbies["7005"] = { owner = "7", data = { other = "1" } }
+
+-- a player not in a lobby looks (another PC: its own copy of the module)
+package.loaded["includes/mods/mnb_coop/coop_steam"] = nil
+local steamC = require("includes/mods/mnb_coop/coop_steam")
+steamC._install(fake, ffi.cast("void *", 1), ffi.cast("void *", 2), ffi.cast("void *", 3), ffi.cast("void *", 4))
+me = C
+steamC.updateGames(nil, true)
+check(steamC.looking and requests == 1 and filters.mnb_coop == "1" and filters.distance == 3, "looks worldwide, for co-op lobbies only")
+steamC.updateGames(nil, true)
+check(steam.listed(), "(the host's listing is still up)")
+local G = steamC.games
+local names = {}
+for k, g in ipairs(G) do names[k] = g.name end
+check(#G == 4 and names[1] == "HostName" and names[2] == "Bad" and names[3] == "Full" and names[4] == "Old",
+  "the list: open ones nearest first, then full, then other versions; junk left out (" .. table.concat(names, ", ") .. ")")
+check(G[1].host == H and G[1].code == "ABCDE" and G[1].where == "campaign" and G[1].ping == 85 and G[1].n == 2 and G[1].same,
+  "a card: host, code, where, ping, players")
+check(G[2].locked and G[2].where == "lobby" and G[2].ping == nil and G[3].full and not G[4].same, "locked, full and other versions are told")
+steamC.updateGames(nil, true)
+check(requests == 1, "not asked again before " .. steam.REFRESH .. " s")
+clock = clock + steam.REFRESH + 1
+steamC.updateGames(nil, true)
+steamC.updateGames(nil, true)
+check(requests == 2 and #steamC.games == 4, "asked again after " .. steam.REFRESH .. " s")
+steamC.updateGames(nil, false)
+check(steam.listed(), "(still up)")
+-- the host's own lobby isn't in its own list
+me = H
+steam.findGames()
+steam.updateGames(card, false)
+local own = false
+for _, g in ipairs(steam.games) do if g.host == H then own = true end end
+check(not own and #steam.games == 3, "your own lobby isn't listed for you")
+-- the lobby closes: off the list at once
+steam.updateGames(nil, false)
+check(not steam.listed() and mine and lobbies[key(9000 + 100)] == nil, "closed: the Steam lobby is left")
+local left = true
+for _, l in pairs(lobbies) do if l.owner == H then left = false end end
+check(left, "nothing of ours stays on Steam")
+-- closed while Steam was still making it: left as soon as it arrives
+steam.updateGames(card, false)
+steam.updateGames(nil, false)
+steam.updateGames(nil, false)
+left = true
+for _, l in pairs(lobbies) do if l.owner == H then left = false end end
+check(left and not steam.listed(), "closed while being made: left when it arrives")
+-- a lobby the host can't make is tried again later, not every frame
+local made = 0
+local realCreate = fake.SteamAPI_ISteamMatchmaking_CreateLobby
+fake.SteamAPI_ISteamMatchmaking_CreateLobby = function() made = made + 1 return newCall({ id = 513, lobby = 0, fail = true }) end
+local realResult = fake.SteamAPI_ISteamUtils_GetAPICallResult
+fake.SteamAPI_ISteamUtils_GetAPICallResult = function(_, call, out, size, expected, failed)
+  local a = answers[tonumber(call)]
+  if a and a.fail then answers[tonumber(call)] = nil ffi.cast("coop_lobby_made *", out).result = 2 return true end
+  return realResult(_, call, out, size, expected, failed)
+end
+for _ = 1, 10 do steam.updateGames(card, false) end
+check(made == 1 and not steam.listed(), "Steam refused the lobby: not asked again at once")
+clock = clock + 31
+steam.updateGames(card, false)
+check(made == 2, "asked again 30 s later")
+fake.SteamAPI_ISteamMatchmaking_CreateLobby, fake.SteamAPI_ISteamUtils_GetAPICallResult = realCreate, realResult
+steam.updateGames(nil, false)
+-- a stranger's text can't break the screen
+check(steam.readCard(function(k) return ({ mnb_coop = "1", host = H, name = ("x"):rep(80), n = "99", max = "-4", v = "1.2" })[k] or "" end).name == ("x"):rep(24),
+  "long names are cut")
+local odd = steam.readCard(function(k) return ({ mnb_coop = "1", host = H, n = "99", max = "-4", v = "1.2", code = "a b" })[k] or "" end)
+check(odd.name == "A player" and odd.n == 9 and odd.max == 1 and odd.v == "?" and odd.code == nil, "odd numbers, versions and codes are tamed")
+
 love.timer.getTime = realTime
 steam._install(nil, nil)
 
