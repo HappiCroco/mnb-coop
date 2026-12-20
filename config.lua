@@ -27,6 +27,15 @@ return {
             description = "Hosting shows Join Game on you in your friends' Steam friends list, and the lobby gets an INVITE (STEAM) link. Accepting joins the lobby, even when the game was closed. Takes effect when the game starts.",
         },
         {
+            id = "listLobby",
+            label = "List my lobby in OPEN GAMES",
+            type = "cycle",
+            default = 1,
+            options = { 1, 2, 0 },
+            labels = { "Open to anyone", "Locked: join code", "Not listed" },
+            description = "A lobby you host through Steam shows in everyone's OPEN GAMES. Open: anyone can join from the list. Locked: players also need the join code you send them.",
+        },
+        {
             id = "syncRate",
             label = "Battle updates per second (host)",
             type = "cycle",
@@ -115,6 +124,13 @@ return {
             options = { 0, 100, 200, 300, 500 },
             labels = { "Off", "100 ms", "200 ms", "300 ms", "500 ms" },
             description = "For testing two copies on one PC: everything this copy receives is held back as if the other player were far away (half the ping on each copy, a little jitter, and now and then a stall like a lost packet). Set it in both copies. Off for real games.",
+        },
+        {
+            id = "hangHunt",
+            label = "Test: find freezes",
+            type = "checkbox",
+            default = false,
+            description = "When the game stops responding, writes where it was stuck into the game's log (QuarterMaster's latest.log). The game runs a little slower while it is on.",
         },
         {
             id = "debug",

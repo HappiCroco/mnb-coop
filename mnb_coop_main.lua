@@ -37,11 +37,12 @@ local cheats = require("includes/mods/mnb_coop/coop_cheats") -- F6 test panel (o
 local modSettingsSync = require("includes/mods/mnb_coop/coop_settings") -- the host's mod settings in its battle
 local ops = require("includes/mods/mnb_coop/coop_operations") -- the campaign's sectors and difficulties
 local frontline = require("includes/mods/mnb_coop/coop_frontline") -- the Germans' front line, per squad
+local comms = require("includes/mods/mnb_coop/coop_comms") -- pings, callout wheels, chat
 
 net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, version = net.VERSION }
+    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
 -- love.load (main.lua:29), which runs after this file: so ours starts on the first frame.
@@ -148,7 +149,7 @@ end
 -- ---------------------------------------------------------------- network hooks
 -- host: teammates' orders (coop_squad) and rosters (coop_campaign)
 net.onClientMessage = function(seat, msg)
-    return battle.onClientMessage(seat, msg) or squad.onClientMessage(seat, msg) or wallet.onClientMessage(seat, msg)
+    return comms.onClientMessage(seat, msg) or battle.onClientMessage(seat, msg) or squad.onClientMessage(seat, msg) or wallet.onClientMessage(seat, msg)
         or campaign.onClientMessage(seat, msg) or lobby.onClientMessage(seat, msg)
 end
 -- client: mission results go to the co-op save, the rest is the battle view
@@ -160,6 +161,7 @@ net.onHostMessage = function(msg)
     if msg.t == "ui" then return squad.onUi(msg) end         -- my HUD menu page after a button
     if msg.t == "wallet" then return wallet.onHostMessage(msg) end -- my own TP (Classic wallets)
     if msg.t == "settings" then return modSettingsSync.onHostMessage(msg) end -- the host's mod settings
+    if msg.t == "comm" then return comms.onHostMessage(msg) end -- a teammate's ping, callout or chat line
     return battleHostMessage(msg)
 end
 net.onWelcome = function() campaign.sendRoster() end -- my top soldiers to the host
@@ -173,6 +175,7 @@ local battleReset = net.onReset
 net.onReset = function()
     battleReset()
     pcall(modSettingsSync.reset)
+    pcall(comms.reset)
     campaign.friendRosters = {}
 end
 
@@ -291,8 +294,40 @@ local function runWatchExtensions(dt)
 end
 
 -- ---------------------------------------------------------------- love hooks
+-- ---- Test: find freezes (option hangHunt; 2026-12-20: the game stopped responding while watching
+-- and on every join after, with nothing in the log). On: LuaJIT's compiler is off (compiled code
+-- never calls a hook) and a hook looks at the clock every 200 000 steps of Lua. A frame that has run
+-- 4 s prints where it is (and again at 9 s, 14 s). Nothing printed in a freeze: it is stuck outside
+-- Lua (the graphics driver, Steam), which is worth knowing too.
+local hunt = { on = false, start = os.clock(), told = 0, next = 4 }
+local function huntHook()
+    local spent = os.clock() - hunt.start
+    if spent >= hunt.next and hunt.told < 3 then
+        hunt.told, hunt.next = hunt.told + 1, spent + 5
+        print(string.format("[mnb_coop] FREEZE: one frame has run %.0f s, it is here:%s", spent, debug.traceback("", 2)))
+        pcall(io.stdout.flush, io.stdout)
+    end
+end
+local function huntFrame()
+    local want = net.isOn("hangHunt", false)
+    if want ~= hunt.on then
+        hunt.on = want
+        if want then
+            if jit then jit.off(); jit.flush() end
+            debug.sethook(huntHook, "", 200000)
+            print("[mnb_coop] freeze finder on (the game runs a little slower)")
+        else
+            debug.sethook()
+            if jit then jit.on() end
+            print("[mnb_coop] freeze finder off")
+        end
+    end
+    hunt.start, hunt.told, hunt.next = os.clock(), 0, 4
+end
+
 local coopUpdate = love.update
 function love.update(dt, ...)
+    pcall(huntFrame)
     net.update()
     pcall(lobby.updateRoom) -- teammates follow the host into and out of the ready room
     if not steamTried then startSteam() end
@@ -301,6 +336,9 @@ function love.update(dt, ...)
         local okst, errst = pcall(steam.update, net.role == "host" and lobby.inviteAddress() or nil,
             net.playerCount() < net.MAX_SEATS, steamJoinNow)
         if not okst then print("[mnb_coop] steam: " .. tostring(errst)) end
+        -- OPEN GAMES: our lobby on Steam's list while hosting; the list while it shows
+        local okg, errg = pcall(function() steam.updateGames(lobby.listCard(), lobby.browsing()) end)
+        if not okg then print("[mnb_coop] open games: " .. tostring(errg)) end
     end
     local okm, errm = pcall(modSettingsSync.hostUpdate) -- host: my mod settings to the teammates
     if not okm then print("[mnb_coop] mod settings: " .. tostring(errm)) end
@@ -663,7 +701,11 @@ local VIEW_KEYS = { f9 = true, tab = true, f3 = true, f4 = true }
 -- the menu never opened (1.3.4). A teammate can't pause the host's battle anyway.
 local MENU_KEYS = { escape = true, f10 = true, space = true }
 local function onKeypressed(key, ...)
+    if comms.wantsKeyboard() then return comms.keypressed(key) end -- the chat line is open: every key is its
     if lobby.wantsKeyboard() then return lobby.keypressed(key) end
+    local okk, usedk = pcall(comms.keypressed, key) -- Enter: chat; Z / C / V: the callout wheels
+    if not okk then print("[mnb_coop] comms: " .. tostring(usedk)) end
+    if okk and usedk then return end
     if hud.keypressed(key) then return end
     if cheats.keypressed(key) then return end -- F6: the test cheat panel
     -- G: give TP to the next player (Classic wallets, coop_wallet.lua)
@@ -693,6 +735,8 @@ coopKeypressed = qmInput.wrap("keypressed", function() return onKeypressed end)
 
 local coopKeyreleased
 local function onKeyreleased(key, ...)
+    local okk, usedk = pcall(comms.keyreleased, key) -- a callout wheel's key let go: its callout
+    if okk and usedk then return end
     if battle.viewing then
         pcall(squad.clientKeyreleased, key)
         return
@@ -776,7 +820,59 @@ end
 
 local coopDraw = love.draw
 local fallbackBg = nil
+
+-- Loot crates and ground pieces are drawn by their picture's global name, unchecked
+-- (drawFiles.lua:172 lootables, the deco loop). One another mod made (German Side's Beute crate,
+-- loot_Beute) can be in a battle while that mod isn't loaded here: the host has it and a teammate
+-- doesn't, or a saved battle is carried on without it (crash 2026-12-20). For the frame, reading
+-- such a name gives a clear picture (said once in the log). It is never stored: a mod that makes
+-- its picture during the draw (checking rawget(_G, name) == nil) still does, and wins.
+local blankPicture, toldMissing = nil, {}
+local function stubMissingPictures()
+    if type(player) ~= "table" or player.gameState ~= 0 then return nil end
+    local missing = nil
+    for _, list in ipairs({ player.lootables, player.deco }) do
+        for _, e in ipairs(type(list) == "table" and list or {}) do
+            local name = type(e) == "table" and e.name
+            if type(name) == "string" and rawget(_G, name) == nil then
+                missing = missing or {}
+                missing[name] = true
+            end
+        end
+    end
+    if not missing then return nil end
+    if not blankPicture then
+        blankPicture = love.graphics.newCanvas(1, 1)
+        love.graphics.push("all")
+        love.graphics.setCanvas(blankPicture)
+        love.graphics.clear(0, 0, 0, 0)
+        love.graphics.pop()
+    end
+    local mt = getmetatable(_G)
+    local had = mt ~= nil
+    mt = mt or {}
+    local oldIndex = mt.__index
+    mt.__index = function(t, k)
+        if missing[k] then
+            if not toldMissing[k] then
+                toldMissing[k] = true
+                print("[mnb_coop] no picture for '" .. tostring(k) .. "' (the mod that made it isn't loaded here): drawn as nothing")
+            end
+            return blankPicture
+        end
+        if type(oldIndex) == "function" then return oldIndex(t, k) end
+        if type(oldIndex) == "table" then return oldIndex[k] end
+        return nil
+    end
+    if not had then setmetatable(_G, mt) end
+    return function()
+        mt.__index = oldIndex
+        if not had then setmetatable(_G, nil) end
+    end
+end
+
 function love.draw(...)
+    hunt.start, hunt.told, hunt.next = os.clock(), 0, 4 -- (the freeze finder: the draw is a frame of its own)
     -- the battle's background picture (the game sets `bg` when a battle starts) must never be
     -- missing when a battle frame is drawn: drawState0 draws it unchecked (drawFiles.lua:56)
     if type(player) == "table" and player.gameState == 0 and rawget(_G, "bg") == nil then
@@ -786,6 +882,7 @@ function love.draw(...)
         end
         if fallbackBg then bg = fallbackBg end
     end
+    local okm, unstub = pcall(stubMissingPictures)
     if battle.viewing then
         -- the host's battle drawn with the game's code: a missing piece must not
         -- crash the teammate's game, it shows as a message and goes in the log once
@@ -794,10 +891,12 @@ function love.draw(...)
         local args = { ... }
         local ok, err = xpcall(function() return coopDraw(unpack(args)) end, debug.traceback)
         love.graphics.pop()
+        if okm and unstub then unstub() end
         if okb and restore then restore() end
         battle.noteDrawError(not ok and err or nil)
     else
         coopDraw(...)
+        if okm and unstub then unstub() end
         local okp, errp = pcall(drawPauseLobby)
         if not okp then print("[mnb_coop] pause menu: " .. tostring(errp)) end
     end
@@ -813,6 +912,8 @@ function love.draw(...)
         local okj, errj = pcall(lobby.drawJoin) -- the pre-join screen: no soldiers of mine in it yet
         if not okj then print("[mnb_coop] pre-join: " .. tostring(errj)) end
     end
+    local okm2, errm2 = pcall(comms.draw) -- pings, callouts, the wheel, chat
+    if not okm2 then print("[mnb_coop] comms: " .. tostring(errm2)) end
     local ok, err = pcall(hud.draw)
     if not ok then print("[mnb_coop] stats panel: " .. tostring(err)) end
     local okc, errc = pcall(cheats.draw)
@@ -824,6 +925,8 @@ local coopMousepressed
 local function onMousepressed(x, y, button, ...)
     local okc, usedc = pcall(cheats.mousepressed, x, y, button)
     if okc and usedc then return end -- (the test cheat panel, or placing an item)
+    local okp, usedp = pcall(comms.mousepressed, x, y, button) -- the middle button's ping; an open wheel
+    if okp and usedp then return end
     if battle.viewing then
         if battle.menuOpen then return end -- the teammate's Esc menu takes the click (on release)
         local okj, usedj = pcall(lobby.joinPress, x, y)
@@ -840,6 +943,7 @@ coopMousepressed = qmInput.wrap("mousepressed", function() return onMousepressed
 
 local coopTextinput = love.textinput
 function love.textinput(t, ...)
+    if comms.wantsKeyboard() then return comms.textinput(t) end
     if lobby.wantsKeyboard() then return lobby.textinput(t) end
     if coopTextinput then return coopTextinput(t, ...) end
 end
@@ -848,6 +952,9 @@ local coopMousereleased
 local function onMousereleased(x, y, button, ...)
     local okc, usedc = pcall(cheats.mousereleased, x, y, button)
     if okc and usedc then return end
+    local okp, usedp = pcall(comms.mousereleased, x, y, button)
+    if not okp then print("[mnb_coop] comms: " .. tostring(usedp)) end
+    if okp and usedp then return end
     if battle.viewing then
         if battle.menuOpen then
             pcall(battle.menuClick, x, y)

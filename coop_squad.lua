@@ -442,10 +442,24 @@ local function runMove(o)
         local t = i and i > 0 and troops[i]
         if t and squad.ownerOf(t) == o.seat and canSelect(t) then mine[t] = true end
     end
+    -- On the D-Day boats (coop_campaign.lua boatShift): the game's order code knows only its own boat
+    -- (main.lua:6678, 6733-6746), so an order in a teammate's boat is given as if in the game's, and
+    -- his men are sent to the same place in their own. A boat still catching up: they wait.
+    local shift
+    local boatShift = mnbCoop and mnbCoop.campaign and mnbCoop.campaign.boatShift
+    if type(boatShift) == "function" then
+        for t in pairs(mine) do
+            local s = boatShift(t)
+            if s == false then mine[t] = nil elseif s then shift = shift or s end
+        end
+    end
+    local beforeTarget = {}
+    for t in pairs(mine) do beforeTarget[t] = { t.targetx, t.targety } end
     -- left click: an armed prompt fires (no selection needed); right click: items,
     -- or a howitzer/M20 under the mouse (no selection needed either)
     -- (a right click leaves an armed prompt armed, as in the game)
     local armed = armedPrompt(o.seat)
+    if armed or o.alt or (o.button or 1) ~= 1 then shift = nil end -- (a plain move only)
     if not next(mine) and not (armed and o.button == 1) and o.button ~= 2 then return end
     local savedSel, savedVeh = {}, {}
     for _, t in ipairs(troops) do
@@ -475,17 +489,33 @@ local function runMove(o)
     altMove = o.alt and 1 or 0 -- Alt held: a waypoint, sent on the teammate's Alt release
     mouseOverIconId, mouseDropIconId, dragingIcon = 0, 0, 0
     local sx, sy = o.x - (player.screenx or 0), o.y - (player.screeny or 0)
+    if shift then sx, sy = sx - shift[1], sy - shift[2] end
     selectionX, selectionY = sx, sy
     local before = seatPrompt[o.seat]
     local ok, err = withKeys(o.keys, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
-    -- sent there: to the very places the teammate's screen sends them already. (Not when another mod
-    -- took the order over, Wayfinder's paths say, or the game did something else with the click.)
+    if shift then
+        for t in pairs(mine) do
+            local was = beforeTarget[t]
+            if type(t.targetx) == "number" and type(t.targety) == "number" and (t.targetx ~= was[1] or t.targety ~= was[2]) then
+                t.targetx, t.targety = t.targetx + shift[1], t.targety + shift[2]
+                for _, part in ipairs(player.particles or {}) do
+                    if part.faction == t.id and part.typez == "moveDot" then part.x, part.y = t.targetx, t.targety end
+                end
+            end
+        end
+    end
+    -- sent there: to the very places the teammate's screen sends them already (not when the game did
+    -- something else with the click). Wayfinder's path fields don't stop it (2026-12-20: its goal stays
+    -- on a soldier after he arrives, so every soldier who had walked once kept the game's own random
+    -- place on the host, and the teammate saw his men turn for other places): its goal is cleared, and
+    -- it finds the way to the new place.
     if ok and not o.alt and not armed and o.button == 1 and (tonumber(player.landed) or 0) == 1 then
         for t in pairs(mine) do
             local s = o.spots and o.spots[t.id]
-            if s and t._pfGoalX == nil and t.pathQueue == nil and type(t.targetx) == "number" and type(t.targety) == "number"
+            if s and type(t.targetx) == "number" and type(t.targety) == "number"
                 and math.abs(t.targetx - o.x) <= 100 and math.abs(t.targety - o.y) <= 100 then
                 t.targetx, t.targety = o.x + s[1], o.y + s[2]
+                t._pfGoalX, t._pfGoalY, t.pathQueue = nil, nil, nil
                 if type(sanityCheck) == "function" then pcall(sanityCheck, t) end
                 for _, p in ipairs(player.particles or {}) do
                     if p.faction == t.id and p.typez == "moveDot" then p.x, p.y = t.targetx, t.targety end
