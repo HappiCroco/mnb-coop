@@ -25,7 +25,7 @@ local LEVELS = { 8, 5, 3, 2, 6, 1 }
 
 function love.load()
     love.filesystem.remove("saveMNBclassic.lua")
-    for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_map", "coop_ui", "coop_command", "coop_campaign", "coop_lobby" }) do
+    for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_map", "coop_ui", "coop_command", "coop_integrity", "coop_campaign", "coop_lobby" }) do
         package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
     end
     package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end

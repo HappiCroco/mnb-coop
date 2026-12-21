@@ -85,7 +85,7 @@ local function roster(tag)
         list[k] = { pos = campaign.PRIORITY[k], soldier = s }
     end
     -- (her command tree: Steady Nerves 2, coop_command.lua)
-    campaign.onClientMessage(2, { t = "roster", soldiers = list, command = { radio = 2, steady = 2 } })
+    campaign.onClientMessage(2, { t = "roster", soldiers = list, command = { radio = 2, steady = 2 }, cmdEarned = 4 })
 end
 
 local function T() return player.deployedTroops end
@@ -576,6 +576,31 @@ do
         if t.targetx < 600 or t.targetx > 870 or math.abs(t.targety - campaign.BOAT_ROWS[2]) > 60 then atBow = false end
     end
     check(atBow and mine(2)[1].targetx == 850, "her order in her boat: to the bow of her own boat")
+    -- she crashes in her boat: it backs out with her men, and is gone off the screen
+    local gone4 = mine(2)
+    net.seats[2] = nil
+    campaign.onSeatLeft(2)
+    frames(30)
+    local backing = boatOf(2)
+    local aboard = true
+    for _, t in ipairs(gone4) do if math.abs(t.y - campaign.BOAT_ROWS[2]) > 60 or t.x > 640 or t.coopGone == 1 then aboard = false end end
+    check(backing and backing.x < 640 and aboard, "she drops out in her boat: it backs out with her men aboard (" .. tostring(backing and backing.x) .. ")")
+    frames(120)
+    local off = true
+    for _, t in ipairs(gone4) do if t.coopGone ~= 1 then off = false end end
+    local deck = false
+    for _, g in ipairs(player.groundType) do if g.coopBoat then deck = true end end
+    check(boatOf(2) == nil and off and not deck, ("off the screen: the boat, its deck and her men are gone (boat at %s, men gone %s, deck %s)"):format(
+        tostring(boatOf(2) and boatOf(2).x), tostring(off), tostring(deck)))
+    -- she comes back: JOIN again, a new boat from behind, which catches up
+    net.seats[2] = { name = "Ann", steamId = "222" }
+    roster("beachAgain")
+    campaign.onClientMessage(2, { t = "joinFight", n = 4 })
+    frames(2)
+    hers = boatOf(2)
+    check(#mine(2) == 4 and hers and hers.x < 0 and mine(2)[1].coopBoat, "back again: her new boat comes from behind")
+    frames(400)
+    check(hers.x == 640 and rowOf(mine(2), 2), "and catches up")
     -- the landing: her ramp drops with the host's
     bgSlide()
     for _ = 1, 40 do

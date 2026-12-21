@@ -106,8 +106,13 @@ end
 -- full state
 player = hostP
 local full = T.fullMessage(st)
+local before = {}
+battle.beforeView = function(m) before[#before + 1] = { player = player, viewing = battle.viewing, m = m } end
 local fullBytes = send(full)
 check(battle.viewing, "client is watching after full state")
+check(#before == 1 and before[1].player == clientReal and not before[1].viewing and type(before[1].m.s) == "table"
+  and before[1].m.s.gameType == hostP.gameType, "before the first full state: the teammate's own player, saves not yet blocked, the battle's gameType at hand")
+battle.beforeView = nil
 local m = battle._mirror
 check(m ~= clientReal and m.option_volume == 3 and m.screenx == 100, "mirror keeps client settings, starts at host camera")
 check(m.myCampaign == nil and m.rank == nil, "client's own profile does not leak into the mirror")
@@ -368,7 +373,7 @@ do
   m = battle._mirror
   m.particles = {}
   local got = codec.decode(data, codec.HOST_LIMITS)
-  if got.t == "z" then got = codec.decode(love.data.decompress("string", "zlib", got.z), codec.HOST_LIMITS) end
+  if got.t == "z" then got = codec.decode(battle.unpackZ(got.z), codec.HOST_LIMITS) end
   T.applySnap(got)
   local parts = 0
   for _, p in ipairs(m.particles) do if p.typez == "gib_gib" then parts = parts + 1 end end
@@ -841,6 +846,22 @@ do
   love.timer.getTime = realTime
   net.sendToHost, player, battle.viewing = realSend, savedP, savedViewing
   T.setClient(savedC)
+end
+
+-- ---- packed battle messages: honest ones come back whole, a "zip bomb" is refused (2026-12-21)
+do
+  local text = {}
+  for k = 1, 14000 do text[k] = ("soldier %d at %d,%d "):format(k, k * 7 % 1280, k * 13 % 720) end
+  local raw = table.concat(text)
+  local pieces = {}
+  for i = 1, #raw, battle.Z_PIECE do pieces[#pieces + 1] = love.data.compress("string", "zlib", raw:sub(i, i + battle.Z_PIECE - 1), 3) end
+  check(#raw > battle.Z_PIECE * 3 and battle.unpackZ(pieces) == raw, "an honest packed message comes back whole (" .. #pieces .. " pieces)")
+  local bomb = love.data.compress("string", "zlib", string.rep("\0", 8 * 1024 * 1024), 9)
+  check(#bomb < 20000 and battle.unpackZ({ bomb }) == nil, "a piece that unpacks past a piece's 64 KB is refused (" .. #bomb .. " bytes would be 8 MB)")
+  check(battle.unpackZ({ string.rep("x", battle.Z_PIECE + 2000) }) == nil, "a piece bigger than an honest one can be is refused unopened")
+  local many = {}
+  for k = 1, battle.Z_TOTAL_MAX / battle.Z_PIECE + 1 do many[k] = pieces[1] end
+  check(battle.unpackZ(many) == nil and battle.unpackZ("old style") == nil and battle.unpackZ({}) == nil, "too many pieces, or not pieces at all: refused")
 end
 
 print(("%d passed, %d failed"):format(passes, fails))

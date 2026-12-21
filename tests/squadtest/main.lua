@@ -1,7 +1,7 @@
 -- Own rosters: a whole co-op mission with three players, headless.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ribbons", "coop_ui", "coop_command", "coop_campaign" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ribbons", "coop_ui", "coop_command", "coop_integrity", "coop_campaign" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
@@ -52,8 +52,38 @@ local function annRoster()
     { pos = 5, soldier = friendSoldier("Ann5", "A5", 30) }, { pos = 2, soldier = friendSoldier("Ann2", "A2", 20) } } }
 end
 check(campaign.onClientMessage(2, annRoster()), "roster understood")
-campaign.onClientMessage(3, { t = "roster", soldiers = {
-  { pos = 3, soldier = friendSoldier("Bob3", "B3", 20) }, { pos = 1, soldier = friendSoldier("Bob1", "B1", 10) } } })
+local function bobRoster()
+  return { t = "roster", soldiers = {
+    { pos = 3, soldier = friendSoldier("Bob3", "B3", 20) }, { pos = 1, soldier = friendSoldier("Bob1", "B1", 10) } } }
+end
+campaign.onClientMessage(3, bobRoster())
+-- ---- fair play (coop_integrity.lua): an edited save is marked on its card, or sent away
+check(net.seats[2].flags == nil and net.seats[3].flags == nil, "honest rosters: no marks")
+do
+  local edited = bobRoster()
+  edited.soldiers[1].soldier.xp, edited.soldiers[1].soldier.level = 20, 11
+  edited.ribs = { 207 }
+  campaign.onClientMessage(3, edited)
+  local f = net.seats[3].flags
+  check(f and #f == 2 and f[1]:find("Bob3: level 11") and f[2]:find("Iron Line without"), "an edited save: marked, with why (" .. table.concat(f or {}, "; ") .. ")")
+  check(campaign.friendRosters[3] and campaign.friendRosters[3].soldiers[1].soldier.level == 11, "only marked: his soldiers still come (refuseEdited is off)")
+  local isOn, kick, kicked = net.isOn, net.kick, nil
+  net.isOn = function(id, d) if id == "refuseEdited" then return true end return isOn(id, d) end
+  net.kick = function(seat, why) kicked = { seat, why } end
+  campaign.friendRosters[3] = nil
+  check(campaign.onClientMessage(3, edited) and kicked and kicked[1] == 3 and kicked[2]:find("edited") and campaign.friendRosters[3] == nil,
+    "with refuseEdited on: sent away, and his roster isn't taken (" .. tostring(kicked and kicked[2]) .. ")")
+  net.isOn, net.kick = isOn, kick
+  campaign.onClientMessage(3, bobRoster())
+  check(net.seats[3].flags == nil and campaign.friendRosters[3], "his honest save again: the mark goes")
+  -- a soldier this host saw die, back alive
+  campaign.integrity.sawFall(player, "333", "B1", "Bob1")
+  campaign.onClientMessage(3, bobRoster())
+  f = net.seats[3].flags
+  check(f and #f == 1 and f[1]:find("Bob1 died"), "a soldier seen die, back alive: marked (" .. table.concat(f or {}, "; ") .. ")")
+  player.coopSeenFallen = nil
+  campaign.onClientMessage(3, bobRoster())
+end
 
 campaign.arrangeSquad()
 local seatsOf = {}
@@ -296,6 +326,10 @@ do
     net.seats = { { name = "Host", steamId = "111" }, { name = "Ann", steamId = "222" } }
     local r = annRoster()
     r.command = { radio = 2, steady = 9, bogus = 1, medics = 1, vests = 1 }
+    r.cmdEarned = 4
+    campaign.onClientMessage(2, r)
+    check(next(campaign.friendRosters[2].command) == nil, "a tree spending more points than he says he earned: none at all")
+    r.cmdEarned = 9
     campaign.onClientMessage(2, r)
     local fr = campaign.friendRosters[2].command
     check(fr.radio == 2 and fr.steady == 2 and fr.medics == 1 and fr.bogus == nil and fr.vests == nil,

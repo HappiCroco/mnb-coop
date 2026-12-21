@@ -157,7 +157,7 @@ say(("host: %.0f s of battle in %.0f s, %d troops; ordered %.1f KB/s (%d packets
 
 local function open(data)
     local m = codec.decode(data, codec.HOST_LIMITS)
-    if m and m.t == "z" then m = codec.decode(love.data.decompress("string", "zlib", m.z), codec.HOST_LIMITS) end
+    if m and m.t == "z" then m = codec.decode(battle.unpackZ(m.z), codec.HOST_LIMITS) end
     return m
 end
 if os.getenv("FIELDS") then

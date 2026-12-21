@@ -36,6 +36,8 @@ local campaign = {}
 local store = require("includes/mods/mnb_coop/coop_store")
 local ops = require("includes/mods/mnb_coop/coop_operations") -- sectors and difficulties
 local command = require("includes/mods/mnb_coop/coop_command") -- the player's own tree (1.9.0)
+local integrity = require("includes/mods/mnb_coop/coop_integrity") -- what a teammate's save claims, checked (1.8.4)
+campaign.integrity = integrity
 campaign.command = command
 -- the co-op ribbons (a test that loads only some files goes without them)
 local okRibbons, ribbons = pcall(require, "includes/mods/mnb_coop/coop_ribbons")
@@ -697,18 +699,28 @@ local function untag(s)
     return s
 end
 
--- Deep copy of plain data (soldiers are plain tables), depth-limited.
+-- Deep copy of plain data (soldiers are plain tables), depth-limited. What comes from another
+-- machine goes through here before it reaches a save, so it also keeps it plain (security pass
+-- 2026-12-21: before, any key and any length got in): keys are names or whole numbers, strings at
+-- most COPY_TEXT long, numbers finite, at most COPY_KEYS entries a table (a soldier has some 300).
+local COPY_KEYS, COPY_TEXT = 1500, 2000
 local function copyData(v, depth)
     if type(v) ~= "table" then
         local tv = type(v)
-        if tv == "number" or tv == "string" or tv == "boolean" then return v end
+        if tv == "number" then return (v == v and v > -1e15 and v < 1e15) and v or 0 end
+        if tv == "string" then return #v <= COPY_TEXT and v or v:sub(1, COPY_TEXT) end
+        if tv == "boolean" then return v end
         return nil
     end
     if (depth or 0) > 6 then return nil end
-    local out = {}
+    local out, n = {}, 0
     for k, x in pairs(v) do
         local tk = type(k)
-        if tk == "string" or tk == "number" then out[k] = copyData(x, (depth or 0) + 1) end
+        if (tk == "string" and #k <= 64 and k:match("^[%a_][%w_]*$")) or (tk == "number" and k == math.floor(k) and k >= -100000 and k <= 100000) then
+            n = n + 1
+            if n > COPY_KEYS then break end
+            out[k] = copyData(x, (depth or 0) + 1)
+        end
     end
     return out
 end
@@ -906,6 +918,31 @@ end
 
 campaign.friendRosters = {} -- seat -> { steamId, soldiers = { {pos, soldier}, ... } }
 
+-- Host: what the fair-play checks (coop_integrity.lua) found in a player's roster or campaign
+-- sheet (`kind`), onto his lobby card. With the host's option refuseEdited on, a player whose save
+-- shows any of it is sent away: true then (the message goes no further).
+campaign.flagsOf = {} -- seat -> { roster = {...}, sheet = {...} }
+function campaign.noteFlags(seat, kind, list)
+    if net.role ~= "host" or seat == 1 then return false end
+    local f = campaign.flagsOf[seat] or {}
+    campaign.flagsOf[seat] = f
+    f[kind] = (type(list) == "table" and #list > 0) and list or nil
+    local all = {}
+    for _, k in ipairs({ "roster", "sheet" }) do
+        for _, line in ipairs(f[k] or {}) do if #all < integrity.MAX_REASONS then all[#all + 1] = line end end
+    end
+    if net.setFlags then net.setFlags(seat, all) end
+    if #all == 0 then return false end
+    local name = net.seats[seat] and net.seats[seat].name or ("player " .. seat)
+    print(("[mnb_coop] %s's co-op save looks edited: %s"):format(name, table.concat(all, "; ")))
+    if net.isOn("refuseEdited", false) and net.kick then
+        net.kick(seat, "This host doesn't take edited co-op saves (" .. all[1] .. ")")
+        campaign.flagsOf[seat] = nil
+        return true
+    end
+    return false
+end
+
 -- "roster" from a client: the soldiers they would bring, in their order
 function campaign.onClientMessage(seat, msg)
     if msg.t == "joinFight" then -- DEPLOY on the pre-join screen: in with the top four of the roster sent
@@ -917,6 +954,11 @@ function campaign.onClientMessage(seat, msg)
     end
     if msg.t ~= "roster" then return false end
     if type(msg.soldiers) ~= "table" then return true end
+    -- what his save claims, checked before it is cleaned up (coop_integrity.lua): a flag on his
+    -- card, or with refuseEdited on, he is sent away
+    local sid = net.seats[seat] and net.seats[seat].steamId
+    local flags = integrity.roster(msg, sid, campaign.own or campaign.profile, ribbons)
+    if campaign.noteFlags(seat, "roster", flags) then return true end
     local list = {}
     for i = 1, math.min(6, #msg.soldiers) do
         local e = msg.soldiers[i]
@@ -931,7 +973,7 @@ function campaign.onClientMessage(seat, msg)
         landed = msg.landed ~= false, at = ops.sector(at) and math.floor(at) or nil, -- (an older teammate says nothing: landed)
         deploy = old and old.steamId == (net.seats[seat] and net.seats[seat].steamId) and old.deploy or nil,
         ribs = campaign.coopRibs({ ribs = msg.ribs }), -- (his co-op ribbons: their bonuses for his soldiers)
-        command = command.clean(msg.command) } -- (his command tree: for his soldiers and grunts)
+        command = command.claimed(msg.command, msg.cmdEarned) } -- (his command tree: for his soldiers and grunts)
     log("seat %d sent %d soldiers", seat, #list)
     pcall(campaign.reseat) -- back in a battle that still has their soldiers: theirs to command again
     pcall(campaign.fillFreeSlots) -- joined during a mission: in as reinforcements, if a slot is free
@@ -1158,6 +1200,10 @@ end
 function campaign.tellFallen(seat, uid)
     local p = campaign.profile
     local body = bodyOf(p, uid)
+    -- a teammate's soldier dead in this host's battle: remembered on the host's own save, so he
+    -- can't come back alive in a later game here (coop_integrity.lua)
+    local s = net.role == "host" and seat ~= 1 and net.seats[seat]
+    if s and s.steamId then integrity.sawFall(campaign.own or p, s.steamId, uid, body and body.name) end
     tell(seat, { t = "kia", uid = uid, soldier = body and plainSoldier(body) or nil, day = p.dayz })
 end
 
@@ -1493,6 +1539,7 @@ end
 
 function campaign.onSeatLeft(seat)
     campaign.friendRosters[seat] = nil
+    campaign.flagsOf[seat] = nil
     local p = campaign.profile
     if not campaign.active or type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
     if type(player) ~= "table" or player.gameState ~= 0 then return end
@@ -1525,16 +1572,20 @@ function campaign.updateLeavers()
         end
     end
     local hurry = standing > 0 and (past == standing or back == standing)
+    local leaving = campaign.boatsLeave(p) -- (a boat whose men all leave backs out with them)
     for _, t in ipairs(p.deployedTroops or {}) do
         if type(t) == "table" and t.coopLeaving == 1 then
             local gone = hurry or (tonumber(t.y) or 0) < -80 or (tonumber(t.y) or 0) > 800 or (tonumber(t.x) or 0) < -80
                 or now - (t.coopLeftAt or now) > LEAVE_TIMEOUT or now < (t.coopLeftAt or now) or not isAlive(t)
-                or t.coopBoat -- (still in a D-Day boat: nowhere to walk to)
+                or (t.coopBoat and not leaving[t.coopBoat]) -- (in a boat others still ride: nowhere to walk to)
+                or t.coopBoatOut -- (his boat has backed off the screen)
                 or (t.coopExitBoat and math.abs((tonumber(t.x) or 0) - (t.coopExitX or 0)) + math.abs((tonumber(t.y) or 0) - (t.coopExitY or 0)) < 30)
             if gone then
-                t.coopLeaving, t.coopGone, t.coopBoat, t.coopBoatSpot, t.coopExitBoat = nil, 1, nil, nil, nil
+                t.coopLeaving, t.coopGone, t.coopBoat, t.coopBoatSpot, t.coopExitBoat, t.coopBoatOut = nil, 1, nil, nil, nil, nil
                 t.playerControlled, t.npc = 0, 1
                 t.x, t.y, t.targetx, t.targety = -9999, -9999, -9999, -9999
+            elseif t.coopBoat then
+                t.targetx, t.targety, t.selected = t.x, t.y, false -- (riding his boat out: updateBoats carries him)
             else
                 t.targetx, t.targety = t.coopExitX or t.x, t.coopExitY or t.y
                 t.selected = false
@@ -1887,11 +1938,12 @@ local function boatFor(p, sail)
     local boats = boatsOf(p)
     local onRow = {}
     for _, b in ipairs(boats) do onRow[b.row] = (onRow[b.row] or 0) + 1 end
-    local id = 0
+    local id = tonumber(p.coopMission.lastBoat) or 0 -- (never one a boat that backed out had)
     for _, b in ipairs(boats) do id = math.max(id, tonumber(b.id) or 0) end
     local function new(row, behind)
         local dock = BOAT_X - BOAT_LENGTH * behind
         local b = { id = id + 1, row = row, dock = dock, x = sail and BOAT_START - BOAT_LENGTH * behind or dock, state = sail and "sail" or "ride" }
+        p.coopMission.lastBoat = b.id
         boats[#boats + 1] = b
         boatPicture(b)
         return b, 1
@@ -1901,7 +1953,7 @@ local function boatFor(p, sail)
     end
     local best, bestN
     for _, b in ipairs(boats) do
-        if b.row ~= 1 and b.state ~= "open" then
+        if b.row ~= 1 and (b.state == "sail" or b.state == "ride") then -- (not one backing out)
             local n = #ridersOf(p, b)
             if not best or n < bestN then best, bestN = b, n end
         end
@@ -1934,6 +1986,38 @@ local function openBoat(p, b, late)
     for _, t in ipairs(ridersOf(p, b)) do t.coopBoat, t.coopBoatSpot = nil, nil end
 end
 
+-- A player left (or crashed) while his men were still in a closed boat (owner, 2026-12-21: they
+-- vanished, and the empty boat landed on its own). A boat whose riders are all leaving backs out
+-- with them, as the real landing craft backed off the beach, and is gone once off the screen; a
+-- boat that others still ride keeps going, and the leavers in it are taken off at once. Called
+-- by updateLeavers. Returns { [boat id] = true } for the boats backing out.
+local BOAT_GONE_X = BOAT_START -- (where a boat sailing in starts, out of sight)
+function campaign.boatsLeave(p)
+    local out = {}
+    local boats = type(p) == "table" and type(p.coopMission) == "table" and p.coopMission.boats
+    if type(boats) ~= "table" then return out end
+    for _, b in ipairs(boats) do
+        if b.state == "sail" or b.state == "ride" then
+            local riders, all = ridersOf(p, b), true
+            for _, t in ipairs(riders) do if t.coopLeaving ~= 1 then all = false end end
+            if all and #riders > 0 then b.state = "leave" end
+        end
+        if b.state == "leave" then out[b.id] = true end
+    end
+    return out
+end
+
+-- boat b off the field: its picture and its deck
+local function boatAway(b)
+    for _, list in ipairs({ player.placeables, player.groundType }) do
+        if type(list) == "table" then
+            for i = #list, 1, -1 do
+                if type(list[i]) == "table" and list[i].coopBoat == b.id then table.remove(list, i) end
+            end
+        end
+    end
+end
+
 -- Host, every battle frame: boats catching up, their men riding them, the ramps.
 local smokeDue = 0
 local function updateBoats(p, dt)
@@ -1943,6 +2027,22 @@ local function updateBoats(p, dt)
     smokeDue = smokeDue + dt * BOAT_SMOKE
     local puff = smokeDue >= 1
     if puff then smokeDue = smokeDue - 1 end
+    for k = #boats, 1, -1 do
+        local b = boats[k]
+        if b.state == "leave" then
+            b.x = b.x - BOAT_FAST * dt
+            for _, t in ipairs(ridersOf(p, b)) do
+                local s = type(t.coopBoatSpot) == "table" and t.coopBoatSpot or BOAT_SPOTS[1]
+                t.x, t.y = b.x + s[1], boatY(b) + s[2]
+                t.targetx, t.targety, t._pfGoalX, t._pfGoalY, t.pathQueue = t.x, t.y, nil, nil, nil
+                if b.x <= BOAT_GONE_X then t.coopBoatOut = true end
+            end
+            if b.x <= BOAT_GONE_X then
+                boatAway(b)
+                table.remove(boats, k)
+            end
+        end
+    end
     for _, b in ipairs(boats) do
         if b.state == "sail" then
             local left = b.dock - b.x
@@ -2921,7 +3021,16 @@ function campaign.sheet(p)
         rank = p.rank, experience = p.experience, winStreak = p.winStreak, noCasWin = p.noCasWin,
         ribs = sendable(p.ribs, tonumber),
         skill = sendable(p.skill, function(s) return { id = s.id, rarity = s.rarity, use = s.use, timer = s.timer } end),
-        command = command.ranks(p) }
+        command = command.ranks(p), points = type(p.coopStats) == "table" and tonumber(p.coopStats.diffPoints) or 0 }
+end
+
+-- Server host: what can't be true of a sheet (coop_integrity.lua): the win-point ribbons.
+function campaign.sheetFlags(s)
+    if type(s) ~= "table" or not ribbons then return {} end
+    return integrity.ribbons(s.ribs, s.points, ribbons.TIERS, function(id)
+        local d = ribbons.byId and ribbons.byId[id]
+        return d and d.name or ("ribbon " .. id)
+    end)
 end
 
 local function whole(v, lo, hi)
@@ -3085,6 +3194,7 @@ function campaign.applyCampaign(msg)
         for i, k in ipairs(GRADES) do
             p[k] = type(p[k]) == "table" and p[k] or {}
             p[k][#p[k] + 1] = whole(type(msg.grades) == "table" and msg.grades[i], 0, 100)
+            while #p[k] > 2000 do table.remove(p[k], 1) end -- (one a battle: a ceiling, the oldest go)
         end
         p.winStreak, p.noCasWin = whole(msg.winStreak, 0, 1e5), whole(msg.noCasWin, 0, 1e5)
         if msg.brokeOut == true and ops.encircled(p) then
@@ -3266,7 +3376,8 @@ function campaign.sendRoster()
         end
         local w = warOf(p)
         net.sendToHost({ t = "roster", soldiers = list, finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(p),
-            command = command.ranks(p) })
+            command = command.ranks(p), cmdEarned = type(p.coopCommand) == "table" and tonumber(p.coopCommand.earned) or 0,
+            stats = { diffPoints = type(p.coopStats) == "table" and tonumber(p.coopStats.diffPoints) or 0 } })
         log("sent my top %d soldiers to the host", #list)
     end)
 end

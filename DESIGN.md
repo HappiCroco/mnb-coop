@@ -248,8 +248,17 @@ What was built differs from the plan below in one way: no hand-kept field list. 
     click in his boat is replayed as if in the game's and his men's targets shifted back (`campaign.boatShift`, runMove).
   - The grunts stay aboard while the boats come in and pull out (or come back) once ashore; still in the game's boat,
     they walk back to its stern and are taken off there (`coopExitBoat`), not off an edge through the sea.
-  - Germans a joiner brings before the landing come in behind the bunkers (x 3000+). A leaver's men still in a boat are
-    taken off at once. `watchRetreats` skips men in a boat (a boat from behind starts left of the start line).
+  - Germans a joiner brings before the landing come in behind the bunkers (x 3000+). `watchRetreats` skips men in a
+    boat (a boat from behind starts left of the start line).
+  - A player who leaves or crashes before the ramp drops (owner, 2026-12-21: his men vanished and the empty boat landed
+    on its own): a boat whose riders are all leaving backs out with them at catch-up speed, as the real landing craft
+    backed off the beach (`campaign.boatsLeave`, state "leave"); his men are taken off once past the left edge, the
+    boat and its deck at x -300. Leavers in a boat others still ride are taken off at once. Boat ids never repeat
+    (`coopMission.lastBoat`). Coming back is a plain join: a new boat from behind. Holding a dropped player's men for
+    him to take back was offered and turned down: he leaves as normal and rejoins.
+  - A teammate who joins straight into a battle (after a crash, a Steam join) had no JOIN THE FIGHT: it needs his
+    co-op save open, which only the co-op screens did. `battle.beforeView` (mnb_coop_main) opens it before the first
+    full state is shown, while his own `player` is still in place and saves still go through.
   - `lovec tools/boatPreview` plays it on the real game code with real pictures and saves the frames as png.
   - Teammate's window: a sailing boat is a placeable, which isn't smoothed between snapshots like soldiers:
     `glideBoats` (battle.beforeDraw) eases its x toward the host's last value; a jump over 300 px is taken at once.
@@ -562,9 +571,42 @@ Fixed in v0.9.7:
 - **Avatars:** the PNG header's pixel size must be <= 512x512 before decoding (a few KB can claim 30000x30000).
 - **Coordinates** from teammates: finite and clamped to the map (the codec accepts "inf").
 - **Byte guard:** big packets sent in one piece count their bytes (v0.9.6).
-Accepted, low risk: a hostile host can still send huge (bounded: 64 MB, 4M items) or zlib-bomb snapshots to the
-teammates who chose to join it, and set `temp*`/`box*Timer`-style debrief globals (drawing errors are caught and
-shown; the teammate's own globals come back when they leave).
+Accepted then, low risk: a hostile host could still send huge (bounded: 64 MB, 4M items) or zlib-bomb snapshots to
+the teammates who chose to join it, and set `temp*`/`box*Timer`-style debrief globals (drawing errors are caught and
+shown; the teammate's own globals come back when they leave). Closed in 1.8.4, below.
+
+## Security pass 2 and fair play (1.8.4, 2026-12-21)
+The owner: "make sure the client and the host are not able to harm each other", and cheat detection for "someone
+[who] can just give their multiplayer units every single ribbon". Two read-only audits first (client to host, host
+to client), then:
+- **Zip bomb:** battle messages are packed in 64 KB pieces, each zlib on its own (`battle.unpackZ`). A teammate refuses
+  a piece bigger than an honest one can pack to (64 KB + 1 KB), one that unpacks past 64 KB, and a message past 24 MB
+  in all; one bad piece costs at most some 70 MB once. LÖVE's zlib has no output limit (it doubles its buffer until it
+  fits), and no zlib is reachable by FFI (love.dll doesn't export it), hence pieces. 16 KB pieces packed the first full
+  state a quarter bigger (107 KB against 91; synctest's 30 KB/s line then got its first click before the battle).
+  A teammate also buffers at most 16 MB of one message (was 64).
+- **Plain data:** `copyData` (everything from another machine on its way to a save) keeps keys that are names or whole
+  numbers, strings <= 2000, numbers finite, <= 1500 entries a table. Debrief globals only over plain values (never over
+  a game function), strings <= 400. The host's name <= 32, `refuse` text <= 200, `welcome` seat 2..MAX, `majorTimer`
+  finite. Grades a battle appends: <= 2000. Command points earned: <= 100000. A teammate's command tree that spends
+  more than the points his roster says he earned (`cmdEarned`) is dropped (`command.claimed`).
+- **Steam ids:** over Steam the connection says who it is (`peer.sid`, checked by Steam), so a joiner's card can't
+  claim another id (kicks and a teammate's war kept on the host go by it). By address nothing checks it: his card is
+  `verified = false` and its tooltip says so. Only the host sets `verified` and `flags` (`hostCard`).
+- **Fair play** (`coop_integrity.lua`): the host checks a teammate's roster as sent (before `sanitize` clamps it) and a
+  game host's campaign sheet for what the game never makes: XP above 100 (sanityCheck), a level the XP doesn't reach
+  (one per 10 XP), more perks than promotions (one to start, one per promotion), the win-point ribbons 204-207 out of
+  order or above his win points (sent as `stats.diffPoints`, sheet `points`), and a soldier this host saw die in its
+  own battle, back alive (`p.coopSeenFallen` on the host's save, per Steam id, capped). Found: a "?" on his lobby card
+  and chip, the reasons in the tooltip for everyone, a line in the log. Option `refuseEdited` (host, off): he is sent
+  away with the first reason. Flag, not block (the owner agreed): a patient cheater can still fake a consistent save;
+  only a server keeping every save could stop that, and the owner edits his own saves for tests.
+- Left as they were: the save reader runs a save's text with `loadstring` in reach (coop_store `run`) because the
+  game's serializer writes functions as `loadstring` of their bytecode (includes/ser.lua:58); nothing from the network
+  reaches a save as code (the codec has no functions). "Won the war" (MASTER) and "landed on Omaha" are a teammate's
+  word: nothing on the host can check them.
+- Tests: tests/integritytest (the checks), squadtest (marked, sent away with refuseEdited, mark gone, the dead back),
+  battletest (bomb, oversize piece, too many pieces), cooptest (Steam id from the connection).
 
 ## Next: catch-up pause + automatic rate (agreed 2026-11-12, for 0.9.8)
 1. Teammates report the last applied update number a few times a second (`ack {n}`); the host knows each teammate's

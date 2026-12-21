@@ -312,6 +312,7 @@ local function openFor(seat, msg)
     if not campaign.enter() then return seatName(1) .. "'s co-op save doesn't open" end
     local sheet = campaign.cleanSheet(msg.sheet)
     if not sheet then return "Your campaign didn't arrive, try again" end
+    if campaign.noteFlags(seat, "sheet", campaign.sheetFlags(msg.sheet)) then return nil end -- (sent away: refuseEdited)
     local saved = campaign.guestSave(campaign.personIn(seat))
     if not (saved and campaign.underWay(saved) and type(saved.coopOp) == "table") then saved = nil end
     local sector, diff, hold = tonumber(msg.sector), tonumber(msg.diff), msg.hold == true
@@ -718,6 +719,10 @@ local function seatTip(i)
     if diffs then
         lines[#lines + 1] = modcheck.summary(diffs)
         for _, l in ipairs(modcheck.lines(diffs, 6)) do lines[#lines + 1] = "  " .. l end
+    end
+    -- what the host's fair-play checks found (coop_integrity.lua), for everyone to see
+    if (not isMe(i) or s.flags) and campaign.integrity then
+        for _, l in ipairs(campaign.integrity.tipLines(s)) do lines[#lines + 1] = l end
     end
     -- a teammate, on the host's card: the host's mod settings that count in its battle
     local sync = mnbCoop and mnbCoop.settings
@@ -1321,6 +1326,15 @@ local function drawModFlag(i, x, y)
     ui.line("!", x, y, 18, "center", "small", ui.BG)
 end
 
+-- the host's fair-play checks found something on this player's save (coop_integrity.lua)
+local function drawEditFlag(i, x, y)
+    local s = seatCard(i)
+    if not (s and s.flags) then return end
+    ui.color(ui.HOT)
+    love.graphics.rectangle("fill", x, y, 18, 18)
+    ui.line("?", x, y, 18, "center", "small", ui.BG)
+end
+
 local function drawChips()
     for i = 1, net.MAX_SEATS do
         local s = seatCard(i)
@@ -1334,6 +1348,7 @@ local function drawChips()
             local text, color = seatState(i, s)
             ui.line(text, x + 62, y + 33, CHIP.w - 70, "left", { "small", "tiny" }, color)
             drawModFlag(i, x + CHIP.w - 22, y + 4)
+            drawEditFlag(i, x + CHIP.w - 44, y + 4)
         elseif net.role == "host" or net.role == "client" then
             ui.color(ui.LINE, 0.6)
             love.graphics.setLineWidth(1)
@@ -1431,6 +1446,7 @@ local function drawSeat(i)
     love.graphics.rectangle("fill", x + 1, y + h - 33, w - 2, 32)
     ui.line(state, x, y + h - 26, w, "center", "small", color)
     drawModFlag(i, x + w - 26, y + 14)
+    drawEditFlag(i, x + 8, y + 14)
     if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
         ui.color(ui.RED, 0.92)
         love.graphics.rectangle("fill", x + 1, y + 120, w - 2, 50)

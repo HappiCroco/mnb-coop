@@ -36,6 +36,13 @@ return {
             description = "A lobby you host through Steam shows in everyone's OPEN GAMES. Open: anyone can join from the list. Locked: players also need the join code you send them.",
         },
         {
+            id = "refuseEdited",
+            label = "Send away edited saves (host)",
+            type = "checkbox",
+            default = false,
+            description = "A teammate whose co-op save claims what the game can't make (XP, levels, ribbons, the dead back alive) is sent away. Off: their card is only marked.",
+        },
+        {
             id = "syncRate",
             label = "Battle updates per second (host)",
             type = "cycle",

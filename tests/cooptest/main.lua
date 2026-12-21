@@ -372,5 +372,16 @@ c5.join(ADDR)
 pump(60)
 check(c5.role == "client", "joins open lobby without code")
 hostNet.shutdown()
+
+-- ---- whose Steam id (security pass 2026-12-21): over Steam the connection says it, by address
+-- only the joiner does; and only the host puts marks on cards
+do
+  local hostCard = net._hostCard
+  local c = hostCard({ steamId = "76561198000000002", verified = true, flags = { "fake" } }, { sid = "76561198000000009" }, nil)
+  check(c.steamId == "76561198000000009" and c.verified == nil and c.flags == nil,
+    "over Steam: the connection's id, whatever the card says, and no marks of his own")
+  c = hostCard({ steamId = "76561198000000002" }, setmetatable({}, { __index = function() return nil end }), { flags = { "kept" } })
+  check(c.steamId == "76561198000000002" and c.verified == false and c.flags[1] == "kept", "by address: his word, marked unchecked; the host's marks stay")
+end
 print(("%d passed, %d failed"):format(passes, fails))
 love.event.quit(fails == 0 and 0 or 1)
