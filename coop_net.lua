@@ -27,7 +27,7 @@ local function noteMods(diffs, who)
     end
 end
 
-net.VERSION = "1.8.3" -- co-op protocol; must match on both sides
+net.VERSION = "1.8.4" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -354,9 +354,42 @@ local function cleanCard(c)
     local f = type(c.face) == "table" and c.face or {}
     out.face = { eyes = tonumber(f.eyes) or 1, nose = tonumber(f.nose) or 1, mouth = tonumber(f.mouth) or 1, hair = tonumber(f.hair) or 1 }
     out.ready = c.ready == true
-    out.ping = tonumber(c.ping)
+    local ping = tonumber(c.ping)
+    out.ping = ping and ping == ping and math.max(0, math.min(99999, ping)) or nil
     out.where = net.WHERE[c.where] and c.where or nil
+    -- (set by the host, never by the player: the host overwrites both for what joiners send)
+    if c.verified == false then out.verified = false end -- joined by address: the Steam id is only his word
+    if type(c.flags) == "table" then
+        out.flags = {}
+        for k = 1, math.min(6, #c.flags) do
+            if type(c.flags[k]) == "string" then out.flags[#out.flags + 1] = c.flags[k]:gsub("%c", " "):sub(1, 80) end
+        end
+        if #out.flags == 0 then out.flags = nil end
+    end
     return out
+end
+
+-- Host: the card a joiner sent, with what only the host knows put on it. Over Steam the
+-- connection itself says who he is (Steam checked it): his card can't claim another Steam id
+-- (security pass 2026-12-21: the id is the key for kicks and for a teammate's war kept here).
+-- By address nothing checks it: "verified = false" says so on his card.
+local function hostCard(card, peer, old)
+    card.verified, card.flags = nil, old and old.flags or nil
+    if peer and peer.sid then
+        card.steamId = peer.sid
+    else
+        card.verified = false
+    end
+    return card
+end
+net._hostCard = hostCard -- (tests)
+
+-- Host: what the fair-play checks found on a player's save (coop_integrity.lua), for his card.
+function net.setFlags(seat, flags)
+    local s = net.seats[seat]
+    if not s or seat == 1 then return end
+    s.flags = (type(flags) == "table" and #flags > 0) and flags or nil
+    lastLobbySent = 0
 end
 
 -- lobby view sent to clients: cards without the avatar images
@@ -366,7 +399,7 @@ local function lobbyView()
         local s = net.seats[i]
         if s then
             seats[i] = { name = s.name, steamId = s.steamId, show = s.show, face = s.face, ready = s.ready, ping = s.ping,
-                where = s.where }
+                where = s.where, verified = s.verified, flags = s.flags }
         else
             seats[i] = false
         end
@@ -417,7 +450,7 @@ local function hostReceive(peer, msg)
             peer:disconnect_later()
             return
         end
-        local card = cleanCard(msg.card) or myCard()
+        local card = hostCard(cleanCard(msg.card) or myCard(), peer, nil)
         if card.steamId and kickedIds[card.steamId] then
             send(peer, { t = "refuse", why = "The host removed you from this lobby" })
             peer:disconnect_later()
@@ -454,6 +487,7 @@ local function hostReceive(peer, msg)
     elseif msg.t == "card" then
         local card = cleanCard(msg.card)
         if card then
+            hostCard(card, peer, net.seats[seat])
             card.ready, card.avatar, card.where = net.seats[seat].ready, net.seats[seat].avatar, net.seats[seat].where
             net.seats[seat] = card
             lastLobbySent = 0
@@ -493,7 +527,9 @@ end
 -- ---------------------------------------------------------------- client side
 local function clientReceive(msg)
     if msg.t == "welcome" then
-        net.role, net.mySeat = "client", tonumber(msg.seat)
+        local seat = tonumber(msg.seat)
+        if not seat or seat ~= math.floor(seat) or seat < 2 or seat > net.MAX_SEATS then return end
+        net.role, net.mySeat = "client", seat
         net.status = "Connected"
         local mine, hostMods = modcheck.mine(), modcheck.clean(msg.mods)
         net.modDiffs = { [1] = (mine and hostMods) and modcheck.compare(hostMods, mine, "you") or nil }
@@ -513,7 +549,7 @@ local function clientReceive(msg)
             if not ok then print("[mnb_coop] welcome: " .. tostring(err)) end
         end
     elseif msg.t == "refuse" then
-        net.status = "Refused: " .. tostring(msg.why)
+        net.status = "Refused: " .. tostring(msg.why):gsub("%c", " "):sub(1, 200)
     elseif msg.t == "lobby" and type(msg.seats) == "table" then
         -- what the host is getting ready to start (the ready room), or nil
         net.stage = type(msg.stage) == "string" and (msg.stage:gsub("[%c]", " "):sub(1, 40)) or nil
@@ -553,7 +589,7 @@ local function clientReceive(msg)
         end
     elseif msg.t == "gone" then
         local seat = tonumber(msg.seat)
-        if seat then net.seats[seat], avatarImages[seat] = nil, nil end
+        if seat and net.seats[seat] ~= nil then net.seats[seat], avatarImages[seat] = nil, nil end
     elseif net.onHostMessage and net.role == "client" then
         local ok, err = pcall(net.onHostMessage, msg)
         if not ok then print("[mnb_coop] battle message: " .. tostring(err)) end
@@ -646,13 +682,13 @@ function net.parseAddress(text)
     return text, net.DEFAULT_PORT, code and code:upper()
 end
 
--- Host: throw a player out; they can't come back into this lobby.
-function net.kick(seat)
+-- Host: throw a player out; they can't come back into this lobby. `why`: what they are told.
+function net.kick(seat, why)
     if net.role ~= "host" or seat == 1 then return end
     local peer, s = seatPeer[seat], net.seats[seat]
     if not peer then return end
     if s and s.steamId then kickedIds[s.steamId] = true end
-    send(peer, { t = "refuse", why = "The host removed you from this lobby" })
+    send(peer, { t = "refuse", why = type(why) == "string" and why:sub(1, 200) or "The host removed you from this lobby" })
     pcall(host.flush, host)
     hostDisconnect(peer)
     guard[peer] = nil
@@ -999,7 +1035,8 @@ function serviceAll(h)
                     end
                 end
             elseif ev.peer == server then
-                local data = reassemble(ev.peer, ev.channel or 0, ev.data, codec.HOST_LIMITS.string)
+                -- (16 MB: a whole battle comes to about 100 KB packed; 64 MB were buffered before)
+                local data = reassemble(ev.peer, ev.channel or 0, ev.data, math.min(codec.HOST_LIMITS.string, 16 * 1024 * 1024))
                 if data then
                     local msg = codec.decode(data, codec.HOST_LIMITS) -- battle state is big
                     if type(msg) == "table" and type(msg.t) == "string" then clientReceive(msg) end

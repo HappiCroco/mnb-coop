@@ -136,6 +136,17 @@ function preMNB2Admin(...)
     return result
 end
 
+-- A teammate who comes into a campaign battle with his co-op save closed opens it first: JOIN THE
+-- FIGHT needs his roster (lobby.joinShown). That is everyone who joins straight into a battle, from
+-- the lobby or a Steam join, like a player back after a crash (owner, 2026-12-21: no prompt on rejoin).
+battle.beforeView = function(msg)
+    if net.role ~= "client" or campaign.active or campaign.classic.active then return end
+    local s = type(msg) == "table" and msg.s
+    if type(s) == "table" and s.gameType == 0 then
+        local ok, why = campaign.enter()
+        if not ok then print("[mnb_coop] joining the battle: your co-op save doesn't open (" .. tostring(why) .. ")") end
+    end
+end
 -- a client that stops watching lands back in the lobby
 battle.onStartView = modSettingsSync.battleStarts
 battle.onStopView = function(why)

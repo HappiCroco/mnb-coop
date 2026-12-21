@@ -892,7 +892,12 @@ end
 local function applyDebriefGlobals(list)
     for name, v in pairs(list) do
         local tv = type(v)
-        if isSyncedGlobal(name) and (tv == "number" or tv == "string" or tv == "boolean") then
+        if tv == "string" then v = v:sub(1, 400) end
+        if tv == "number" and v ~= v then v, tv = 0, "number" end
+        -- (only plain values over plain values: never over one of the game's functions or tables)
+        local cur = type(rawget(_G, name))
+        if isSyncedGlobal(name) and (tv == "number" or tv == "string" or tv == "boolean")
+            and (cur == "nil" or cur == "number" or cur == "string" or cur == "boolean") then
             if C.savedGlobals[name] == nil then C.savedGlobals[name] = { v = rawget(_G, name) } end
             _G[name] = v
         end
@@ -928,13 +933,44 @@ local function applyView(v)
 end
 
 -- ---------------------------------------------------------------- packing
+-- Compressed in pieces of Z_PIECE bytes, each on its own (security pass 2026-12-21): LÖVE unpacks
+-- zlib with no limit on what comes out, so one crafted message of a few MB could unpack into
+-- gigabytes on a teammate's PC (a "zip bomb"). Pieces let the teammate refuse any piece bigger than
+-- an honest one can be (zlib can't pack 64 KB into more than Z_PIECE_MAX), so one piece unpacks into
+-- at most about a thousand times that (some 70 MB, once), and stop once the whole message passes
+-- Z_TOTAL_MAX. (16 KB pieces packed the first full state a quarter bigger: 107 KB against 91.)
+local Z_PIECE, Z_PIECE_MAX, Z_TOTAL_MAX = 65536, 65536 + 1024, 24 * 1024 * 1024
+battle.Z_PIECE, battle.Z_TOTAL_MAX = Z_PIECE, Z_TOTAL_MAX
+
 local function pack(msg)
     local raw = codec.encode(msg)
     battle.stats.lastRaw = #raw
     if #raw < 400 then return raw end
-    local ok, z = pcall(love.data.compress, "string", "zlib", raw, 3)
-    if ok and type(z) == "string" and #z < #raw then return codec.encode({ t = "z", z = z }) end
+    local pieces, size = {}, 0
+    for i = 1, #raw, Z_PIECE do
+        local ok, z = pcall(love.data.compress, "string", "zlib", raw:sub(i, i + Z_PIECE - 1), 3)
+        if not ok or type(z) ~= "string" or #z > Z_PIECE_MAX then return raw end
+        pieces[#pieces + 1] = z
+        size = size + #z
+    end
+    if size < #raw then return codec.encode({ t = "z", z = pieces }) end
     return raw
+end
+
+-- Teammate: the pieces of a "z" message back into one string, or nil if they can't be honest ones.
+function battle.unpackZ(z)
+    if type(z) ~= "table" or #z == 0 or #z > Z_TOTAL_MAX / Z_PIECE then return nil end
+    local out, total = {}, 0
+    for k = 1, #z do
+        local piece = z[k]
+        if type(piece) ~= "string" or #piece > Z_PIECE_MAX then return nil end
+        local ok, raw = pcall(love.data.decompress, "string", "zlib", piece)
+        if not ok or type(raw) ~= "string" or #raw > Z_PIECE then return nil end
+        total = total + #raw
+        if total > Z_TOTAL_MAX then return nil end
+        out[k] = raw
+    end
+    return table.concat(out)
 end
 
 -- ---------------------------------------------------------------- host side
@@ -1272,8 +1308,9 @@ local function applyFx(f)
         ambientLight = 100
     end
     if af and af > 0 then ambientLightFlash = math.max(tonumber(ambientLightFlash) or 0, math.min(255, af)) end
-    if tonumber(f.mt) then
-        majorTimer = tonumber(f.mt)
+    local mt = tonumber(f.mt)
+    if mt and mt == mt then
+        majorTimer = math.max(-1000, math.min(1000, mt)) -- (finite: an endless banner otherwise)
         if type(f.me) == "string" then majorEvent = f.me:sub(1, 80) end
     end
 end
@@ -1577,6 +1614,9 @@ local function applySnap(msg)
 end
 
 local function startView(msg)
+    -- (first full state of a battle, while this machine's own `player` is still in place and its
+    -- saves still go through: mnb_coop_main opens the co-op save here if it isn't open)
+    if not C and battle.beforeView then pcall(battle.beforeView, msg) end
     if not C then
         C = { real = player, inst = {}, savedGlobals = {} }
         pcall(love.audio.stop)
@@ -1600,7 +1640,7 @@ local function startView(msg)
     C.pclock, C.lastPlayed, C.playedAt, C.behind = nil, nil, nil, nil
     C.minA, C.minB, C.winAt = nil, nil, nil
     C.viewStartAt = love.timer.getTime() -- the "WATCHING" banner fades from here (option watchBanner)
-    C.hostName = type(msg.host) == "string" and msg.host or "Host"
+    C.hostName = type(msg.host) == "string" and msg.host:gsub("%c", " "):sub(1, 32) or "Host"
     applySnap(msg)
     local again = C.resync -- (a resync this window asked for: it keeps its own camera)
     C.resync, C.ckMisses = nil, 0
@@ -1658,9 +1698,8 @@ end
 -- Messages from the host (net.onHostMessage).
 function battle.onHostMessage(msg)
     if msg.t == "z" then
-        if type(msg.z) ~= "string" then return end
-        local ok, raw = pcall(love.data.decompress, "string", "zlib", msg.z)
-        if not ok or type(raw) ~= "string" then return end
+        local raw = battle.unpackZ(msg.z)
+        if not raw then return end
         msg = codec.decode(raw, codec.HOST_LIMITS)
         if type(msg) ~= "table" then return end
     end

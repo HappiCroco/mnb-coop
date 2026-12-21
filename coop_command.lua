@@ -118,6 +118,15 @@ function command.clean(t)
     return out
 end
 
+-- A tree from another machine with the points it says it earned: its ranks, or none at all if
+-- they spend more than those points (and the cap) allow (security pass 2026-12-21).
+function command.claimed(t, earned)
+    local ranks = command.clean(t)
+    local can = math.min(command.CAP, math.max(0, math.floor(tonumber(earned) or 0)))
+    if command.spent(ranks) > can then return {} end
+    return ranks
+end
+
 function command.state(p)
     if type(p) ~= "table" then return { earned = 0, bank = 0, ranks = {} } end
     local c = p.coopCommand
@@ -191,7 +200,7 @@ function command.credit(p, xp)
     c.bank = c.bank + math.min(xp, 100000)
     local gained = math.floor(c.bank / command.XP_PER_POINT)
     c.bank = c.bank - gained * command.XP_PER_POINT
-    c.earned = c.earned + gained
+    c.earned = math.min(100000, c.earned + gained) -- (a ceiling: the host sends the XP)
     if gained > 0 then c.last = gained end
     return gained
 end
