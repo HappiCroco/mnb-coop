@@ -42,6 +42,7 @@ end
 local plainFront = alliedFrontLine
 local M = require("includes/mods/mnb_coop/mnb_coop_main")
 local net, campaign, lobby, ops, squad = M.net, M.campaign, M.lobby, M.ops, M.squad
+campaign.command.ENABLED = true -- (switched off in the release for now; tested on the real game anyway)
 M.steam.init = function() end
 love.load()
 for _ = 1, 20 do love.update(1 / 60) end
@@ -83,7 +84,8 @@ local function roster(tag)
         s.perks, s.coopUid, s.name = { 3 }, tag .. k, "Ann " .. tag .. k
         list[k] = { pos = campaign.PRIORITY[k], soldier = s }
     end
-    campaign.onClientMessage(2, { t = "roster", soldiers = list })
+    -- (her command tree: Steady Nerves 2, coop_command.lua)
+    campaign.onClientMessage(2, { t = "roster", soldiers = list, command = { radio = 2, steady = 2 } })
 end
 
 local function T() return player.deployedTroops end
@@ -194,6 +196,18 @@ for i, s in ipairs(ops.SECTORS) do
             end
             local all = counted()
             check(all == 8 and campaign._perPlayerCreep(counted) == 4 and counted() == 8, "the creep: each player's four, not all eight")
+            -- the command tree on the real game: Ann's Steady Nerves is a buff the game adds up once a
+            -- second (buffUpdate, urb_engine.lua:28142); the host's soldiers earn him points with real XP
+            buffUpdate() -- (the game's once-a-second pass, urb_engine.lua:6453)
+            local annPin, hostPin, annBuff = mine(2)[1].pinResist or 0, 0, 0
+            for _, b in ipairs(mine(1)[1].buff or {}) do if b.coopCommand then hostPin = 1 end end
+            for _, b in ipairs(mine(2)[1].buff or {}) do if b.coopCommand then annBuff = annBuff + 1 end end
+            check(annPin >= 20 and annBuff == 1 and hostPin == 0,
+                ("Ann's Steady Nerves on her men (pin resist %s, %d buff), nothing on the host's"):format(annPin, annBuff))
+            -- (EASY pays half: 150 XP given is 75 earned)
+            player.coopCommand = { earned = 0, bank = 0, ranks = {} }
+            giveXp(mine(1)[1], 150)
+            giveXp(mine(2)[1], 150)
         end
         frames(120)
         win()
@@ -204,6 +218,14 @@ for i, s in ipairs(ops.SECTORS) do
         end
         check(#sentOf("front") == 1 and sentOf("front")[1].sector == i, s.name .. ": the win counts on Ann's map too, once (" .. #sentOf("front") .. ")")
         check(#sentOf("results") == 1 and #sentOf("results")[1].soldiers == 4, s.name .. ": Ann's soldiers are sent at once")
+        if i == 1 then
+            local res = sentOf("results")[1]
+            local clean = true
+            for _, e in ipairs(res.soldiers) do
+                for _, b in ipairs(e.soldier.buff or {}) do if b.coopCommand then clean = false end end
+            end
+            check((tonumber(res.earned) or 0) >= 30 and clean, ("Ann's results: her soldiers' XP for her points (%s), without the tree's buff"):format(tostring(res.earned)))
+        end
         menu_backButton()
         if menuPage ~= lobby.getHubPage() then
             check(i == #ops.SECTORS and menuPage == 14, "only the last sector ends the war (page " .. tostring(menuPage) .. ")")
@@ -212,6 +234,10 @@ for i, s in ipairs(ops.SECTORS) do
         mnbCoop.registerMenuButtons()
         check(menuPage == lobby.getHubPage(), s.name .. ": Back lands on the map (page " .. tostring(menuPage) .. ")")
         check(player.coopMission == nil and #T() >= 6, s.name .. ": settled")
+        if i == 1 then
+            local c = player.coopCommand
+            check(c and c.earned >= 1, ("the host's own soldiers' XP: command points (%s earned, %.1f in the bank)"):format(tostring(c and c.earned), c and c.bank or -1))
+        end
         for d = 1, 4 do
             -- (encircled since this win: a set with a condition that brings friendlies overland is rolled again)
             local overland = false

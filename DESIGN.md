@@ -744,11 +744,12 @@ code in gametest; not tried in game yet.
   (`watchCasualties` takes the game's headstone off again; a replacement the game sends into a grunt's slot is a grunt).
   They pull out when a teammate comes in and two fresh ones come back when one player is left (`gruntsAway`), near the
   front from the top or the bottom edge, never at the far left (topic 10). On D-Day the game's perk for slots 1-6 is taken off them.
-  Since 1.8.2 (owner) a grunt is as good as the middle man of the player's soldiers in the squad: their **median skill**
-  (in the campaign `skill` is the whole of a soldier's aim and never grows for a player's soldier; levels only bring
-  perks between missions) and their **median XP** with the level it gives (set, not `giveXp`: no promotion sound, no
-  perk points for a man gone after the mission). Still no perks and no veterancy saves. Grunts are left out of the
-  game's creep (German aim from the squad's XP), so their XP doesn't make the Germans better.
+  Since 1.8.2 (owner) a grunt aims as well as the middle man of the player's soldiers in the squad: their **median
+  skill** (in the campaign `skill` is the whole of a soldier's aim and never grows for a player's soldier). His XP stays
+  0: 1.8.2 also gave him the median XP and its level, which the owner caught as worse than useless (1.8.3): a level set
+  by hand brings no promotion, and a soldier's speciality and skills (the calls among them) come from promotions, while
+  a hit pays XP divided by level. From 0 a grunt levels up in the battle like any rookie (in the owner's HARD Omaha
+  both grunts became a gunner and a sniper that way). No veterancy saves. Grunts are left out of the game's creep.
 - **Germans follow players.** `campaign.menShare` = a quarter of the field's (30 or 45 plus the conditions' and the
   difficulty's, rounded): 8 on a plain NORMAL field. A new field gets it once per player past the first (the
   `resetEnemies` wrapper adds it to `bcModAxisTroopBonus` for that call only). After that `updateFight` compares the players
@@ -819,6 +820,47 @@ Difficulty points for every mission won (EASY 1 ... MASTER 5; tiers at 34, 68, 1
 Assault +5% XP, Breakthrough +10%, Iron Line +15%), Pocket Survivor (your Hold won: one more veterancy save per co-op battle),
 Relief Column (a teammate's Hold won: assist XP x1.5), Ten Days Ahead (+5% XP), Pathfinder (5 teammates pulled forward,
 honour). Bonuses for that player's own soldiers (`campaign.ribsOf`, the XP in `xpFactor`).
+
+## The command tree (built 2026-12-20, switched off in 1.8.3, not yet tried in game)
+**Off for now** (owner, 2026-12-20: "disable command screen for now"; they find it too exotic and may redo it in a
+Payday 2 style, with doctrines and effects that shape the battle beyond the player's own soldiers).
+`command.ENABLED = false`: no COMMAND tab, `command.ranks` reads every tree as empty and `command.credit` banks nothing,
+so none of it reaches a battle; ranks already on a save are left alone. The tests switch it on and still check its rules.
+The owner: the career gives benefits once requirements are met, but the co-op campaign gives the player himself nothing;
+"a tech tree on the side, which gives a number of points... so the player is able to get some benefits, like an extra
+grunt". Ribbons stay as they are. `coop_command.lua` holds the tree, its rules and its screen (the COMMAND tab, page
+"command"); the campaign applies it.
+
+- **Points** come from the XP the player's own soldiers earn in co-op campaign battles: one per 50 XP
+  (`XP_PER_POINT`, a guess: XP per mission was never measured; about a point a mission). Counted per seat as the game gives it
+  (`campaign.tallyEarned` in the giveXp wrapper, after the difficulty and front rates, assist XP included; a level 11
+  soldier's too; the home share and grunts not). The host's own are paid in `settleMission`, a teammate's ride on his
+  `results` (`earned`) and are paid on his own save. Kills were the other option: I chose XP because a veteran takes
+  most kills, a medic or comms player gets none, and long flank fights would become a farm; XP already carries the
+  difficulty, the assist share and the position rates, and the forward-only campaign can't be farmed.
+- **Sixteen nodes, four branches of four rows; every rank costs one point** (owner, after the first draft of nine
+  nodes at 2-5 points: "more options, make the points more worth"). A row opens with `GATE` = 2 points per row above
+  it in its branch (row 2 needs 2, row 3 needs 4, the one-rank capstone 6), so a branch is a path with choices on the
+  way, not a chain. COMMAND: Extra Grunt (+1/+2 grunts alone), Picked Men (grunts +4/+8/+12 aim over the median),
+  Hardened Grunts (grunts get 1/2 veterancy saves), Old Hands (capstone: +1 veterancy save each battle). LOGISTICS:
+  Field Hospital (wounded heal 25/50 after a mission), Home Drill (home men 3/4 / all of the field's average instead of
+  half), Better Recruits (replacements +5/+10 aim), Field Training (capstone: +15% XP, in `xpFactor`). FIREPOWER:
+  Marksmanship (skillBonus +4/8/12 %: the game multiplies a shot's chance by it, urb_engine.lua:9923), Quick Reactions
+  (reactionBonus 10/20 %), Sharp Eyes (detectBonus 10/20 %), Heavy Hitters (capstone: damageBonus +10 %). SUPPORT: Radio
+  Drill (comms +10/+20 on calls, a qm.toml patch after `local chances = soldier.xp`), Steady Nerves (pin resist
+  +10/+20), Combat Medics (medics' healBonus +50/+100), Flak Vests (capstone: damageResist 10 %). The whole tree is 30
+  points; **at most 18 in use** (`CAP`), so a player picks a build (two capstones and change). Respec is free and
+  takes two clicks, never during a mission (`campaign.commandLocked`).
+- **Each player's tree touches only his own soldiers and grunts** (`campaign.commandOf(seat)`, like `ribsOf`): a
+  teammate's ranks come with his roster (`command`), the game host's with his sheet. A full tree joining a newbie's
+  battle changes nothing for the newbie.
+- In-battle nodes are put on at the battle's start (`campaign.commandStart`, after Pocket Survivor) and in `bringIn`
+  for late arrivals. The FIREPOWER/SUPPORT stats are one permanent buff marked `coopCommand` (the game rebuilds those
+  fields from buffs once a second, urb_engine.lua:28142; `command.buffFor`), the radio bonus is `coopRadio`;
+  `untag`/`plainSoldier` take both off. Grunt nodes work when a grunt is made (`gruntLike`).
+- Saved as `p.coopCommand = { earned, bank, ranks }`, a career key: a new war keeps it, a new career starts again.
+- FIREPOWER is raw stats, kept small (percent of the soldier's own aim, not points of it) so the HARD/BRUTAL work of
+  1.8.2 isn't undone. Not yet: tuning the rate after real sessions.
 
 ## Teammate communication: pings, callout wheels, chat (1.8.0, 2026-12-20)
 The owner's ask: "middle mouse for pinging... once for attention and twice for danger", wheels of specific messages on

@@ -25,7 +25,7 @@ local LEVELS = { 8, 5, 3, 2, 6, 1 }
 
 function love.load()
     love.filesystem.remove("saveMNBclassic.lua")
-    for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_map", "coop_ui", "coop_campaign", "coop_lobby" }) do
+    for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_map", "coop_ui", "coop_command", "coop_campaign", "coop_lobby" }) do
         package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
     end
     package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
@@ -33,6 +33,11 @@ function love.load()
         _G[name] = love.graphics.newFont(data("fonts/impact.ttf"), size)
     end
     for _, n in ipairs({ "squadIcon1", "profileIcon1", "campaingIcon1", "classicIcon1", "optionsIcon1" }) do _G[n] = image("ui/" .. n .. ".png") end
+    -- the command tree's icons (coop_command.lua)
+    for name, file in pairs({ heroism = "heroism", supplyIcon = "supplyIcon", rangerTraining = "rangerTraining", sargeIcon = "sargeIcon",
+        radioProceeduresIcon = "radioProceedures", holdFast = "holdFast", offensivePostureIcon = "offensivePostureIcon",
+        defensivePostureIcon = "defensivePostureIcon", sitRepIcon = "sitRepIcon", fiftyIcon = "fifty", radarIcon = "radarIcon",
+        barricadeIcon = "barricadeIcon" }) do _G[name] = image("ui/" .. file .. ".png") end
     for z = 1, 19 do if z ~= 17 then _G["briefing_" .. z] = image("ui/briefing_" .. z .. ".png") end end
     for z = 1, 74 do _G["cond" .. z] = image("ui/cond" .. z .. ".png") end
     for _, s in ipairs({ "medic", "gunner", "rifle", "", "sniper", "scout" }) do _G["spec_" .. s] = image("sprites/spec_" .. s .. ".png") end
@@ -221,6 +226,27 @@ function love.load()
     coopCampaignButton()
     shot("front_underway")
     p.coopMission, p.ui_gameStarted = nil, 0
+
+    -- the command tree (1.9.0): a new career with its first points (the mouse on Extra Grunt), a
+    -- build half way (the mouse on Hardened Grunts, a row not open yet), a build at the cap of 18
+    -- (the mouse on Combat Medics), RESPEC asked once
+    lobby.getCommandPage()
+    coopCommandButton()
+    p.coopCommand = { earned = 3, bank = 31, ranks = {} }
+    mouse = { 200, 300 }
+    shot("command_new")
+    p.coopCommand = { earned = 9, bank = 12, ranks = { grunt = 2, picked = 1, hospital = 1, marks = 2 } }
+    mouse = { 200, 490 }
+    shot("command_build")
+    p.coopCommand = { earned = 25, bank = 44, ranks = { grunt = 2, picked = 3, hardened = 1, oldHands = 1,
+        marks = 3, reflex = 2, eyes = 1, hitters = 1, radio = 2, steady = 2 } }
+    mouse = { 1000, 490 }
+    shot("command_full")
+    mouse = { 1140, 175 }
+    coopCmdRespecButton()
+    shot("command_respec")
+    campaign.command.respecArmed = nil
+    mouse = { -10, -10 }
 
     -- our header over one of the game's screens
     coopSquadButton()

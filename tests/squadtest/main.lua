@@ -1,7 +1,7 @@
 -- Own rosters: a whole co-op mission with three players, headless.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ribbons", "coop_campaign" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ribbons", "coop_ui", "coop_command", "coop_campaign" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
@@ -220,24 +220,15 @@ do
   check(player.coopSquadTarget == 6 and T()[5].coopGrunt == 1 and T()[6].coopGrunt == 1 and T()[5].coopPos == nil and T()[5].coopSeat == 1,
     "alone: four of the roster and two grunts")
   check(T()[5].health == 100 and #T()[5].perks == 0 and T()[5].maxSave == 0, "a grunt: 100 health, no perks, no veterancy saves")
-  local function median(list)
-    local xs = {}
-    for _, t in ipairs(list) do xs[#xs + 1] = t.xp or 0 end
-    table.sort(xs)
-    local m = math.floor((#xs + 1) / 2)
-    return #xs % 2 == 1 and xs[m] or (xs[m] + xs[m + 1]) / 2
-  end
-  local four = median({ T()[1], T()[2], T()[3], T()[4] })
-  check(T()[5].xp == four and T()[6].xp == four and (four == 0 or T()[5].level == math.min(11, math.floor(four / 10) + 1)),
-    ("a grunt comes with the squad's median XP (%s, level %s)"):format(tostring(T()[5].xp), tostring(T()[5].level)))
   -- (this test's soldiers are made without a skill: give the four one and make a grunt for them)
-  for k = 1, 4 do T()[k].skill = 20 + k * 10 end
+  for k = 1, 4 do T()[k].skill = 20 + k * 10 T()[k].xp = 60 T()[k].level = 7 end
   local made = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { T()[1], T()[2], T()[3], T()[4] })
-  check(made.skill == 45, ("a grunt aims as well as the squad's middle man (skill %s, wanted 45)"):format(tostring(made.skill)))
-  local g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { { xp = 5, skill = 30 }, { xp = 100, skill = 60 }, { xp = 30, skill = 35 }, { xp = 40, skill = 99, coopGrunt = 1 } })
-  check(g.xp == 30 and g.level == 4 and g.skill == 35, "the median: 5, 30, 100 gives 30 XP (level 4), skill 35; another grunt doesn't count")
-  g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { { xp = 10, skill = 30 }, { xp = 200, skill = 40 }, { xp = 20, skill = 31 }, { xp = 300, skill = 50 } })
-  check(g.xp == 110 and g.level == 11 and g.skill == 36, "an even count: the two middle ones' average (skill 35.5 rounds to 36), the level capped at 11")
+  check(made.skill == 45 and made.xp == 0 and made.level == 1,
+    ("a grunt aims as well as the squad's middle man (skill %s, wanted 45) and levels up from 0 (xp %s)"):format(tostring(made.skill), tostring(made.xp)))
+  local g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { { skill = 30 }, { skill = 60 }, { skill = 35 }, { skill = 99, coopGrunt = 1 } })
+  check(g.skill == 35, "the median: 30, 35, 60 gives 35; another grunt doesn't count")
+  g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, { { skill = 30 }, { skill = 40 }, { skill = 31 }, { skill = 50 } })
+  check(g.skill == 36, "an even count: the two middle ones' average (35.5 rounds to 36)")
   g = campaign._gruntLike({ xp = 0, level = 1, skill = 20 }, {})
   check(g.xp == 0 and g.level == 1 and g.skill == 20, "nobody to match: the grunt as the game made him")
   check(player.coopHome[4] and player.coopHome[6] and player.coopMission.menFor == 1, "cards 4 and 6 at home; the Germans sized for one")
@@ -272,6 +263,68 @@ do
   local grunts = 0
   for _, t in ipairs(T()) do if t.coopGrunt == 1 then grunts = grunts + 1 end end
   check(grunts == 0 and T()[5].coopUid == hostUid[5] and T()[6].coopUid == hostUid[6], "after the mission: no grunts, the roster as it was")
+
+  -- ---- the command tree (coop_command.lua): the host's own, alone, then a teammate's
+  do
+    local seats, wasOn = net.seats, campaign.command.ENABLED
+    campaign.command.ENABLED = true -- (switched off in the release for now; its rules are still tested)
+    net.seats = { { name = "Host", steamId = "111" } }
+    for i = 1, 6 do T()[i].skill = 30 + i * 5 end -- (cards 1, 3, 5, 2 go: 35, 45, 55, 40)
+    player.coopCommand = { earned = 20, ranks = { grunt = 2, picked = 3, hardened = 2, oldHands = 1, hospital = 2 } }
+    campaign.arrangeSquad()
+    player.gameState = 0
+    local g = {}
+    for i = 1, player.coopSquadTarget do if T()[i].coopGrunt == 1 then g[#g + 1] = T()[i] end end
+    check(#g == 4 and player.coopSquadTarget == 8, "Extra Grunt 2: alone, four grunts (" .. #g .. ")")
+    check(g[1].skill == 43 + 12 and g[4].skill == 55, "Picked Men 3: the middle man's 43, +12 (" .. tostring(g[1].skill) .. ")")
+    check(g[1].save == 2 and g[1].maxSave == 2, "Hardened Grunts 2: two veterancy saves each")
+    campaign.commandStart()
+    check(T()[1].save == 1 and T()[4].save == 1 and g[1].save == 2, "Old Hands: one more veterancy save for his soldiers, not for grunts")
+    campaign.tallyEarned(T()[1], 70)
+    campaign.tallyEarned(g[1], 300) -- (nobody's)
+    T()[2].health = 40
+    local hurt = T()[2].coopUid
+    player.gameState = 1
+    campaign.settleMission()
+    local c = player.coopCommand
+    check(c.earned == 21 and math.abs(c.bank - 20) < 1e-6, ("70 XP earned: one point, 20 in the bank (%s, %s)"):format(tostring(c.earned), tostring(c.bank)))
+    local healed
+    for pos = 1, 6 do local s = campaign.cardSoldier(player, pos) if s.coopUid == hurt then healed = s.health end end
+    check(healed == 90, "Field Hospital 2: the wounded man came home and healed 50 (" .. tostring(healed) .. ")")
+
+    -- a teammate's tree comes with his roster and works on his soldiers; his points go with his results
+    net.seats = { { name = "Host", steamId = "111" }, { name = "Ann", steamId = "222" } }
+    local r = annRoster()
+    r.command = { radio = 2, steady = 9, bogus = 1, medics = 1, vests = 1 }
+    campaign.onClientMessage(2, r)
+    local fr = campaign.friendRosters[2].command
+    check(fr.radio == 2 and fr.steady == 2 and fr.medics == 1 and fr.bogus == nil and fr.vests == nil,
+        "his tree, cleaned (Flak Vests needs 6 above it: he has 5)")
+    player.coopCommand = nil
+    campaign.arrangeSquad()
+    player.gameState = 0
+    campaign.commandStart()
+    local ann, mine
+    for i = 1, player.coopSquadTarget do
+      if T()[i].coopSeat == 2 and not ann then ann = T()[i] elseif T()[i].coopSeat == 1 and not mine then mine = T()[i] end
+    end
+    local function ourBuff(t) for _, b in ipairs(type(t.buff) == "table" and t.buff or {}) do if b.coopCommand then return b end end end
+    check(ourBuff(ann) and ourBuff(ann).pinResist == 20 and not ourBuff(mine), "Steady Nerves on his soldiers, nothing on mine")
+    campaign.tallyEarned(ann, 70)
+    all = {}
+    player.gameState = 1
+    campaign.sendResults()
+    local res
+    for _, s in ipairs(all) do if s.msg.t == "results" then res = s.msg end end
+    check(res and res.earned == 70, "his results carry the XP his soldiers earned (" .. tostring(res and res.earned) .. ")")
+    local stripped = true
+    for _, e in ipairs(res and res.soldiers or {}) do if ourBuff(e.soldier) or e.soldier.coopRadio then stripped = false end end
+    check(stripped, "and his soldiers go home without the tree's buff")
+    campaign.settleMission()
+    net.seats = seats
+    net.seats[2] = nil
+    campaign.command.ENABLED = wasOn
+  end
 
   -- ---- a player pulls back alone: home with what he earned, no day lost, and he watches the rest
   local clock, at = love.timer.getTime, 1000

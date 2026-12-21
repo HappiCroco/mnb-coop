@@ -217,6 +217,8 @@ function lobby.getPage() return page("page", "lobby", 140) end
 -- main menu comes here or to the lobby instead (lobby.backPage).
 function lobby.getHubPage() return page("hubPage", "hub", 141) end
 function lobby.getRoomPage() return page("roomPage", "room", 142) end
+-- the command tree (coop_command.lua), on the co-op profile
+function lobby.getCommandPage() return page("commandPage", "command", 143) end
 
 -- the game's own screens our header lies over while co-op is open: Career, Squad, the
 -- ability cards, the Classic modes
@@ -228,6 +230,7 @@ local function screen()
     if menuPage == lobby.page then return "lobby" end
     if menuPage == lobby.roomPage then return "room" end
     if campaign.active and menuPage == lobby.hubPage then return "campaign" end
+    if campaign.active and menuPage == lobby.commandPage then return "command" end
     if GAME_PAGES[menuPage] and (campaign.active or campaign.classic.active) then return "game" end
 end
 
@@ -661,14 +664,17 @@ end
 -- ---------------------------------------------------------------- tabs
 -- { id, label, tooltip } in order. The tab of the screen that shows is lit.
 local function tabs()
-    return {
+    local out = {
         { "lobby", "LOBBY", "Who is here, and the two modes" },
         { "campaign", "CAMPAIGN", "The map of the front: pick the next mission" },
         { "classic", "CLASSIC", canStart() and "Co-op Classic: pick a mode" or "The host starts Classic", not canStart() },
         { "squad", "SQUAD", "Your six soldiers: gear, perks, names" },
+        { "command", "COMMAND", "Your own tree: points from your soldiers' XP" },
         { "career", "CAREER", "Your co-op career: ranks, ribbons and records,\ncampaign and Classic together" },
         { "options", "OPTIONS", "Co-op settings" },
     }
+    if not campaign.command.ENABLED then table.remove(out, 5) end -- (switched off for now: coop_command.lua)
+    return out
 end
 
 local function tabRects()
@@ -691,6 +697,7 @@ function coopTab_campaignButton() if screen() ~= "campaign" then coopCampaignBut
 function coopTab_classicButton() if menuPage ~= 13 then coopClassicButton() end end
 function coopTab_careerButton() coopCareerButton() end
 function coopTab_squadButton() coopSquadButton() end
+function coopTab_commandButton() if screen() ~= "command" then coopCommandButton() end end
 function coopTab_optionsButton() coopOptionsButton() end
 
 -- ---------------------------------------------------------------- the party's cards
@@ -929,6 +936,12 @@ local function registerLobby()
     addButton(40, 684, 80, 30, "coopBack", "Back to the main menu")
 end
 
+-- the command tree's screen (coop_command.lua): its nodes, RESPEC and Back
+local function registerCommand()
+    addButton(40, 684, 80, 30, "coopCommandBack", "Back")
+    campaign.command.register(addButton, campaign.commandProfile(), campaign.commandLocked())
+end
+
 function lobby.registerButtons()
     if menuPage == 1 then
         -- "Multiplayer" goes right of whatever is on the bottom bar (Quit, the mod menu, ...)
@@ -952,7 +965,8 @@ function lobby.registerButtons()
     end
     if at == "lobby" then registerLobby()
     elseif at == "campaign" then registerMap()
-    elseif at == "room" then registerRoom() end
+    elseif at == "room" then registerRoom()
+    elseif at == "command" then registerCommand() end
 end
 
 -- ---------------------------------------------------------------- click handlers
@@ -1088,6 +1102,47 @@ local function openOnCoop(open)
 end
 function coopCareerButton() openOnCoop(menu_careerButton) end
 function coopSquadButton() openOnCoop(menu_squadButton) end
+
+-- ---------------------------------------------------------------- the command tree (1.9.0)
+-- coop_command.lua: this player's own tree, on his co-op save. Back returns where it was opened from.
+local command = campaign.command
+
+function coopCommandButton()
+    openOnCoop(function()
+        command.respecArmed = nil
+        menuPage = lobby.getCommandPage()
+    end)
+end
+
+function coopCommandBackButton()
+    click()
+    command.respecArmed = nil
+    mouseOverText = ""
+    menuPage = lobby.backPage()
+end
+
+for _, n in ipairs(command.NODES) do
+    _G["coopCmd_" .. n.id .. "Button"] = function()
+        local ok, why = campaign.commandBuy(n.id)
+        if ok then click() else flash(tostring(why)) end
+        command.respecArmed = nil
+        mouseOverText = ""
+    end
+end
+
+function coopCmdRespecButton()
+    if campaign.commandLocked() then return flash("Not while a mission is under way") end
+    if not command.respecArmed then
+        click()
+        command.respecArmed = true
+        return
+    end
+    command.respecArmed = nil
+    if campaign.commandRespec() then
+        click()
+        flash("Every point is back: spend them again")
+    end
+end
 
 -- Co-op Classic (coop_defense.lua): the game's Classic, with the defense layout
 function coopClassicButton()
@@ -1289,7 +1344,8 @@ local function drawChips()
 end
 
 -- ---------------------------------------------------------------- drawing: header and footer
-local TITLE = { lobby = "LOBBY", campaign = "THE FRONT", room = "READY ROOM", career = "CAREER", squad = "YOUR SQUAD", classic = "CLASSIC" }
+local TITLE = { lobby = "LOBBY", campaign = "THE FRONT", room = "READY ROOM", career = "CAREER", squad = "YOUR SQUAD", classic = "CLASSIC",
+    command = "COMMAND" }
 
 local function drawHeader(id, height)
     ui.color(ui.HEADER)
@@ -1325,6 +1381,12 @@ local function drawFooter(back, backW, right)
     love.graphics.rectangle("fill", 40, 676, 1200, 1)
     ui.line(back, 40, 683, 300, "left", "big", ui.hovered(40, 684, backW, 30) and ui.HOT or ui.TEXT)
     if right then ui.line(right, 440, 690, 800, "right", "small", ui.SOFT) end
+end
+
+-- the command tree's screen (coop_command.lua draws the tree)
+local function drawCommand()
+    campaign.command.draw(campaign.commandProfile(), campaign.commandLocked())
+    drawFooter("Back", 80)
 end
 
 -- ---------------------------------------------------------------- drawing: the lobby
@@ -1885,7 +1947,7 @@ local function drawRoom()
 end
 
 -- ---------------------------------------------------------------- drawing: all of it
-local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom }
+local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom, command = drawCommand }
 
 function lobby.draw()
     if menuPage == 1 and lobby.bottomX then

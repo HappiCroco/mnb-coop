@@ -35,6 +35,8 @@
 local campaign = {}
 local store = require("includes/mods/mnb_coop/coop_store")
 local ops = require("includes/mods/mnb_coop/coop_operations") -- sectors and difficulties
+local command = require("includes/mods/mnb_coop/coop_command") -- the player's own tree (1.9.0)
+campaign.command = command
 -- the co-op ribbons (a test that loads only some files goes without them)
 local okRibbons, ribbons = pcall(require, "includes/mods/mnb_coop/coop_ribbons")
 if not okRibbons then ribbons = nil end
@@ -595,18 +597,21 @@ local function median(list, key)
     return #xs % 2 == 1 and xs[mid] or (xs[mid] + xs[mid + 1]) / 2
 end
 
--- 1.8.2 (owner): a grunt is as good as the middle man of the squad he joins. His aim: the median
--- skill (in the campaign skill is the whole of a soldier's aim, urb_engine.lua:9871, and never
--- grows for a player's soldier). His XP: the median, with the level the game gives for it
--- (giveXp, urb_engine.lua:14694: a level each 10 XP, 11 at most); set, not given: no promotion
--- sound or perk points for a man who is gone after the mission. Still no perks, no veterancy saves.
-local function gruntLike(s, mates)
-    local skill, xp = median(mates, "skill"), median(mates, "xp")
+-- 1.8.2 (owner): a grunt aims as well as the middle man of the squad he joins: the median skill
+-- (in the campaign skill is the whole of a soldier's aim, urb_engine.lua:9871, and never grows for
+-- a player's soldier). His XP stays the game's: 1.8.2 gave him the squad's median XP and level too,
+-- but a level set by hand brings no promotion, so he never picked a speciality or a skill (calls
+-- included), and a hit pays XP divided by level, so he never got there either. From 0 he levels up
+-- in the battle like any rookie (owner, 1.8.3). Still no perks to start with, no veterancy saves.
+-- (`tree`: the ranks of the player he comes with, coop_command.lua: Picked Men's aim on top,
+-- Hardened Grunts' veterancy saves)
+local function gruntLike(s, mates, tree)
+    local skill = median(mates, "skill")
     if skill and skill > 0 then s.skill = math.floor(skill + 0.5) end
-    if xp and xp > 0 then
-        s.xp = xp
-        s.level = math.min(11, math.floor(xp / 10) + 1)
-    end
+    local extra = command.gruntAim(tree)
+    if extra > 0 and type(s.skill) == "number" then s.skill = s.skill + extra end
+    local saves = command.gruntSaves(tree)
+    if saves > 0 then s.maxSave, s.save = saves, saves end
     return s
 end
 campaign._gruntLike = gruntLike
@@ -650,10 +655,30 @@ function campaign.replaceFallen(p)
         if type(s) == "table" and not isAlive(s) then
             lost[#lost + 1] = tostring(s.name or "?")
             bury(p, s)
-            p.deployedTroops[i] = asPlayer(p, newSoldier)
+            p.deployedTroops[i] = campaign.recruitFor(p, asPlayer(p, newSoldier))
         end
     end
     return lost
+end
+
+-- A recruit taking a fallen man's place on the roster of profile p: Better Recruits (the
+-- command tree, coop_command.lua) has him aim better.
+function campaign.recruitFor(p, s)
+    local extra = command.recruitAim(command.ranks(p))
+    if type(s) == "table" and extra > 0 and type(s.skill) == "number" then s.skill = s.skill + extra end
+    return s
+end
+
+-- After a mission, on profile p's roster: Field Hospital heals the wounded who came home.
+function campaign.fieldHospital(p, tree)
+    local heal = command.heal(tree or command.ranks(p))
+    if heal <= 0 then return end
+    for pos = 1, 6 do
+        local s = campaign.cardSoldier(p, pos)
+        if type(s) == "table" and isAlive(s) and tonumber(s.maxHealth) then
+            s.health = math.min(s.maxHealth, (tonumber(s.health) or s.maxHealth) + heal)
+        end
+    end
 end
 
 -- fields only a mission uses; a soldier going home or abroad loses them
@@ -667,6 +692,7 @@ end
 local function untag(s)
     downFromDrop(s)
     for _, k in ipairs(BATTLE_TAGS) do s[k] = nil end
+    command.strip(s) -- (the command tree's buff and radio bonus are for one battle)
     s.coopSquad = 1
     return s
 end
@@ -819,6 +845,15 @@ local function ownsTheWar(seat)
     return isOwnersSeat(seat) or (campaign.guest ~= nil and seat ~= nil and campaign.personIn(seat) == campaign.guest.id)
 end
 
+-- The command tree of the player in `seat` (coop_command.lua; it only touches his own soldiers):
+-- the war's own player's is on the profile, a teammate's comes with his roster. {} for nobody.
+function campaign.commandOf(seat)
+    if seat == nil then return {} end
+    if ownsTheWar(seat) or (seat == 1 and not campaign.guest) then return command.ranks(campaign.profile) end
+    local fr = campaign.friendRosters[seat]
+    return fr and fr.command or {}
+end
+
 -- The co-op ribbons on profile p (ids the registry knows), for the host: their bonuses go to the
 -- player's own soldiers. Also cleans a list that came over the network.
 function campaign.coopRibs(p)
@@ -895,7 +930,8 @@ function campaign.onClientMessage(seat, msg)
     campaign.friendRosters[seat] = { steamId = net.seats[seat] and net.seats[seat].steamId, soldiers = list, finished = msg.finished == true,
         landed = msg.landed ~= false, at = ops.sector(at) and math.floor(at) or nil, -- (an older teammate says nothing: landed)
         deploy = old and old.steamId == (net.seats[seat] and net.seats[seat].steamId) and old.deploy or nil,
-        ribs = campaign.coopRibs({ ribs = msg.ribs }) } -- (his co-op ribbons: their bonuses for his soldiers)
+        ribs = campaign.coopRibs({ ribs = msg.ribs }), -- (his co-op ribbons: their bonuses for his soldiers)
+        command = command.clean(msg.command) } -- (his command tree: for his soldiers and grunts)
     log("seat %d sent %d soldiers", seat, #list)
     pcall(campaign.reseat) -- back in a battle that still has their soldiers: theirs to command again
     pcall(campaign.fillFreeSlots) -- joined during a mission: in as reinforcements, if a slot is free
@@ -1032,7 +1068,8 @@ function campaign.arrangeSquad()
     if lone and not hold then
         local mates = {}
         for k = 1, #slots do if slotSeats[k] == lone then mates[#mates + 1] = slots[k] end end
-        for _ = 1, campaign.GRUNTS do add(gruntLike(asPlayer(p, newGrunt), mates), lone, nil) end
+        local tree = campaign.commandOf(lone) -- (Extra Grunt, Picked Men)
+        for _ = 1, campaign.GRUNTS + command.grunts(tree) do add(gruntLike(asPlayer(p, newGrunt), mates, tree), lone, nil) end
     end
 
     for i = #slots, 1, -1 do table.insert(troops, 1, slots[i]) end
@@ -1114,6 +1151,7 @@ local function plainSoldier(s)
     local c = copyData(s, 0)
     downFromDrop(c)
     for _, tag in ipairs(BATTLE_TAGS) do c[tag] = nil end
+    command.strip(c)
     return c
 end
 
@@ -1230,7 +1268,11 @@ end
 -- alone (campaign.retreatAlone).
 function campaign.deliverResults(seat, list)
     local p = campaign.profile
-    tell(seat, { t = "results", soldiers = list, day = p.dayz })
+    -- (the XP his soldiers earned so far: his command points; once, the tally starts again)
+    local m = type(p.coopMission) == "table" and p.coopMission or {}
+    local earned = type(m.earned) == "table" and tonumber(m.earned[seat]) or 0
+    if type(m.earned) == "table" then m.earned[seat] = nil end
+    tell(seat, { t = "results", soldiers = list, day = p.dayz, earned = earned > 0 and earned or nil })
     -- our copy of their roster too, until the new one is here: nobody who fell goes out again
     local roster = campaign.friendRosters[seat]
     for _, e in ipairs(list) do
@@ -1276,11 +1318,18 @@ function campaign.settleMission()
         if type(troops[i]) == "table" and troops[i].coopNpc == 1 then table.remove(troops, i) end
     end
 
-    -- the host's roster back in its order; home soldiers get half the average gain
+    -- the host's roster back in its order; home soldiers get half the average gain (more with Home Drill)
+    local tree = command.ranks(p)
     local home = p.coopHome or {}
     local sum = 0
     for _, g in ipairs(gains) do sum = sum + g end
-    local half = #gains > 0 and math.floor(sum / #gains / 2) or 0
+    local half = #gains > 0 and math.floor(sum / #gains * command.homeShare(tree)) or 0
+    -- the XP his own soldiers earned: command points (a teammate's go with his results)
+    local earned = 0
+    for seat, xp in pairs(type(p.coopMission.earned) == "table" and p.coopMission.earned or {}) do
+        if isOwnersSeat(tonumber(seat)) then earned = earned + (tonumber(xp) or 0) end
+    end
+    local points = command.credit(p, earned)
     for pos = 1, 6 do
         local s = back[pos] or home[pos]
         if type(s) ~= "table" then s = asPlayer(p, newSoldier) end
@@ -1296,6 +1345,7 @@ function campaign.settleMission()
     -- the host's dead are gone the same way a teammate's are (before 1.6 they stayed on the
     -- roster, shown as going, until the next mission started)
     local lost = campaign.replaceFallen(p)
+    campaign.fieldHospital(p, tree)
     p.coopMission, p.coopHome = nil, nil
     p.coopSquadTarget = 6
     p.coopSlotSeats = { 1, 1, 1, 1, 1, 1 }
@@ -1304,6 +1354,9 @@ function campaign.settleMission()
     campaign.awardOriginals(p)
     campaign.save()
     if #lost > 0 and mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, "Killed in action: " .. table.concat(lost, ", ")) end
+    if points > 0 and mnbCoop and mnbCoop.notice then
+        pcall(mnbCoop.notice, ("+%d command point%s (COMMAND tab)"):format(points, points == 1 and "" or "s"))
+    end
     print("[mnb_coop] mission settled: squad back on the rosters")
     return lost
 end
@@ -1591,6 +1644,7 @@ local function bringIn(p, s, seat, pos, x, y, tx, ty)
     s.playerControlled, s.npc, s.selected = 1, 0, false
     -- his veterancy saves, as the game gives them at a battle's start (bcChecks.lua:548); Pocket Survivor's one more
     s.save = (tonumber(s.maxSave) or 0) + ((ribbons and s.coopGrunt ~= 1 and ribbons.listHas(campaign.ribsOf(seat), 208)) and 1 or 0)
+    if s.coopGrunt ~= 1 then command.applyStart(s, campaign.commandOf(seat), true) end -- (his player's tree)
     local i = takeSlot(p, s)
     if not i then return nil end
     p.coopSlotSeats, p.coopSlotPos, p.coopSlotOwners = p.coopSlotSeats or {}, p.coopSlotPos or {}, p.coopSlotOwners or {}
@@ -2504,10 +2558,12 @@ function campaign.updateFight()
         end
         m.gruntsAway = true
         print("[mnb_coop] the grunts pull out: a teammate has come")
-    elseif ashore and n == 1 and m.gruntsAway and #grunts == 0 and roomFor(p) >= campaign.GRUNTS then
+    elseif ashore and n == 1 and m.gruntsAway and #grunts == 0
+        and roomFor(p) >= campaign.GRUNTS + command.grunts(campaign.commandOf((p.coopSlotSeats or {})[select(2, next(set))] or 1)) then
         m.gruntsAway = nil
         local _, i = next(set)
         local seat = (p.coopSlotSeats or {})[i] or 1
+        local tree = campaign.commandOf(seat) -- (Extra Grunt, Picked Men)
         -- (near the front, behind the line, from the top or the bottom edge: never at the far left)
         local front = type(alliedFrontLine) == "function" and alliedFrontLine() or 600
         local top = randNbr(2) == 1
@@ -2516,9 +2572,10 @@ function campaign.updateFight()
             local t = p.deployedTroops[k]
             if type(t) == "table" and t.faction == "allied" and t.coopNpc ~= 1 and t.coopGrunt ~= 1 then mates[#mates + 1] = t end
         end
-        for k = 1, campaign.GRUNTS do
+        for k = 1, campaign.GRUNTS + command.grunts(tree) do
             local x = math.max(360, front - 400) + k * 50
-            bringIn(p, gruntLike(asPlayer(p, newGrunt), mates), seat, nil, x, top and -40 or 760, x, top and 160 + randNbr(120) or 440 + randNbr(120))
+            bringIn(p, gruntLike(asPlayer(p, newGrunt), mates, tree), seat, nil, x, top and -40 or 760, x,
+                top and 160 + randNbr(120) or 440 + randNbr(120))
         end
         print("[mnb_coop] alone again: the grunts come back")
     end
@@ -2575,6 +2632,21 @@ function campaign.ribbonStart()
     end
 end
 
+-- The command tree (coop_command.lua) on each player's soldiers at the battle's start: veterancy
+-- saves (Old Hands, on top of the game's and Pocket Survivor's), comms bonus, pinning and medics'
+-- buff. Host, after the game's start (mnb_coop_main.lua); a soldier who comes in later gets it in
+-- bringIn. Grunts are nobody's: the tree's grunt nodes work when they are made.
+function campaign.commandStart()
+    local p = campaign.profile
+    if type(p) ~= "table" or type(p.coopMission) ~= "table" then return end
+    for i = 1, tonumber(p.coopSquadTarget) or 6 do
+        local t = p.deployedTroops[i]
+        if type(t) == "table" and t.coopGrunt ~= 1 and t.coopNpc ~= 1 and t.faction == "allied" then
+            command.applyStart(t, campaign.commandOf((p.coopSlotSeats or {})[i]), true)
+        end
+    end
+end
+
 -- What a German is worth to soldier `dude` in this battle, times the game's own XP.
 function campaign.xpFactor(dude)
     local p = campaign.profile
@@ -2583,6 +2655,7 @@ function campaign.xpFactor(dude)
     local squad = mnbCoop and mnbCoop.squad
     local seat = squad and squad.ownerOf and squad.ownerOf(dude) or nil
     local bonus = ribbons and ribbons.xpBonus(ribsOf(seat)) or 0 -- (the tier ribbons, Ten Days Ahead: topic 8)
+    if seat and dude.coopGrunt ~= 1 then bonus = bonus + command.xpBonus(campaign.commandOf(seat)) end -- (Field Training)
     return ops.diff(op.diff).xp * ops.positionXp(op.sector, warAt(seat, op)) * (1 + bonus)
 end
 
@@ -2637,6 +2710,20 @@ function campaign.assist(shooter, xp)
     end
 end
 
+-- The command tree's points (coop_command.lua): XP a player's own soldiers earn in this battle,
+-- counted per seat as it is given (a level 11 soldier's too, whose XP no longer shows it). Grunts
+-- and soldiers pulling out with a player who left are nobody's. Paid with the mission's results:
+-- the host's own in settleMission, a teammate's with his "results" (campaign.deliverResults).
+function campaign.tallyEarned(dude, xp)
+    local p = campaign.profile
+    if type(p) ~= "table" or type(p.coopMission) ~= "table" or dude.coopSquad ~= 1 or dude.coopGrunt == 1 or dude.coopNpc == 1 then return end
+    local seat = tonumber(dude.coopSeat)
+    if not seat or not (xp > 0) or xp == math.huge then return end
+    local m = p.coopMission
+    m.earned = type(m.earned) == "table" and m.earned or {}
+    m.earned[seat] = (tonumber(m.earned[seat]) or 0) + xp
+end
+
 -- Wraps the game's giveXp (installed from mnb_coop_main). Only in the co-op
 -- campaign; Classic and the single-player campaign are untouched.
 function campaign.wrapGiveXp(realGiveXp)
@@ -2647,7 +2734,10 @@ function campaign.wrapGiveXp(realGiveXp)
                 hitBy = nil -- once per hit
                 campaign.assist(dude, xp) -- the hit's own worth: each helper's rate is applied to his share
             end
-            if not campaign.plainXp then xp = xp * campaign.xpFactor(dude) end
+            if not campaign.plainXp then
+                xp = xp * campaign.xpFactor(dude)
+                campaign.tallyEarned(dude, xp)
+            end
         end
         return realGiveXp(dude, xp, ...)
     end
@@ -2702,6 +2792,7 @@ campaign.CAREER_KEYS = {
     "mnb2lifeTimeSum", "mnb2OrdinanceDroppedTotal", "mnb2OrdinanceRecievedTotal",
     "trenchModeXP", "trenchModeXPGain", "trenchModeStrike", "trenchSkill",
     "coopStats",
+    "coopCommand", -- (the command tree: a new war keeps it, a new career starts it again)
     "gsWantSide", "gsMirror", "gsOfficerRibs", -- (German Side: script_side.lua, script_ribbons.lua)
 }
 
@@ -2829,7 +2920,8 @@ function campaign.sheet(p)
         ahead = ops.ahead(p), encircled = ops.encircled(p), grace = p.coopGrace,
         rank = p.rank, experience = p.experience, winStreak = p.winStreak, noCasWin = p.noCasWin,
         ribs = sendable(p.ribs, tonumber),
-        skill = sendable(p.skill, function(s) return { id = s.id, rarity = s.rarity, use = s.use, timer = s.timer } end) }
+        skill = sendable(p.skill, function(s) return { id = s.id, rarity = s.rarity, use = s.use, timer = s.timer } end),
+        command = command.ranks(p) }
 end
 
 local function whole(v, lo, hi)
@@ -2845,6 +2937,7 @@ function campaign.cleanSheet(s)
         coopWar = whole(s.war, 1, 100), coopWars = whole(s.wars, 0, 100), coopLanded = s.landed == true and 1 or nil,
         coopAhead = whole(s.ahead, 0, ops.MAX_AHEAD), coopEncircled = s.encircled == true and 1 or nil,
         coopGrace = whole(s.grace, 0, ops.HOLD_GRACE) > 0 and whole(s.grace, 0, ops.HOLD_GRACE) or nil,
+        coopCommand = { ranks = command.clean(s.command) }, -- (his tree, for his soldiers; no points here)
         ribs = {}, skill = {} }
     local has = {}
     for i, r in ipairs(type(s.ribs) == "table" and s.ribs or {}) do
@@ -2922,7 +3015,7 @@ function campaign.openGuest(seat, sheet)
     end
     local w = warOf(own)
     campaign.friendRosters[1] = { steamId = net.seats[1] and net.seats[1].steamId, soldiers = list,
-        finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(own) }
+        finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(own), command = command.ranks(own) }
     print("[mnb_coop] playing " .. tostring(campaign.guest.name) .. "'s campaign")
     return true
 end
@@ -3172,7 +3265,8 @@ function campaign.sendRoster()
             if type(s) == "table" then list[#list + 1] = { pos = pos, soldier = copyData(s, 0) } end
         end
         local w = warOf(p)
-        net.sendToHost({ t = "roster", soldiers = list, finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(p) })
+        net.sendToHost({ t = "roster", soldiers = list, finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(p),
+            command = command.ranks(p) })
         log("sent my top %d soldiers to the host", #list)
     end)
 end
@@ -3193,7 +3287,7 @@ local function cardFell(p, pos, body, day)
     local old = list[k]
     if type(body) == "table" then body.coopUid = old.coopUid end
     bury(p, type(body) == "table" and body or old, day)
-    local recruit = newSoldier()
+    local recruit = campaign.recruitFor(p, newSoldier())
     recruit.coopFor = old.coopUid
     list[k] = recruit
     return tostring(old.name or "?")
@@ -3249,9 +3343,10 @@ function campaign.applyResults(msg)
                 end
             end
         end
+        local tree = command.ranks(p)
         local sum = 0
         for _, g in ipairs(gains) do sum = sum + g end
-        local half = #gains > 0 and math.floor(sum / #gains / 2) or 0
+        local half = #gains > 0 and math.floor(sum / #gains * command.homeShare(tree)) or 0 -- (Home Drill: more)
         if half >= 1 then
             -- (worked out from what the field earned, which already paid the battle's rate)
             campaign.plainXp = true
@@ -3266,9 +3361,47 @@ function campaign.applyResults(msg)
             if type(s) == "table" then s.coopFor = nil end
         end
         campaign.awardOriginals(p)
-        print(string.format("[mnb_coop] mission results: %d soldiers back, home soldiers +%d XP", #gains, half))
+        campaign.fieldHospital(p, tree)
+        -- the XP my soldiers earned in it: command points
+        local points = command.credit(p, math.min(tonumber(msg.earned) or 0, 100000))
+        if points > 0 and mnbCoop and mnbCoop.notice then
+            pcall(mnbCoop.notice, ("+%d command point%s (COMMAND tab)"):format(points, points == 1 and "" or "s"))
+        end
+        print(string.format("[mnb_coop] mission results: %d soldiers back, home soldiers +%d XP, +%d command points", #gains, half, points))
     end)
     campaign.sendRoster()
+end
+
+-- ---------------------------------------------------------------- the command tree
+-- (coop_command.lua) Bought and taken back on this player's own save, between missions: the host
+-- applies a tree when a battle starts and as soldiers come in, so a change mid-battle would only
+-- half count. A teammate's goes to the host with his roster.
+function campaign.commandLocked()
+    local battle = mnbCoop and mnbCoop.battle
+    if battle and (battle.viewing or battle.hostActive) then return true end
+    local p = campaign.own or campaign.profile
+    return type(p) == "table" and (type(p.coopMission) == "table" or (not campaign.own and campaign.underWay(p) and true or false))
+end
+
+function campaign.commandBuy(id)
+    if campaign.commandLocked() then return false, "Not while a mission is under way" end
+    local ok, why = false, "No co-op save"
+    campaign.withProfile(function(p) ok, why = command.buy(p, id) end)
+    if ok then campaign.sendRoster() end
+    return ok, why
+end
+
+function campaign.commandRespec()
+    if campaign.commandLocked() then return false end
+    local ok = false
+    campaign.withProfile(function(p) ok = command.respec(p) end)
+    if ok then campaign.sendRoster() end
+    return ok
+end
+
+-- the profile whose tree the COMMAND screen shows: this player's own
+function campaign.commandProfile()
+    return campaign.own or campaign.profile
 end
 
 -- ---------------------------------------------------------------- who goes
