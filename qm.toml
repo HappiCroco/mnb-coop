@@ -1,6 +1,6 @@
 # Mud and Blood Co-op. Standalone; QuarterMaster 1.8's menu (or the old GMenu) gives it an options page and page numbers.
 [manifest]
-version = "1.8.2"
+version = "1.8.3"
 priority = 80
 
 # For QuarterMaster's mod list (Mods > Browse); the game ignores it.
@@ -99,6 +99,12 @@ name = "includes/mods/mnb_coop/coop_cheats"
 source = "coop_comms.lua"
 before = "main.lua"
 name = "includes/mods/mnb_coop/coop_comms"
+
+[[patches]]
+[patches.module]
+source = "coop_command.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_command"
 
 [[patches]]
 [patches.module]
@@ -231,6 +237,22 @@ player.deployedTroops[i].targetx = -500
 position = "after"
 payload = '''
 if mnbCoop and mnbCoop.defense then mnbCoop.defense.withdraw(player.deployedTroops[i]) end
+'''
+match_indent = true
+times = 1
+
+# Command tree, Radio Drill (coop_command.lua): a comms soldier's call goes through on
+# randNbr(100) < chances, which starts at his XP (ai.lua:6003); the tree adds coopRadio, set on
+# that player's comms men for one co-op campaign battle (nil anywhere else).
+[[patches]]
+[patches.pattern]
+target = "includes/ai.lua"
+pattern = '''
+local chances = soldier.xp
+'''
+position = "after"
+payload = '''
+chances = chances + (tonumber(soldier.coopRadio) or 0)
 '''
 match_indent = true
 times = 1

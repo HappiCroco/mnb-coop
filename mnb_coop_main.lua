@@ -413,6 +413,7 @@ function menu_goButton(...)
     local r = { coopGo(...) }
     if campaign.active and not campaign.resuming and type(player) == "table" and player.gameState == 0 then
         pcall(campaign.ribbonStart) -- (Pocket Survivor's extra veterancy save)
+        pcall(campaign.commandStart) -- (each player's command tree on his soldiers)
     end
     campaign.resuming = nil
     if type(player) == "table" and player.gameState == 0 then net.resetReady() end
