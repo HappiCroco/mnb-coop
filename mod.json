@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "mnb_coop",
   "name": "Mud and Blood Co-op",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "game_version": ">=1.0",
   "description": "Co-op for up to 3 players: Multiplayer lobby, a forward-only co-op campaign map (push the front line, pick the difficulty, hold out when encircled) with your own roster of 6 (bring your best four, the rest train at home), co-op Classic defense around a radar, the host's battle live on every screen, and your own soldiers to command.",
   "category": "Gameplay",

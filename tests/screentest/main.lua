@@ -413,6 +413,15 @@ function STEPS.tabs()
             end
         end
     end
+    -- from tab to tab as fast as a hand goes: every click counts
+    for round = 1, 3 do
+        for _, name in ipairs(names) do
+            clickOn("coopTab_" .. name)
+            check(menuPage == pages[name], "quickly to " .. name .. " (round " .. round .. ")")
+            seconds(0.1)
+        end
+    end
+    rested()
     for _, name in ipairs(names) do
         if menuPage ~= pages[name] then clickOn("coopTab_" .. name) rested() end
         move(640, 690)

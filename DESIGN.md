@@ -613,7 +613,8 @@ the game is out. Every headless test passes on it (`MNB_VANILLA_DIR=<that>`), ga
     nothing draws them. coop_qmmenu.lua draws them, and puts MOD SETTINGS and KEYBINDS on the main menu; it steps
     aside when QuarterMaster does it itself. (german-side carries the same file, script_qmMenu.lua: keep them identical.)
   - A double click on CLASSIC landed on the mode select's event card and started it: for 0.45 s after a click changes
-    the page, menu clicks do nothing (PAGE_REST).
+    the page, another click on the same spot does nothing (PAGE_REST; anywhere else it counts, or quick tab changes
+    lose clicks).
   - A Classic battle left half way was carried on without a word: the lobby asks (CARRY ON / NEW BATTLE, lobby.ask;
     campaign.classic.giveUp).
   - The host with teammates couldn't leave a battle: 1.0's pause menu takes every click, so BACK TO LOBBY was only a
