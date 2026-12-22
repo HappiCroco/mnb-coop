@@ -2400,6 +2400,12 @@ local function glideBoats(dt)
                 s.shown = s.shown + (s.goal - s.shown) * math.min(1, dt * 12)
             end
             b.x = s.shown
+            -- (up and down with the waves too, on the way in)
+            if type(b.y) == "number" then
+                if not s.showny then s.showny, s.goaly = b.y, b.y elseif b.y ~= s.showny then s.goaly = b.y end
+                s.showny = math.abs(s.goaly - s.showny) > 100 and s.goaly or s.showny + (s.goaly - s.showny) * math.min(1, dt * 12)
+                b.y = s.showny
+            end
         end
     end
 end

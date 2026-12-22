@@ -388,7 +388,11 @@ function TOGETHER.host()
             end)
             check(not asked and player.learning == 0 and player.shuffleMaps == 0, "war, and the maps in order")
             clickOn("diffSelect6")
-            for _, t in ipairs(player.deployedTroops) do if t.coopSquad == 1 and t.coopSeat then t.x = 860 end end -- (to the ramp)
+            for _, t in ipairs(player.deployedTroops) do -- (to the ramp, each in his boat)
+                if t.coopSquad == 1 and t.coopSeat then t.x = (t.coopBoat and M.landing.boatOn(1) or { x = 640 }).x + 220 end
+            end
+            untilTrue("the run in", 20, function() return player.bgx < 900 end)
+            shot("boats")
             untilTrue("the boats land", 40, function() return player.landed == 1 end)
             seconds(2)
             shot("beach")
@@ -453,6 +457,7 @@ function TOGETHER.join()
     shot("lobby")
     local n, watching, since = 0, false, 0
     local second, smooth, case = nil, false, nil
+    local ride = { n = 0, slid = 0 }
     while net.role == "client" do
         if battle.viewing and not watching then
             watching, since, n = true, love.timer.getTime(), n + 1
@@ -480,6 +485,20 @@ function TOGETHER.join()
             rested()
         else
             if battle.viewing and type(player.particles) == "table" then
+                -- Omaha: my men ride in my boat, and don't slide about in it as it sails
+                local boat = player.landed == 0 and M.landing.boatOn(1)
+                if boat and player.bgx < 850 then -- (the host's test has put them at the ramp by then)
+                    for _, t in ipairs(player.deployedTroops) do
+                        if t.coopBoat == boat.coopBoat then
+                            local r = ride[t]
+                            if not r then r = { x = t.x - boat.x, y = t.y - boat.y } ride[t] = r ride.n = ride.n + 1 end
+                            local off = math.abs(t.x - boat.x - r.x) + math.abs(t.y - boat.y - r.y)
+                            ride.slid = math.max(ride.slid, off)
+                        end
+                    end
+                    if not ride.shot and player.bgx < 700 then ride.shot = true shot("boats") end
+                    if ride.shot and not ride.shell and player.bgx < 240 then ride.shell = true shot("shell") end
+                end
                 if player.missionTime == second and gameClock > 0.2 and gameClock < 0.8 then smooth = true end
                 second = player.missionTime
                 for _, p in ipairs(player.topParticles or {}) do
@@ -496,6 +515,7 @@ function TOGETHER.join()
         end
     end
     check(smooth, "the clock between two seconds runs here too (the Omaha approach)")
+    if PART == "campaign" then check(ride.shell and ride.n >= 4 and ride.slid < 8, ("my men stay put in my boat (slid %.1f px, %d men)"):format(ride.slid, ride.n)) end
     if PART == "campaign" then return check(n == 1, "watched the battle (" .. n .. ")") end
     check(case and case.high > 17 and (case.far or 0) > 20, "a big gun's case flies up, away, and comes to rest")
     check(n == 2 and TOGETHER.report, "watched both battles and the report (" .. n .. ")")

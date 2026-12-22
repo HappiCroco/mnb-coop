@@ -160,10 +160,12 @@ for i, s in ipairs(ops.SECTORS) do
             -- a boat for each: the host's men in the game's, Ann's in her own beside it
             local inOwn = true
             for _, t in ipairs(mine(1)) do if t.coopBoat or t.x < 600 or t.x > 870 or math.abs(t.y - 360) > 50 then inOwn = false end end
-            for _, t in ipairs(mine(2)) do if not t.coopBoat or t.x < 600 or t.x > 870 or math.abs(t.y - campaign.BOAT_ROWS[2]) > 50 then inOwn = false end end
-            local boats = 0
-            for _, pl in ipairs(player.placeables) do if pl.coopBoat and pl.name == "lvcpSprite" and pl.x == 640 then boats = boats + 1 end end
-            check(inOwn and boats == 1, "Omaha Beach: the host's four in the game's boat, Ann's in her own beside it")
+            local boats, hers = 0, nil
+            for _, pl in ipairs(player.placeables) do if pl.coopBoat and pl.name == "lvcpSprite" and pl.y > 450 then boats, hers = boats + 1, pl end end
+            for _, t in ipairs(mine(2)) do
+                if not t.coopBoat or not hers or t.x < hers.x - 40 or t.x > hers.x + 230 or math.abs(t.y - hers.y) > 50 then inOwn = false end
+            end
+            check(inOwn and boats == 1, "Omaha Beach: the host's four in the game's boat, Ann's in her own below it")
             -- (the boat ride, skipped)
             player.landed, player.beachFade, player.keyboardBypass, player.ui_squadLostFade = 1, -12, 0, 0
         end
@@ -531,12 +533,15 @@ do
     check(player.gameState == 0 and player.landed == 0 and SQ() == 6, "Omaha alone: six in the game's boat")
     local function boatOf(row)
         for _, pl in ipairs(player.placeables) do
-            if pl.coopBoat and pl.y == campaign.BOAT_ROWS[row] then return pl end
+            if pl.coopBoat and math.abs(pl.y - campaign.BOAT_ROWS[row]) < 80 then return pl end
         end
     end
+    -- (on the way in the boats sail about: her men against her boat)
     local function rowOf(list, row)
+        local b = row > 1 and boatOf(row) or { x = 640, y = 360 }
         for _, t in ipairs(list) do
-            if t.x < 600 or t.x > 1000 or math.abs(t.y - campaign.BOAT_ROWS[row]) > 50 then return false end
+            if not b or t.x < b.x - 90 or t.x > b.x + 360 or math.abs(t.y - b.y) > 65 then -- (the hull: 78)
+ return false end
         end
         return #list > 0
     end
@@ -566,15 +571,35 @@ do
     for _, t in ipairs(mine(2)) do ids[#ids + 1] = t.id end
     squad.onClientMessage(2, { t = "move", ids = ids, x = 850, y = campaign.BOAT_ROWS[2] })
     frames(400)
-    check(hers.x == 640 and rowOf(mine(2), 2) and mine(2)[1].coopBoat and mine(2)[1].x == 665, "it catches up and keeps station beside the host's")
+    local sea = M.landing
+    local wantX, wantY = sea.course(1, 640, campaign.BOAT_ROWS[2])
+    check(math.abs(hers.x - wantX) < 1 and math.abs(hers.y - wantY) < 1 and hers.x > 300 and hers.x < 640 and rowOf(mine(2), 2) and mine(2)[1].coopBoat
+        and math.abs(mine(2)[1].x - hers.x - 25) < 0.01, "it catches up and sails the lower escort's course, her men with it (" .. math.floor(hers.x) .. ")")
+    check(sea.boatOn(1) == hers and sea.boatOn(-1) == nil and require("includes/landingStrike").distance == 280,
+        "two players: hers is the lower escort, the upper one is the game's and the shell gets it")
+    do -- (what the game's cutscene draws there: her boat; and no crew of its own)
+        local water, drawn = require("includes/landingSequence").water, nil
+        for i = 1, 60 do
+            local name, f = debug.getupvalue(water, i)
+            if name == "position" then drawn = { f(1, 20, 1300) } end
+        end
+        check(drawn and drawn[1] == hers.x and drawn[2] == hers.y and drawn[4] == 1, "the game's wake and spray follow her boat")
+    end
     -- her order in her boat: her men go to the bow of their own boat
-    squad.onClientMessage(2, { t = "move", ids = ids, x = 850, y = campaign.BOAT_ROWS[2] - 10 })
+    squad.onClientMessage(2, { t = "move", ids = ids, x = hers.x + 210, y = hers.y - 10 })
     frames(2)
     local atBow = true
     for _, t in ipairs(mine(2)) do
-        if t.targetx < 600 or t.targetx > 870 or math.abs(t.targety - campaign.BOAT_ROWS[2]) > 60 then atBow = false end
+        if t.targetx < hers.x - 40 or t.targetx > hers.x + 230 or math.abs(t.targety - hers.y) > 60 then atBow = false end
     end
-    check(atBow and mine(2)[1].targetx == 850, "her order in her boat: to the bow of her own boat")
+    check(atBow and math.abs(mine(2)[1].targetx - hers.x - 210) < 3, "her order in her boat: to the bow of her own boat")
+    local from = mine(2)[1].x - hers.x
+    frames(200)
+    local walked = mine(2)[1].x - hers.x - from
+    frames(400)
+    local at = mine(2)[1].x - hers.x
+    check(walked > 40 and math.abs(at - 210) < 15 and rowOf(mine(2), 2), ("and they walk there while it sails (%.0f px in 3 s, then at %.0f; %s, slowed %s)")
+        :format(walked, at, tostring(mine(2)[1].state), tostring(slowedDown(mine(2)[1]))))
     -- she crashes in her boat: it backs out with her men, and is gone off the screen
     local gone4 = mine(2)
     net.seats[2] = nil
@@ -599,9 +624,20 @@ do
     hers = boatOf(2)
     check(#mine(2) == 4 and hers and hers.x < 0 and mine(2)[1].coopBoat, "back again: her new boat comes from behind")
     frames(400)
-    check(hers.x == 640 and rowOf(mine(2), 2), "and catches up")
-    -- the landing: her ramp drops with the host's
-    bgSlide()
+    check(hers.x > 300 and rowOf(mine(2), 2), "and catches up")
+    -- the landing: once six stand at the front, each in his own boat (hers sails further back), the boats go in
+    player.beachFade = -9
+    for k, t in ipairs(mine(1)) do -- (his four; the two grunts stay back, or they'd be six)
+        t.x = k <= 4 and 850 or 640
+        t.targetx = t.x
+    end
+    for _, t in ipairs(mine(2)) do t.x, t.targetx = hers.x - 20, hers.x - 20 end
+    frames(90)
+    check(player.beachFade == -9 and player.beaching ~= 1, "the host's four at the front, hers at the back: the boats wait")
+    for _, t in ipairs(mine(2)) do t.x, t.targetx = hers.x + 170, hers.x + 170 end
+    frames(150)
+    check(player.beachFade <= -10 and player.beaching == 1 and hers.x < 640, "hers at the front of their boat too: in they go")
+    -- her ramp drops with the host's
     for _ = 1, 40 do
         frames(30)
         if player.landed == 1 then break end
@@ -610,8 +646,10 @@ do
     check(player.landed == 1 and hers.name == "lvcpSprite_open" and hers.x == 683 and mine(2)[1].coopBoat == nil,
         "the landing: her ramp drops with the host's")
     leaving = 0
-    for i = 1, SQ() do if T()[i].coopGrunt == 1 and T()[i].coopLeaving == 1 then leaving = leaving + 1 end end
-    check(leaving == 2, "ashore, the grunts pull out")
+    for i = 1, SQ() do -- (standing at the stern, they may be off already)
+        if T()[i].coopGrunt == 1 and (T()[i].coopLeaving == 1 or T()[i].coopGone == 1) then leaving = leaving + 1 end
+    end
+    check(leaving == 2, "ashore, the grunts pull out (" .. leaving .. ")")
     -- Bob joins with the fight still on the sand: a boat of his own lands after the others
     net.seats[3] = { name = "Bob", steamId = "333" }
     local list = {}

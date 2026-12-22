@@ -1,6 +1,6 @@
 # Mud and Blood Co-op. Standalone; QuarterMaster 1.8's menu (or the old GMenu) gives it an options page and page numbers.
 [manifest]
-version = "1.10.0"
+version = "1.10.1"
 priority = 80
 
 # For QuarterMaster's mod list (Mods > Browse); the game ignores it.
@@ -117,6 +117,12 @@ name = "includes/mods/mnb_coop/coop_integrity"
 source = "coop_guard.lua"
 before = "main.lua"
 name = "includes/mods/mnb_coop/coop_guard"
+
+[[patches]]
+[patches.module]
+source = "coop_landing.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_landing"
 
 [[patches]]
 [patches.module]

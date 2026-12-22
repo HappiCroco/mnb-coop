@@ -48,6 +48,14 @@ love.image.newImageData = function(src, ...)
     if type(src) == "string" then return rData(assert(fileData(src), src), ...) end
     return rData(src, ...)
 end
+local rShader = love.graphics.newShader
+love.graphics.newShader = function(a, b)
+    local function code(s)
+        if type(s) == "string" and s:find("%.glsl$") then return assert(fileData(s), s):getString() end
+        return s
+    end
+    return rShader(code(a), code(b))
+end
 love.graphics.newVideo = function() return H.STUB end
 love.filesystem.read = function(name) return H.saves[name] end
 love.filesystem.append = function(name, data) H.saves[name] = (H.saves[name] or "") .. data return true end
@@ -132,6 +140,17 @@ startOmaha()
 frames(60 * 14) -- (the game's intro fades in from black)
 shot("boats_intro")
 player.beachFade = -10
+if os.getenv("TWO") then -- only Ann and the host: the upper escort is the game's, and the shell gets it
+    bgSlide()
+    for _, at in ipairs({ 700, 400, 262, 200, 60 }) do
+        while player.bgx > at do frames(1) end
+        shot("two_" .. at)
+    end
+    while player.landed ~= 1 do frames(10) end
+    frames(45)
+    shot("two_landed")
+    return love.event.quit()
+end
 -- Bob joins on the way in
 net.seats[3] = { name = "Bob", steamId = "333" }
 roster(3, "Bob", 4)
@@ -141,8 +160,10 @@ shot("boats_catching_up")
 frames(400)
 shot("boats_three")
 bgSlide()
-frames(60 * 8)
-shot("boats_beaching")
+for k = 1, 3 do
+    frames(60 * 4)
+    shot("boats_beaching" .. k)
+end
 for _ = 1, 60 do
     frames(30)
     if player.landed == 1 then break end

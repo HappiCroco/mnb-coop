@@ -16,6 +16,7 @@
 --   coop_map     the campaign map, drawn
 --   coop_ui      the co-op screens' look: header, tabs, buttons
 --   coop_frontline each German goes by the squad nearest to him
+--   coop_landing Omaha's two side boats are the teammates'
 --   coop_battle  battle sync: the host's battle mirrored to clients (they watch)
 --   coop_motion  everyone's positions in packets of their own, and orders seen at once
 --   coop_squad   who owns which soldier: keys, rings, face frames, teammates' move orders
@@ -41,11 +42,16 @@ local frontline = require("includes/mods/mnb_coop/coop_frontline") -- the German
 local comms = require("includes/mods/mnb_coop/coop_comms") -- pings, callout wheels, chat
 local guard = require("includes/mods/mnb_coop/coop_guard") -- players can't hurt each other's soldiers
 guard.install(squad)
+local landing = require("includes/mods/mnb_coop/coop_landing") -- Omaha: the teammates in the game's two side boats
+do
+    local ok, err = pcall(landing.install)
+    if not ok then print("[mnb_coop] Omaha's side boats: " .. tostring(err)) end
+end
 
 net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, version = net.VERSION }
+    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, landing = landing, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
 -- love.load (main.lua:29), which runs after this file: so ours starts on the first frame.
@@ -659,6 +665,7 @@ end)
 -- compares the distance anyway: a soldier aiming at a troop whose id is 0 or below crashed
 -- the host (urb_engine.lua:9865 "compare number with nil"). Such a shot
 -- is skipped (the soldier picks a new target) and logged once, to find who has that id.
+-- (Found 2026-12-22: teammates' soldiers, coop_campaign.lua goodId. Kept as a safety net.)
 local coopWeaponFiring = weaponFiring
 local loggedBadTarget = false
 function weaponFiring(idz, ...)

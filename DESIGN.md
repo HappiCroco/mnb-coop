@@ -797,6 +797,34 @@ a teammate's side: they go out when that answer changes (`SIGN_ONLY`).
 Both together, the 60-second synctest battle: ordered updates 12.2 → 6.6 KB/s; on a 30 KB/s line soldiers off by 7-10 px
 instead of 9-14, no jumps.
 
+## Omaha: the teammates have the two side boats (1.10.1, 2026-12-22)
+Owner: "we need to make the player 2 and 3 fit with the two side boats". Game 1.0's way in (landingSequence.lua) has two escorts,
+scenery; the teammates' boats of 1.8.0 lay on top of them. Now a teammate's boat is the escort of its side
+(coop_landing.lua): it sails the game's course for it, the game's wake and spray follow it, his men stand in it instead of the
+drawn crew, and it draws level with the host's before the ramps drop (`landing.course`).
+- Player 2: the lower one (row 2 is y 535 now), so that with two players the shell still gets the upper escort. Player 3: the
+  upper one; then `Strike.distance` is put out of reach. It hangs back until "Steady yourself, commander" has faded.
+- The game's escort doesn't return to a side whose player left (`player.coopSideUp`, `coopSideLow`).
+- What is local in the game's module (`position`, `voice`) is reached with debug.setupvalue; renamed by an update, the old
+  way (boats beside the scenery) is what's left, with a line in the log.
+- The men move with their boat on the host (`updateBoats`, state "ride"): standing place and target. The game starts the run in
+  once six men stand past x 700; `bowsReady` counts a teammate's men in their own boat, or it would never start.
+- `lovec tools/boatPreview` (TWO=1: two players, the shell) draws it; screentest's campaign pair checks it on both screens.
+
+## Germans who stood idle in front of a teammate's squad (1.10.1, 2026-12-22)
+Owner, after a co-op evening: "germans just having issues with targetting some times, specially when the host's entire squad dies".
+
+A teammate's soldier had id 0, which is the game's "no target" (ai.lua:7127). A German picks the nearest man; when that was
+him, he read it as nobody and did nothing, whoever else stood behind. With the host's squad beside it, the nearest man was
+often one of the host's, so it hardly showed; with that squad dead or far away it was plain. Cause: `sanitize` (security pass
+2026-11-12) made 0 of every number above a billion, and the game's ids go to ten billion: nine in ten. `arrangeSquad` gave
+the second, third... of them new ids and took the first 0 as good. It is also the "target whose id is 0" that crashed the
+host in 1.2.x (the guards in mnb_coop_main.lua stay).
+
+Now `goodId`: ids come through as they are, a bad one becomes a new one, and `campaign.mendIds` mends battles under way.
+`tests/aimtest` (CASE=alive, away, dead, down): Germans with a fair target who did nothing for 6 seconds, four battles, host's
+squad dead or far away: 12 to 48% before, 0 to 5% now. Only the host's machine matters.
+
 ## Second copies, and positions in turns (1.10.0, 2026-12-22)
 Owner: "work on the network for stronger consistency and also better communication? can we use multithreading?"
 
