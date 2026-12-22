@@ -3,6 +3,7 @@
 -- the same packets are then played into a teammate's copy through a pretend line.
 --   SEED, SECONDS (of battle), DIFF (1-5); one line: RTT (ms), LOSS (%), JITTER (ms), KBPS (0 = no limit)
 --   FIELDS=1 lists what the packets are made of (effects by kind)
+--   COST=1 only times what the sync costs the host's game
 --   READS=1 lists the unit fields that are sent but never read by the teammate's window
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
@@ -106,6 +107,24 @@ local function spotsFor(seed, y)
     end
     return spots
 end
+-- COST=1: what the sync costs the host's game, by part (real time, while the battle runs)
+local cost = os.getenv("COST") and { sync = 0, encode = 0, zlib = 0, worst = 0 } or nil
+if cost then
+    local function timed(t, name, part)
+        local orig = t[name]
+        t[name] = function(...)
+            local t0 = realTime()
+            local a, b = orig(...)
+            local d = (realTime() - t0) * 1000
+            cost[part] = cost[part] + d
+            if part == "sync" then cost.worst = math.max(cost.worst, d) end
+            return a, b
+        end
+    end
+    timed(battle, "hostUpdate", "sync")
+    timed(codec, "encode", "encode")
+    timed(love.data, "compress", "zlib")
+end
 for f = 1, total do
     if f % 240 == 1 then -- the host's squad moves up, a few seconds at a time
         for i = 1, 4 do
@@ -137,6 +156,11 @@ for f = 1, total do
         end
     end
     note()
+end
+if cost then
+    say(("cost for each frame of the host's game: sync %.2f ms in all (worst %.1f), of it writing the messages %.2f, packing them (zlib) %.2f; the whole frame %.2f ms")
+        :format(cost.sync / total, cost.worst, cost.encode / total, cost.zlib / total, (realTime() - work) * 1000 / total))
+    finish()
 end
 -- the battle stands still for the end: everything sent has time to arrive
 local game = runTime0

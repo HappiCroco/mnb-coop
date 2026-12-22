@@ -797,6 +797,39 @@ a teammate's side: they go out when that answer changes (`SIGN_ONLY`).
 Both together, the 60-second synctest battle: ordered updates 12.2 → 6.6 KB/s; on a 30 KB/s line soldiers off by 7-10 px
 instead of 9-14, no jumps.
 
+## Second copies, and positions in turns (1.10.0, 2026-12-22, not released)
+Owner: "work on the network for stronger consistency and also better communication? can we use multithreading?"
+
+**Measured first**, with a new test: `tests/linetest` plays a real host and a real teammate over real enet through a relay
+that delays, shuffles and loses packets (synctest only imagines the line, so it can't see enet itself).
+
+**Threads: no.** `COST=1 lovec tests/synctest`: the sync costs the host 2 to 2.5 ms a frame with 113 troops; writing and packing
+the messages, all a thread could take over, is 0.05 ms of it. The rest reads the game's own tables, which a LÖVE thread can't
+see. If the host's frame rate becomes a problem, `capture` is the place (compare fewer units each frame).
+
+**Second copies** (coop_net.lua). A lost ordered packet comes again a round trip later and everything behind it waits. Now each
+one goes again a moment later in the loose lane; the first to arrive counts. Both sides count the ordered packets, so
+nothing is added to them. One copy; a second to a teammate whose window reports losses (`l` in "lag"); a teammate's orders
+always two. Bursts (up to 4 KB) only on a line that loses packets, none during a whole battle, none on a full line.
+
+| line | updates too late for the smoothing, before / now |
+|---|---|
+| 150 ms, 2% lost | 12.9% / 0.8 to 2.8% |
+| 150 ms, 5% lost | 29.7% / 6.2% |
+| 300 ms, 3% lost, very uneven | 39.6% / 17.7% |
+| 150 ms, 60 KB/s, 0.5% lost | 4.0% / 4.4% (three runs each) |
+
+It costs up to about 10 KB/s more for each teammate, twice that on a lossy line.
+
+**Positions** went "unreliable": enet throws such a packet away when a later one overtook it, 10% of them on an uneven line. Now
+"unsequenced" (99.8% arrive); the places are sorted out unit by unit anyway. (enet's own throttle was a suspect: no difference.)
+
+**Positions in turns** (coop_motion.lua, `CROWD`). 113 men walking off the boats took 28 KB/s. Above 40 movers each is in every
+second packet, above 120 in every third: 15 KB/s, and nobody further off on any line. At 30 KB/s that landing was 401 px off
+with 81 of 113 men wrong at the end; now 31 px and none (synctest's old failing check).
+
+Also: a player who dropped halfway through a big message left its pieces to whoever took the slot next.
+
 ## Campaign map, remade screens, final deaths, German front line (1.6.0, 2026-12-19)
 Owner, after playing with a friend as host: soldiers the host lost were back after the mission; with all the host's
 soldiers down the Germans lost track of the teammate's; and "rework entirely the lobby", with a map to pick from

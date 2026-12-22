@@ -1166,6 +1166,7 @@ local function updateRate(now)
         local lower = rateBelow(H.rate)
         if lower and now - (H.rateAt or -STEP_DOWN_GAP) >= STEP_DOWN_GAP then
             H.rate, H.rateAt = lower, now
+            if who and net.restCopies then net.restCopies(who) end -- (their line is full: no second copies)
             log("%s is %.1f s behind: updates down to %d/s", who and net.seats[who] and net.seats[who].name or "?", worst, lower)
         end
     elseif worst < LAG_LOW then
@@ -1255,6 +1256,7 @@ function battle.onClientMessage(seat, msg)
         return true
     end
     if msg.t ~= "lag" then return false end
+    if net.noteLoss then net.noteLoss(seat, msg.l) end -- (their line loses packets: a second copy of each)
     if not H then return true end
     H.deaf = H.deaf or {} -- whose connection lets no loose packets through
     H.deaf[seat] = msg.m == 0 and love.timer.getTime() - (H.startAt or 0) > 5 or nil
@@ -2144,7 +2146,8 @@ function battle.clientUpdate(dt)
     -- which update I'm on, a few times a second: the host lowers its rate if I fall behind
     if C.lastN and now - (C.lagSentAt or 0) >= battle.LAG_REPORT then
         C.lagSentAt = now
-        pcall(net.sendToHost, { t = "lag", n = C.lastN, m = motion.alive() and 1 or 0 })
+        pcall(net.sendToHost, { t = "lag", n = C.lastN, m = motion.alive() and 1 or 0,
+            l = net.lineLoss and floor(net.lineLoss() * 1000) / 1000 or nil })
     end
     for el, it in pairs(C.interp) do
         local a = math.min(1, (now - it.t0) / C.interval)

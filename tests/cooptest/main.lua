@@ -86,6 +86,33 @@ net._put(fakePeer, codec.encode({ t = "lobby" }), 0)
 check(#wire == 1 and wire[1].data:byte(1) ~= 0 and net._reassemble(fakePeer, 0, wire[1].data, 1000) == wire[1].data, "small messages go as they are")
 check(select(2, net._reassemble({}, 0, "\0" .. 999999 .. ":x", 200 * 1024)) == "bad", "a piece claiming too big a total is refused")
 
+-- second copies: whichever of a packet and its copy comes first counts, in order, once
+do
+  local L, P = net._lanes, {}
+  local sentOut = {}
+  local from = { send = function(_, data, ch) sentOut[#sentOut + 1] = { data = data, ch = ch } end }
+  for i = 1, 4 do net._put(from, "m" .. i, 1) end
+  net._put(from, ("b"):rep(10000), 1) -- (a big one: no copies)
+  local ordered = sentOut
+  sentOut = {}
+  love.timer.sleep(0.03)
+  check(L.send() and #sentOut == 1 and sentOut[1].ch == 2, "the copies of four small messages go in one loose packet, a big one's not at all")
+  local copies, got = sentOut[1].data, {}
+  local function take(data) got[#got + 1] = data end
+  L.ordered(P, 1, ordered[1].data, take) -- the 2nd is lost: 3 and 4 wait behind it, the copies come
+  check(#copies < 60 and L.copies(P, copies, take) and table.concat(got, ",") == "m1,m2,m3,m4", "the copies fill the gap, in order")
+  L.copies(P, copies, take)
+  for i = 2, 4 do L.ordered(P, 1, ordered[i].data, take) end
+  check(#got == 4, "and what comes after them is dropped")
+  for i = 5, #ordered do L.ordered(P, 1, ordered[i].data, take) end
+  check(#got == #ordered, "the big message's pieces come through behind them")
+  local head = function(ch, n, size) return love.data.pack("string", "<I1I4I2", ch, n, size) end
+  local n = #got
+  check(not L.copies(P, "\1" .. head(7, 1, 1) .. "x", take) and not L.copies(P, "\1" .. head(1, n + 1, 500) .. "x", take)
+    and not L.copies(P, "\1\1\1", take) and not L.copies(P, "\1" .. head(1, n + 1, 0), take), "junk copies are refused")
+  check(L.copies(P, "\1" .. head(1, n + 5000, 1) .. "x", take) and next(L.of(P).held[1]) == nil and #got == n, "copies of packets far ahead aren't kept")
+end
+
 local function freshNet()
     package.loaded["includes/mods/mnb_coop/coop_net"] = nil
     return require("includes/mods/mnb_coop/coop_net")

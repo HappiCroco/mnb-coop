@@ -305,10 +305,11 @@ end
 local Peer = {}
 Peer.__index = Peer
 
--- flag "unreliable": coop_net's loose channel (2), which is CTRL here, so it goes on Steam's LOOSE
+-- flag "unreliable" / "unsequenced": coop_net's loose channel (2), which is CTRL here, so it goes on
+-- Steam's LOOSE
 function Peer:send(data, channel, flag)
     if self.closed then return end
-    if flag == "unreliable" then return self.T:sendRaw(self, data, LOOSE, false) end
+    if flag == "unreliable" or flag == "unsequenced" then return self.T:sendRaw(self, data, LOOSE, false) end
     self.T:sendRaw(self, data, channel or 0, true)
 end
 function Peer:round_trip_time() return self.rtt end

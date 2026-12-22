@@ -87,6 +87,8 @@ function hud.draw()
                 rows[#rows + 1] = { m.alive() and late and ("Positions: their own packets, buffer " .. late .. " ms") or "Positions: with the battle (no packets get through)",
                     0.75, 0.85, 1 }
             end
+            local loss = net.lineLoss and net.lineLoss() or 0 -- (updates a lost packet held up; their second copies came in time)
+            rows[#rows + 1] = { string.format("Late updates made good: %d%%", math.floor(loss * 100 + 0.5)), 0.75, 0.85, 1 }
         end
     end
     if net.role == "host" and (net.blocked or 0) > 0 then
