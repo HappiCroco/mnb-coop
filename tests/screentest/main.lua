@@ -117,7 +117,11 @@ local function shot(name)
     local file = ("shots/%02d-%s.png"):format(shots, name)
     local bright, done = 0, false
     love.graphics.captureScreenshot(function(img)
-        img:encode("png", file)
+        local png = img:encode("png", file)
+        if os.getenv("SHOTS_TO") then -- a second copy, named by the screen (tools/menuPreview is git-ignored)
+            local f = io.open(os.getenv("SHOTS_TO") .. "/" .. name .. ".png", "wb")
+            if f then f:write(png:getString()) f:close() end
+        end
         -- how much of the page is painted: distinct colours over a grid, header and footer left out
         local seen = {}
         local k = img:getWidth() / 1280 -- (coop_window.lua makes the windows of two games on one PC smaller)
@@ -174,8 +178,83 @@ end
 
 -- ---------------------------------------------------------------- what is clicked
 local STEPS = {}
-local ORDER = { "menu", "options", "classic", "carryon", "campaign", "career", "squad", "keybinds", "globals" }
+local ORDER = { "gate", "menu", "options", "classic", "carryon", "campaign", "career", "squad", "keybinds", "globals" }
 local ROLE = os.getenv("ROLE")
+
+-- the start screen: asked at every start until the answer is remembered
+function STEPS.gate()
+    local gate, profile = M.gate, M.profile
+    local function start() -- the game just started: the main menu comes up
+        gate.asked = false
+        menuPage = 1
+        frames(3)
+        rested()
+    end
+    profile.settings.startWith = ""
+    profile.saveSettings()
+    start()
+    check(menuPage == gate.page, "the game starts with the choice")
+    shot("start-screen")
+    local b = find("coopGateMulti")
+    move(b.X + b.width / 2, b.Y + b.height / 2)
+    shot("start-screen-multiplayer")
+    clickOn("coopGateSingle")
+    check(menuPage == 1, "SINGLE PLAYER: the main menu")
+    frames(30)
+    check(menuPage == 1, "and it is not asked twice")
+    start()
+    check(menuPage == gate.page, "not remembered: the next start asks again")
+    clickOn("coopGateTick")
+    rested()
+    clickOn("coopGateSingle")
+    start()
+    check(menuPage == 1, "remembered: the next start goes straight to the main menu")
+    clickOn("coopOpen")
+    rested()
+    clickOn("coopBack")
+    check(menuPage == gate.page and gate.remember, "Back from the Multiplayer lobby shows the choice, ticked")
+    shot("start-screen-remembered")
+    rested()
+    clickOn("coopGateMulti")
+    check(menuPage == lobby.getPage(), "MULTIPLAYER: the lobby")
+    start()
+    check(menuPage == lobby.getPage(), "remembered: the next start goes straight to the lobby")
+    clickOn("coopBack")
+    rested()
+    clickOn("coopGateTick")
+    start()
+    check(menuPage == gate.page and not gate.remember, "the tick taken off: asked again")
+    -- the same answer in the game's Options
+    clickOn("coopGateSingle")
+    rested()
+    clickOn("menu_options")
+    rested()
+    shot("start-screen-option")
+    clickOn("coopGateOption")
+    check(profile.settings.startWith == "single", "Options: AT START goes to single player")
+    rested()
+    clickOn("coopGateOption")
+    check(profile.settings.startWith == "multi" and menuPage == 8, "then to multiplayer")
+    shot("start-screen-option-multiplayer")
+    start()
+    check(menuPage == lobby.getPage(), "and the next start opens the lobby")
+    menuPage = 8
+    rested()
+    clickOn("coopGateOption")
+    check(profile.settings.startWith == "", "and back to asking")
+    start()
+    -- a teammate accepts a Steam invite while the choice shows (steam and the connection stood in for)
+    local steam, net = M.steam, M.net
+    local was, joined = { steam.ok, steam.update, net.join, steam.updateGames }, nil
+    steam.ok, net.join, steam.updateGames = true, function(a) joined = a end, function() end
+    steam.update = function(_, _, take) if not joined then take("steam:1#AB") end end
+    frames(2)
+    steam.ok, steam.update, net.join, steam.updateGames = unpack(was, 1, 4)
+    check(joined == "steam:1#AB" and menuPage == lobby.getPage(), "a Steam invite goes straight to its lobby")
+    start()
+    clickOn("coopGateSingle")
+    rested()
+end
 
 function STEPS.menu()
     menuPage = 1

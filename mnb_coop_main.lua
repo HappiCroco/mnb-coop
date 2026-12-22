@@ -47,11 +47,13 @@ do
     local ok, err = pcall(landing.install)
     if not ok then print("[mnb_coop] Omaha's side boats: " .. tostring(err)) end
 end
+local gate = require("includes/mods/mnb_coop/coop_gate") -- the start screen: single player or multiplayer
+gate.install()
 
 net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, landing = landing, version = net.VERSION }
+    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
 -- love.load (main.lua:29), which runs after this file: so ours starts on the first frame.
@@ -74,7 +76,7 @@ local function steamJoinNow(address)
         mnbCoop.notice("Steam join: leave this lobby first, then accept again")
         return true
     end
-    if menuPage ~= 1 and menuPage ~= lobby.getPage() then return false end -- (intro, other screens: wait)
+    if menuPage ~= 1 and menuPage ~= lobby.getPage() and menuPage ~= gate.getPage() then return false end -- (intro, other screens: wait)
     profile.loadSettings()
     lobby.address = address
     lobby.preview = nil
@@ -282,11 +284,14 @@ function mnbCoop.registerMenuButtons()
     pcall(campaign.registerButtons) -- squad page switch
     local ok, err = pcall(lobby.registerButtons)
     if not ok then print("[mnb_coop] menu buttons: " .. tostring(err)) end
+    local okg, errg = pcall(gate.registerButtons)
+    if not okg then print("[mnb_coop] start screen buttons: " .. tostring(errg)) end
 end
 
 function mnbCoop.drawMenu()
     local ok, err = pcall(lobby.draw)
     if not ok then print("[mnb_coop] menu draw: " .. tostring(err)) end
+    gate.draw()
     local okt, errt = pcall(campaign.drawSquadTags) -- GOING / HOME on the co-op Squad screen
     if not okt then print("[mnb_coop] squad tags: " .. tostring(errt)) end
     local okp, errp = pcall(campaign.drawSquadPage) -- SOLDIERS 7-n, with a squad above six
@@ -318,6 +323,7 @@ if type(MainMenu) == "table" and type(MainMenu.activate) == "function" then
         end
         -- (the Squad panel only knows its own buttons)
         if id == "coopSquadPage" then return coopSquadPageButton() end
+        if id == "coopGateOption" then return coopGateOptionButton() end -- (nor does Options)
         return coopMainMenuActivate(id, ...)
     end
 end
@@ -406,6 +412,8 @@ function love.update(dt, ...)
         local okg, errg = pcall(function() steam.updateGames(lobby.listCard(), lobby.browsing()) end)
         if not okg then print("[mnb_coop] open games: " .. tostring(errg)) end
     end
+    local okq, errq = pcall(gate.update) -- after a waiting Steam join, which goes straight to its lobby
+    if not okq then print("[mnb_coop] start screen: " .. tostring(errq)) end
     local okm, errm = pcall(modSettingsSync.hostUpdate) -- host: my mod settings to the teammates
     if not okm then print("[mnb_coop] mod settings: " .. tostring(errm)) end
     pcall(lobby.updatePresence) -- where I am, for the others' lobby cards

@@ -797,6 +797,18 @@ a teammate's side: they go out when that answer changes (`SIGN_ONLY`).
 Both together, the 60-second synctest battle: ordered updates 12.2 → 6.6 KB/s; on a 30 KB/s line soldiers off by 7-10 px
 instead of 9-14, no jumps.
 
+## The start screen: single player or multiplayer (1.11.0, 2026-12-22)
+Owner: "introduce the 2 buttons of single player and multiplayer that we planned on when the player first joins the game with the
+mod ... it always gives the prompt until the person puts the reminder thing" (planned in tools/menuPrototype).
+- `coop_gate.lua`, a menu page of our own. `gate.update` opens it the first time the main menu shows after the game started (after the
+  intro and the first start's warning); once per start. "Remember my choice" keeps the answer in coop/settings.txt (`startWith` =
+  single / multi / empty); remembered, the game goes straight to the main menu or the Multiplayer lobby.
+- The game's Options page has the same answer in its top bar: AT START: ASK ME / SINGLE PLAYER / MULTIPLAYER.
+- Back from the lobby shows the screen again, after leaving co-op as before (`coopBackButton` first).
+- The look is the prototype's: the owner showed that picture when a plainer version left things out.
+- A Steam join goes past it: `steamJoinNow` takes the page too, and an invite that is quicker than the page keeps it away.
+- Only with game 1.0's menus (their kit draws it). Test: screentest step `gate`.
+
 ## Omaha: the teammates have the two side boats (1.10.1, 2026-12-22)
 Owner: "we need to make the player 2 and 3 fit with the two side boats". Game 1.0's way in (landingSequence.lua) has two escorts,
 scenery; the teammates' boats of 1.8.0 lay on top of them. Now a teammate's boat is the escort of its side
