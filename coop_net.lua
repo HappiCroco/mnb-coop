@@ -5,7 +5,8 @@
 -- and broadcasts the result.
 --
 -- Channels: 0 = the lobby and orders, 1 = the battle's updates, both reliable and in order;
--- 2 = positions, loose: a packet may be lost and nothing waits for it (coop_motion.lua).
+-- 2 = loose: a packet may be lost and nothing waits for it. Positions (coop_motion.lua), and second
+-- copies of the ordered packets, so that a lost one is made good at once (SECOND COPIES below).
 --
 -- The host guards itself (our own free "firewall", see GUARD below): a join code,
 -- a short deadline to say hello, per-connection rate limits, strikes for junk,
@@ -27,7 +28,7 @@ local function noteMods(diffs, who)
     end
 end
 
-net.VERSION = "1.9.1" -- co-op protocol; must match on both sides
+net.VERSION = "1.10.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -152,17 +153,146 @@ end
 -- reassembled before decoding. A codec message never starts with "\0".
 local CHUNK = 1000
 net.CHUNK = CHUNK
+local CHANNELS, LOOSE = 3, 2
+
+-- SECOND COPIES (2026-12-22). An ordered packet that gets lost is sent again only a round trip or more
+-- later, and everything behind it waits: on a 150 ms line losing 2%, one update in eight came too
+-- late for the smoothing (tests/linetest). So each ordered packet goes out again a few hundredths of a
+-- second later, in the lane where packets may be lost. Whichever comes first counts; the others are
+-- dropped. The ordered one stays the guarantee. Not for big messages (a whole battle, an avatar), and
+-- not to someone whose line is full (net.restCopies). The host sends one copy, and a second one to a
+-- teammate whose window reports losses (net.lineLoss, in its "lag" message); a teammate's few orders
+-- always get two.
+--   Nothing is added to the ordered packets: both sides count them, channel by channel, from the
+--   connection on. A packet of copies: "\1", then for each: channel, its number there, length, itself.
+local COPY = { TIMES = 2, GAP = 0.02, BIGGEST = 4, AHEAD = 64, HEAD = "<I1I4I2", HEAD_SIZE = 7, REST = 60, REST_MAX = 600 }
+COPY.FULL = 120                    -- ms: a round trip this much above the line's best means packets are queueing on it
+COPY.LATE = 0.1                    -- seconds after its copy: the ordered packet was lost, or waited for a lost one
+COPY.SLOW = 40 * 1024              -- bytes a second: how fast a big message is taken to get through
+COPY.LOSSY, COPY.FINE = 0.06, 0.01 -- share of such packets: a second copy above the first, one again below the other
+net.COPY = COPY
+local lanes = setmetatable({}, { __mode = "k" }) -- peer -> { sent, got, came, held, at (by channel), out, loss, theirs }
+
+local function laneOf(peer)
+    local l = lanes[peer]
+    if not l then
+        l = { sent = { [0] = 0, 0 }, got = { [0] = 0, 0 }, came = { [0] = 0, 0 }, held = { [0] = {}, {} }, at = { [0] = {}, {} }, out = {},
+            loss = 0, times = 1 }
+        lanes[peer] = l
+    end
+    return l
+end
+
+-- Are packets queueing up on this line? (the round trip against the best of the last minute or two)
+local function lineFull(peer, l, now)
+    if now < (l.askAt or 0) then return l.full end
+    l.askAt = now + 0.1
+    local ok, rtt = pcall(function() return peer:round_trip_time() end)
+    if not ok or type(rtt) ~= "number" then return false end
+    if not l.bestAt or now - l.bestAt > 60 then l.best, l.bestB, l.bestAt = l.bestB or rtt, rtt, now end
+    l.bestB = math.min(l.bestB, rtt)
+    l.full = rtt > math.min(l.best, l.bestB) + COPY.FULL
+    return l.full
+end
+
+local function sendOrdered(peer, data, channel, copies)
+    peer:send(data, channel, "reliable")
+    local l = laneOf(peer)
+    if not l.sent[channel] then return end
+    l.sent[channel] = l.sent[channel] + 1
+    local now = love.timer.getTime()
+    if copies and now >= (l.restUntil or 0) and not lineFull(peer, l, now) then
+        l.out[#l.out + 1] = { ch = channel, n = l.sent[channel], data = data,
+            left = net.role == "host" and math.min(l.times, COPY.TIMES) or COPY.TIMES, due = now + COPY.GAP }
+    end
+end
+
+-- The copies whose time has come, as few packets as they fit in. True if any went out.
+local function sendCopies()
+    local now, any = love.timer.getTime(), false
+    for peer, l in pairs(lanes) do
+        if #l.out > 0 then
+            local keep, parts, size = {}, {}, 0
+            local function out()
+                if #parts > 0 then
+                    pcall(peer.send, peer, "\1" .. table.concat(parts), LOOSE, "unsequenced")
+                    parts, size, any = {}, 0, true
+                end
+            end
+            for _, c in ipairs(l.out) do
+                if now >= c.due then
+                    if size + #c.data > CHUNK then out() end
+                    parts[#parts + 1] = love.data.pack("string", COPY.HEAD, c.ch, c.n, #c.data) .. c.data
+                    size = size + #c.data + COPY.HEAD_SIZE
+                    c.left, c.due = c.left - 1, now + COPY.GAP
+                end
+                if c.left > 0 then keep[#keep + 1] = c end
+            end
+            out()
+            l.out = keep
+        end
+    end
+    return any
+end
+
+-- the next packets in line, if their copies are here already
+local function giveHeld(peer, l, ch, take)
+    while lanes[peer] == l do -- (a message can end the session)
+        local data = l.held[ch][l.got[ch] + 1]
+        if not data then return end
+        l.got[ch] = l.got[ch] + 1
+        l.held[ch][l.got[ch]] = nil
+        l.at[ch][l.got[ch]] = love.timer.getTime()
+        take(data, ch)
+    end
+end
+
+-- An ordered packet came: take(data, channel), unless its copy was here first.
+local function orderedCame(peer, ch, data, take)
+    local l = laneOf(peer)
+    if not l.came[ch] then return take(data, ch) end
+    local n = l.came[ch] + 1
+    l.came[ch] = n
+    local copyAt = l.at[ch][n]
+    l.at[ch][n] = nil
+    l.loss = l.loss * 0.99 + (copyAt and love.timer.getTime() - copyAt > COPY.LATE and 0.01 or 0)
+    if n <= l.got[ch] then return end
+    l.got[ch] = l.came[ch]
+    l.held[ch][l.got[ch]] = nil
+    take(data, ch)
+    giveHeld(peer, l, ch, take)
+end
+
+-- A packet of copies came. False if it isn't one.
+local function copiesCame(peer, packet, take)
+    local l, at = laneOf(peer), 2
+    while at <= #packet do
+        if at + COPY.HEAD_SIZE - 1 > #packet then return false end
+        local ch, n, size = love.data.unpack(COPY.HEAD, packet, at)
+        at = at + COPY.HEAD_SIZE
+        if not l.got[ch] or size == 0 or size > CHUNK or at + size - 1 > #packet then return false end
+        if n > l.got[ch] and n <= l.got[ch] + COPY.AHEAD then l.held[ch][n] = packet:sub(at, at + size - 1) end
+        at = at + size
+    end
+    for ch = 0, 1 do giveHeld(peer, l, ch, take) end
+    return true
+end
 
 local function put(peer, data, channel)
     channel = channel or 0
     if #data <= CHUNK then
-        peer:send(data, channel, "reliable")
+        sendOrdered(peer, data, channel, true)
     else
         local head = "\0" .. #data .. ":"
         local first = CHUNK - #head
-        peer:send(head .. data:sub(1, first), channel, "reliable")
+        -- (on a line that carries 60 KB/s, copying the bursts too made twice as many updates late: only
+        -- where packets do get lost. And none at all while a whole battle is on its way.)
+        local l, copies = laneOf(peer), #data <= COPY.BIGGEST * CHUNK
+        if not copies then l.restUntil = math.max(l.restUntil or 0, love.timer.getTime() + math.min(10, #data / COPY.SLOW)) end
+        copies = copies and (l.times > 1 or net.role ~= "host")
+        sendOrdered(peer, head .. data:sub(1, first), channel, copies)
         for i = first + 1, #data, CHUNK - 1 do
-            peer:send("\0" .. data:sub(i, i + CHUNK - 2), channel, "reliable")
+            sendOrdered(peer, "\0" .. data:sub(i, i + CHUNK - 2), channel, copies)
         end
     end
     statWindow.msgsOut = statWindow.msgsOut + 1
@@ -199,6 +329,10 @@ local function reassemble(peer, channel, data, maxTotal)
     return nil
 end
 net._reassemble = reassemble
+net._lanes = { ordered = orderedCame, copies = copiesCame, send = sendCopies, of = laneOf } -- (tests)
+
+-- A connection begins or ends: nothing of an earlier one in the same slot stays.
+local function clearLanes(peer) lanes[peer], pending[peer] = nil, nil end
 
 local function send(peer, msg, channel)
     if not peer then return end
@@ -228,17 +362,46 @@ end
 
 -- Host: a small packet for everyone that may get lost, and holds nothing up (a channel of its own:
 -- enet makes a loose packet wait for the ordered ones sent before it on the same channel).
-local CHANNELS, LOOSE = 3, 2
 function net.broadcastLoose(data)
     if #data > CHUNK then return end
-    for _, peer in pairs(seatPeer) do pcall(peer.send, peer, data, LOOSE, "unreliable") end
+    -- ("unsequenced": enet throws away an "unreliable" one that a later one overtook, 10% of them on an
+    -- uneven line; coop_motion.lua sorts them out unit by unit)
+    for _, peer in pairs(seatPeer) do pcall(peer.send, peer, data, LOOSE, "unsequenced") end
     statWindow.msgsOut = statWindow.msgsOut + 1
 end
 
 -- Send what's queued now instead of at the next frame's service call.
 function net.flush()
+    sendCopies()
     if host then pcall(host.flush, host) end
     if shost then pcall(shost.flush, shost) end
+end
+
+-- Host: this teammate's line can't carry it all (the automatic rate just went down for them): no second
+-- copies for a minute, and twice as long each time it happens again. (Behind because packets get lost,
+-- on a line that isn't full: then the copies are what helps.)
+function net.restCopies(seat)
+    local peer = seatPeer[seat]
+    if not peer then return end
+    local l = laneOf(peer)
+    if l.times > 1 and not l.full then return end
+    l.rest = math.min(COPY.REST_MAX, (l.rest or COPY.REST / 2) * 2)
+    l.restUntil, l.out = love.timer.getTime() + l.rest, {}
+end
+
+-- Teammate: the share of the host's ordered packets that came late, their copy long here (0 to 1).
+function net.lineLoss()
+    local l = server and lanes[server]
+    return l and l.loss or 0
+end
+
+-- Host: what a teammate's window reports of it.
+function net.noteLoss(seat, share)
+    local peer = seatPeer[seat]
+    share = tonumber(share)
+    if not peer or not share then return end
+    local l = laneOf(peer)
+    if share > COPY.LOSSY then l.times = 2 elseif share < COPY.FINE then l.times = 1 end
 end
 
 -- Client: an order or a roster for the host (coop_squad.lua, coop_campaign.lua).
@@ -282,6 +445,7 @@ local hostDisconnect                           -- defined below
 local function drop(peer, why)
     if peerSeat[peer] then hostDisconnect(peer) end
     guard[peer] = nil
+    clearLanes(peer)
     pcall(peer.disconnect_now, peer)
     net.blocked = net.blocked + 1
     log("dropped a connection: %s", why)
@@ -692,6 +856,7 @@ local function reset(status)
     net.viaSteam = false
     peerSeat, seatPeer, avatarBytes, avatarImages = {}, {}, {}, {}
     guard, kickedIds, myJoinCode = {}, {}, nil
+    for peer in pairs(lanes) do lanes[peer] = nil end
     statWindow = { at = love.timer.getTime(), up = 0, down = 0, msgsOut = 0, msgsIn = 0 }
     net.stats = { upRate = 0, downRate = 0, totalUp = 0, totalDown = 0, msgsOutRate = 0, msgsInRate = 0 }
     net.joinCode, net.blocked = nil, 0
@@ -1048,6 +1213,7 @@ function net.update()
     for _, h in ipairs({ host or false, shost or false }) do
         if h and not serviceAll(h) then return end -- (false: the session was reset)
     end
+    if sendCopies() and host then pcall(host.flush, host) end
     if host or shost then updateStats(host, shost) end
     if net.role == "connecting" and net.connectStarted and love.timer.getTime() - net.connectStarted > (net.viaSteam and 15 or 10) then
         reset(net.viaSteam and "No answer from the host through Steam (is their lobby open?)"
@@ -1073,6 +1239,33 @@ function net.update()
     end
 end
 
+-- One packet, in its turn: from a joiner (through the guard), or from the host.
+local function hostTake(peer, data, channel)
+    local bad, kind
+    if data:byte(1) == 0 then
+        kind = "whole"
+        if not admit(peer, #data, "piece") then return end
+        data, bad = reassemble(peer, channel, data, GUARD.MAX_PACKET)
+        if bad then strike(peer, "bad piece") end
+    end
+    if data and admit(peer, #data, kind) then
+        local msg = codec.decode(data)
+        if type(msg) == "table" and type(msg.t) == "string" then
+            hostReceive(peer, msg)
+        else
+            strike(peer, "not a co-op message")
+        end
+    end
+end
+
+local function clientTake(peer, data, channel)
+    -- (16 MB: a whole battle comes to about 100 KB packed; 64 MB were buffered before)
+    data = reassemble(peer, channel, data, math.min(codec.HOST_LIMITS.string, 16 * 1024 * 1024))
+    if not data then return end
+    local msg = codec.decode(data, codec.HOST_LIMITS) -- battle state is big
+    if type(msg) == "table" and type(msg.t) == "string" then clientReceive(msg) end
+end
+
 -- One transport's events (the enet host, or the Steam one). False if the session was reset.
 function serviceAll(h)
     for _ = 1, 64 do
@@ -1083,6 +1276,7 @@ function serviceAll(h)
         end
         if not ev then break end
         if ev.type == "connect" then
+            clearLanes(ev.peer)
             if net.role == "connecting" and ev.peer == server then
                 send(server, { t = "hello", v = net.VERSION, game = currentVersion, card = myCard(), code = myJoinCode,
                     samePC = net.samePC or nil, mods = modcheck.mine() or nil })
@@ -1096,34 +1290,22 @@ function serviceAll(h)
             end
         elseif ev.type == "receive" then
             countIn()
-            if net.role == "host" then
-                local data, bad, kind = ev.data, nil, nil
-                if data:byte(1) == 0 then
-                    kind = "whole"
-                    if admit(ev.peer, #data, "piece") then
-                        data, bad = reassemble(ev.peer, ev.channel or 0, data, GUARD.MAX_PACKET)
-                        if bad then strike(ev.peer, "bad piece") end
-                    else
-                        data = nil
-                    end
+            local peer, channel = ev.peer, ev.channel or 0
+            local take = net.role == "host" and function(data, ch) hostTake(peer, data, ch) end
+                or peer == server and function(data, ch) clientTake(peer, data, ch) end
+            if take and channel ~= LOOSE then
+                orderedCame(peer, channel, ev.data, take)
+            elseif take and ev.data:byte(1) == 1 then
+                -- second copies (from a joiner their bytes count twice: here and when one is taken)
+                if net.role ~= "host" or admit(peer, #ev.data, "piece") then
+                    if not copiesCame(peer, ev.data, take) and net.role == "host" then strike(peer, "bad copies") end
                 end
-                if data and admit(ev.peer, #data, kind) then
-                    local msg = codec.decode(data)
-                    if type(msg) == "table" and type(msg.t) == "string" then
-                        hostReceive(ev.peer, msg)
-                    else
-                        strike(ev.peer, "not a co-op message")
-                    end
-                end
-            elseif ev.peer == server then
-                -- (16 MB: a whole battle comes to about 100 KB packed; 64 MB were buffered before)
-                local data = reassemble(ev.peer, ev.channel or 0, ev.data, math.min(codec.HOST_LIMITS.string, 16 * 1024 * 1024))
-                if data then
-                    local msg = codec.decode(data, codec.HOST_LIMITS) -- battle state is big
-                    if type(msg) == "table" and type(msg.t) == "string" then clientReceive(msg) end
-                end
+            elseif take then
+                take(ev.data, channel)
             end
+            if not host and not shost then return false end -- (a message ended the session)
         elseif ev.type == "disconnect" then
+            clearLanes(ev.peer)
             if net.role == "host" then
                 guard[ev.peer] = nil
                 hostDisconnect(ev.peer)

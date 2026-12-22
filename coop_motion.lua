@@ -38,6 +38,10 @@ local ENTRY, ENTRY_SIZE = "<I3i3i2I1", 9
 local PER_PACKET = 95      -- 855 bytes: one packet on any route (net.CHUNK)
 local KEEP_SENDING = 0.35  -- seconds a unit stays in the packets after it last moved: its stop arrives too
 local ALL_ONCE = 1         -- every unit at least this often, in seconds
+-- More movers than this: they take turns, each in every second packet (three times as many: every
+-- third). 113 men walking off the boats at Omaha took 28 KB/s, four times all the rest together; the
+-- teammate's side glides from place to place anyway.
+local CROWD = 40
 
 local H = nil -- { units = { [key] = { x, y, r, till } }, tick }
 
@@ -68,6 +72,9 @@ function motion.pack(p, keyOf, now, rate)
     if not H then return {} end
     H.tick = H.tick + 1
     local share = max(1, floor(rate * ALL_ONCE))
+    local many = H.movers or 0
+    local turns = many > CROWD * 3 and 3 or many > CROWD and 2 or 1
+    H.movers = 0
     local out, parts, seen = {}, {}, {}
     for _, name in ipairs(motion.LISTS) do
         for _, el in ipairs(type(p[name]) == "table" and p[name] or {}) do
@@ -84,7 +91,9 @@ function motion.pack(p, keyOf, now, rate)
                 if u.x and (abs(u.x - x) > 0.02 or abs(u.y - y) > 0.02 or abs(u.r - r) > 0.002) then u.till = now + KEEP_SENDING end
                 u.x, u.y, u.r = x, y, r
                 seen[key] = true
-                if now < u.till or (key + H.tick) % share == 0 then
+                local moving = now < u.till
+                if moving then H.movers = H.movers + 1 end
+                if (moving and (key + H.tick) % turns == 0) or (key + H.tick) % share == 0 then
                     parts[#parts + 1] = love.data.pack("string", ENTRY, key % 16777216, tenths(x, 8e6), tenths(y, 32000), turn(r))
                     if #parts == PER_PACKET then
                         out[#out + 1] = table.concat(parts)
