@@ -372,8 +372,19 @@ function campaign.onQuitAfterGameSaved()
     else
         return
     end
+    -- Through the game's ProfileStore (1.0): it numbers each save, and a load takes the highest number
+    -- of the save and its backups. Written straight to the file, the profile kept the number it had
+    -- when it was loaded, so after any save since then the game opened the backup instead. (It also
+    -- lets other mods' ways of saving in, German Side's two campaigns.)
+    local slot = player.gameType == 0 and "saveMNB3.lua" or "saveMNB2.lua"
+    local profiles = rawget(_G, "ProfileStore")
+    if type(profiles) == "table" and type(profiles.save) == "function" then
+        local ok, saved = pcall(profiles.save, slot, player)
+        if not ok or saved == false then print("[mnb_coop] your own profile was not saved on quit; the last save stands") end
+        return
+    end
     local data = serialize(player)
-    if data then pcall(realFs.write, player.gameType == 0 and "saveMNB3.lua" or "saveMNB2.lua", data) end
+    if data then pcall(realFs.write, slot, data) end
 end
 
 -- =============================================================================

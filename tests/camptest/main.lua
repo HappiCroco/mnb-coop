@@ -64,6 +64,14 @@ local realAfterQuit = love.filesystem.load("saveMNB3.lua")()
 check(realAfterQuit.name == "real" and realAfterQuit.dayz == 40 and realAfterQuit.option_volume == 4, "real save rewritten as the game would")
 campaign.active = true local coopAfter = love.filesystem.load("saveMNB3.lua")() campaign.active = false
 check(coopAfter.dayz == 6, "co-op progress saved on quit")
+-- on game 1.0 that save goes through ProfileStore, which gives it its number (else its backup is newer)
+check(campaign.enter(), "co-op again")
+local stored
+ProfileStore = { save = function(slot, p) stored = { slot, p, campaign.active } return true end }
+campaign.onQuitAfterGameSaved()
+ProfileStore = nil
+check(stored and stored[1] == "saveMNB3.lua" and stored[2] == player and player.name == "real" and stored[3] == false,
+    "quit saves the real profile through the game's ProfileStore, with co-op closed")
 check(campaign.reset() and not campaign.hasSave() and love.filesystem.getInfo("coop/campaign/saveMNB3.lua.old") ~= nil, "reset keeps .old")
 
 -- career XP from the host's battle lands on this teammate's co-op profile (and Classic save)
