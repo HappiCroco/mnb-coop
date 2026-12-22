@@ -973,14 +973,16 @@ end
 
 -- A double click on one of our buttons: the second click lands on the page the first one opened. On
 -- CLASSIC that is the mode select, whose event card lies right under our tab: it started a battle at
--- once (2026-12-21). For a moment after a click changed the page, menu clicks do nothing.
-local PAGE_REST = 0.45
-local pageChangedAt, restPress = -10, false
+-- once (2026-12-21). For a moment after a click changed the page, another click on the same spot does
+-- nothing. Only on the same spot: going quickly from tab to tab lost clicks (2026-12-22).
+local PAGE_REST, SAME_SPOT = 0.45, 15
+local pageChangedAt, pageChangedX, pageChangedY, restPress = -10, 0, 0, false
 local function inMenus() return type(player) == "table" and player.gameState ~= 0 end
 
 local coopMousepressed
 local function onMousepressed(x, y, button, ...)
     restPress = inMenus() and love.timer.getTime() - pageChangedAt < PAGE_REST
+        and math.abs(x - pageChangedX) < SAME_SPOT and math.abs(y - pageChangedY) < SAME_SPOT
     if restPress then return end
     local okc, usedc = pcall(cheats.mousepressed, x, y, button)
     if okc and usedc then return end -- (the test cheat panel, or placing an item)
@@ -1046,7 +1048,7 @@ local function onMousereleased(x, y, button, ...)
     pcall(squad.hostBeforeRelease, button) -- faces only reorder inside your own group
     local page = menuPage
     local r = { coopMousereleased(x, y, button, ...) }
-    if menuPage ~= page and inMenus() then pageChangedAt = love.timer.getTime() end
+    if menuPage ~= page and inMenus() then pageChangedAt, pageChangedX, pageChangedY = love.timer.getTime(), x, y end
     return unpack(r)
 end
 coopMousereleased = qmInput.wrap("mousereleased", function() return onMousereleased end)
