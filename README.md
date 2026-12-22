@@ -24,7 +24,8 @@ Everyone playing together needs the same version. The co-op's options (port, joi
 QuarterMaster's Mod Options screen (QuarterMaster 1.8 or newer); without it the defaults are used.
 
 ## Play
-Main menu → **Multiplayer**. The host clicks HOST A LOBBY. The game connects through Steam: teammates accept the host's
+The game asks at the start: **Single player** or **Multiplayer** (tick *Remember my choice* to stop it asking; Back from
+the Multiplayer screen shows the question again). Later: main menu → **Multiplayer**. The host clicks HOST A LOBBY. The game connects through Steam: teammates accept the host's
 invite (**INVITE A FRIEND**), click **Join Game** on the host in their Steam friends list, or paste the
 `steam:...#CODE` address the host copied and click JOIN. No port forwarding or tunnel needed. (A local address like
 `192.168.0.10:47913`, or a [playit.gg](https://playit.gg) UDP tunnel, still works too.) Each player's card shows where
