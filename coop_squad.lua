@@ -654,6 +654,7 @@ squad.HUD_LOCAL = HUD_LOCAL
 -- (trench.lua:560, 603) with no owner check.
 -- (mnb2Taunt calls the next wave for everyone: the host's call too)
 local HUD_HOST_ONLY = { mnb2Retreat = true, trenchRetreatz = true, trenchUp = true, trenchRetreat = true,
+    trenchForward = true, trenchBreakThrough = true, -- (advanceFromTrench: every allied soldier near it)
     mnb2Taunt = true }
 squad.HUD_HOST_ONLY = HUD_HOST_ONLY
 

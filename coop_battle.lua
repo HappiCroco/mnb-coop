@@ -998,8 +998,8 @@ local function hostScanSpawns()
                 if type(el) == "table" and not seen[el] then
                     seen[el] = true
                     local mk = made[el]
-                    if mk == false then
-                        -- a trail drop: each machine drops its own
+                    if mk == false or el.typez == "casingSmoke" then
+                        -- a trail drop, or a big gun's case smoking: each machine drops its own
                     elseif mk and PARTICLES[name] and mk.round == particleRounds then
                         -- a look: its seed, and what the game changed on it since it made it
                         H.seeds = H.seeds or {}
@@ -1734,7 +1734,7 @@ end
 -- Their soldiers' results come from the host when it leaves the report, as before.
 function battle.leaveReport()
     if not battle.inDebrief() then return end
-    pcall(function() clickSound:clone():play() end)
+    pcall(function() _G["weaponInspect" .. randNbr(5)]:clone():play() end)
     battle.stopView("you left the mission report; you'll join the host's next battle")
 end
 
@@ -1837,6 +1837,31 @@ local function dropTrail(list, p, drift)
     list[#list + 1] = d
 end
 
+-- Game 1.0's shell cases of big guns (cannonCasings.lua) fly by numbers of their own (vx, vy, height)
+-- and come to rest in player.particles. The host sends one once, as it leaves the gun: from there the
+-- game's own flight runs here too (nothing in it is random). Its sounds don't play on a teammate's
+-- machine by themselves, and the splash comes from the host. Returns true when it leaves this list.
+local casings = nil
+local function moveCasing(p, dt, resting)
+    if casings == nil then
+        local ok, m = pcall(require, "includes/cannonCasings")
+        casings = ok and type(m) == "table" and type(m.updateFlight) == "function" and m or false
+    end
+    if not casings then return true end
+    p.sounded = p.sounded or 0 -- (not sent: PARTICLE_HOST)
+    if resting then
+        casings.smoke(p, dt)
+        p.lifeSpan = p.lifeSpan - dt
+        p.alpha = math.min(255, 255 * p.lifeSpan)
+        return p.lifeSpan <= 0
+    end
+    local circle = createWaterCircle
+    createWaterCircle = function() end
+    local ok, gone = pcall(casings.updateFlight, p, dt)
+    createWaterCircle = circle
+    return not ok or gone
+end
+
 -- trails: this is player.particles (the game drops trails only there)
 local function moveParticles(list, dt, trails)
     if type(list) ~= "table" then return end
@@ -1845,6 +1870,9 @@ local function moveParticles(list, dt, trails)
         local p = list[i]
         if type(p) ~= "table" or type(p.x) ~= "number" or type(p.y) ~= "number" then
             table.remove(list, i)
+        elseif p.typez == "cannonCasing" then
+            local ok, gone = pcall(moveCasing, p, dt, trails)
+            if not ok or gone then table.remove(list, i) end
         else
             local lobbed = LOBBED[p.typez]
             if lobbed and steerLobbed(p, dt) then p.lifeSpan = -1 end
@@ -2132,6 +2160,14 @@ function battle.clientUpdate(dt)
         if a >= 1 then C.interp[el] = nil end
     end
     if not C.hostPaused then
+        -- the part of a second since missionTime last went up: 1.0's Omaha approach (sea, boats, fire,
+        -- titles) is drawn by missionTime + gameClock (landingSequence.lua), and only the host's battle
+        -- update counts gameClock: a teammate saw it move once a second
+        if C.clockAt ~= player.missionTime then
+            C.clockAt, gameClock = player.missionTime, 0
+        else
+            gameClock = math.min(1, (tonumber(gameClock) or 0) + dt)
+        end
         motion.update(dt, function(key)
             for k in pairs(INTERP) do
                 local l = C.lists[k]

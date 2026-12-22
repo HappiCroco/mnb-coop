@@ -606,6 +606,32 @@ the game is out. Every headless test passes on it (`MNB_VANILLA_DIR=<that>`), ga
 - **Game wrappers.** 1.0 wraps some of the same functions in love.load (sessionServices.lua: preGameAdmin,
   preMNB2Admin, spawnMNB2Wave, postMNB2Mission; Mazocore: postMissionAdmin, pause_optionButton, menu_backButton),
   after every mod's: theirs run outside ours and call ours, except Mazocore's while a Mazocore run is active.
+- **1.9.1 (2026-12-22): after the first evening on 1.0.** The headless tests never ran QuarterMaster's own code
+  and never saw the screen; `tests/screentest` does both: the game files as QuarterMaster patched them, in a real
+  window, clicked through, with a picture of every page, alone or as two connected games. It found, and these are fixed:
+  - QuarterMaster 2.5.0's patches for its options and keybinds pages don't match 1.0's menu: the pages open and
+    nothing draws them. coop_qmmenu.lua draws them, and puts MOD SETTINGS and KEYBINDS on the main menu; it steps
+    aside when QuarterMaster does it itself. (german-side carries the same file, script_qmMenu.lua: keep them identical.)
+  - A double click on CLASSIC landed on the mode select's event card and started it: for 0.45 s after a click changes
+    the page, menu clicks do nothing (PAGE_REST).
+  - A Classic battle left half way was carried on without a word: the lobby asks (CARRY ON / NEW BATTLE, lobby.ask;
+    campaign.classic.giveUp).
+  - The host with teammates couldn't leave a battle: 1.0's pause menu takes every click, so BACK TO LOBBY was only a
+    picture, and the game's own save-and-leave was refused. It is that entry now, SAVE & RETURN TO CO-OP.
+  - Omaha asked for the difficulty and the map cycle again, and SHUFFLE would have moved the sector: answered at once
+    (answerLanding). "Troops ready?" is still the host's.
+  - The mode photos were black (1.0 no longer loads those icons), GOING / HOME lay over long names.
+- **1.0 compared with 0.5.3b wherever the mod hooks in (2026-12-22, three read-only passes).** Fixed:
+  - protectTeammates never covered support calls: a strike only queues its blasts, which then went off without a cause.
+    They are queued as coopAlliedBlast now (coop_guard.lua); a howitzer's or Wespe's shell goes by whose gun it was.
+  - A teammate's Omaha approach moved once a second (gameClock is only counted by the host's battle update), a big gun's
+    shell case hung over the gun (its flight runs on each machine now, and its smoke is no longer sent), and 1.0's
+    status line under the mouse in the tactical view was missing.
+  - Enter opened the chat instead of saving a soldier's new name or closing a letter (comms.gameWantsEnter).
+  - The Squad screen's SOLDIERS 7-n button was invisible and dead on 1.0's panel.
+  - BREAK THROUGH and FORWARD in the trenches move everyone's men: the host's call (co-op has no Trench mode today).
+  - Left: a teammate can't right-click the M7 Priest to switch its fire; the ring in the ears after the Omaha hit and the
+    muffled voices there are only on the host's machine.
 - To look at in game: the MULTIPLAYER tile and the panels, the Omaha landing with teammates (1.0's own strike
   cutscene draws men in the boat, Landing.passenger; co-op's own boats for late joiners are still there), and a
   teammate's service records (they stay on the host's copy; results don't carry them yet).

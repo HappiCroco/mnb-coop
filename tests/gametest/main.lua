@@ -305,11 +305,10 @@ hostMan.health = 0
 frames(3)
 check(#sentOf("kia") == 1, "once, and not for the host's own")
 -- carried on later: nobody comes back
-pause_optionButton = pause_optionButton -- (the mod's: refuses with teammates in)
 local names, squadN = {}, SQ()
 for i = 1, squadN do names[i] = T()[i].name .. T()[i].health end
 pause = 1
-coopPauseLobbyButton()
+pause_optionButton()
 check(player.gameState == 1 and campaign.underWay(), "Back to lobby: the battle is saved under way")
 frames(5)
 coopBackButton() -- and out of co-op altogether
@@ -446,7 +445,7 @@ end
 -- ---------------------------------------------------------------- giving up a battle
 campaign.track()
 pause = 1
-coopPauseLobbyButton()
+pause_optionButton()
 menuPage = lobby.getHubPage()
 check(campaign.underWay(), "under way again")
 coopAbandonButton()
@@ -805,7 +804,7 @@ check(gone and #sentOf("kia") == 0, "one of ours falls: gone from our own roster
 check(campaign.store.get("campaign") ~= savedOwn, "saved at once")
 -- left half way, kept here for her
 pause = 1
-coopPauseLobbyButton()
+pause_optionButton()
 mnbCoop.registerMenuButtons()
 check(player == own and not campaign.guest and campaign.profile == own, "back to the lobby: our own campaign again")
 check(not campaign.underWay() and own.coopMission == nil, "with no battle of ours in it")

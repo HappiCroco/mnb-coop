@@ -94,6 +94,39 @@ standing(mine, 1500, 300)
 check(blastOn(mine, german), "a German blast hurts everyone")
 standing(mine, 1500, 300)
 check(not guard._within("allied", blastOn, mine, nil, "artyExplosion"), "an allied support strike spares the players' soldiers")
+-- the real calls only queue their blasts: they go off later, from the game's own queue
+local function queued(call)
+    player.delayedAction = {}
+    standing(mine, 1500, 300)
+    call()
+    local n = 0
+    for _ = 1, 400 do
+        for _, a in ipairs(player.delayedAction) do
+            if a.action == "createExplosion" or a.action == "coopAlliedBlast" then
+                n, a.arg2, a.arg3 = n + 1, 1500, 300 -- (right on him)
+            end
+        end
+        delayUpdate(0.1)
+    end
+    return n > 0, mine.dead ~= 0 or mine.health < 100
+end
+local went, hurt = queued(function() alliedArtyFire(1500, 300, 1) end)
+check(went and not hurt, "allied artillery, called and landed, spares him")
+went, hurt = queued(function() hvyMortarIncoming(1500, 300) end)
+check(went and not hurt, "heavy mortars too")
+went, hurt = queued(function() p47Strafing(1500, 300, 1) end)
+check(went and not hurt, "and a P-47's strafing")
+went, hurt = queued(function() germanArtyIncoming(1500, 300, 1) end)
+check(went and hurt, "German artillery still hurts him")
+went, hurt = queued(function()
+    howitzerArtyIncoming(1500, 300, 0, { tag = "germHowitzer", faction = "axis", id = -5, penetration = 0, health = 100 }, 0)
+end)
+check(went and hurt, "a German howitzer, through the same call as ours, too")
+went, hurt = queued(function()
+    howitzerArtyIncoming(1500, 300, 0, { tag = "howitzer", faction = "allied", id = -6, penetration = 0, health = 100 }, 0)
+end)
+check(went and not hurt, "our own howitzer doesn't")
+player.delayedAction = {}
 standing(mine, 1500, 300)
 local plain = net.isOn
 net.isOn = function(id, default) if id == "protectTeammates" then return false end return plain(id, default) end

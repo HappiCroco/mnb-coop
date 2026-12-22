@@ -30,6 +30,7 @@ local squad = require("includes/mods/mnb_coop/coop_squad")
 local defense = require("includes/mods/mnb_coop/coop_defense")
 local wallet = require("includes/mods/mnb_coop/coop_wallet")
 local qmInput = require("includes/mods/mnb_coop/coop_qminput")
+require("includes/mods/mnb_coop/coop_qmmenu") -- QuarterMaster's mod settings pages on game 1.0
 local ribbons = require("includes/mods/mnb_coop/coop_ribbons")
 local steam = require("includes/mods/mnb_coop/coop_steam")
 local cheats = require("includes/mods/mnb_coop/coop_cheats") -- F6 test panel (option testCheats)
@@ -282,6 +283,8 @@ function mnbCoop.drawMenu()
     if not ok then print("[mnb_coop] menu draw: " .. tostring(err)) end
     local okt, errt = pcall(campaign.drawSquadTags) -- GOING / HOME on the co-op Squad screen
     if not okt then print("[mnb_coop] squad tags: " .. tostring(errt)) end
+    local okp, errp = pcall(campaign.drawSquadPage) -- SOLDIERS 7-n, with a squad above six
+    if not okp then print("[mnb_coop] squad page: " .. tostring(errp)) end
     love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -307,6 +310,8 @@ if type(MainMenu) == "table" and type(MainMenu.activate) == "function" then
             mnbCoop.notice(CLOSED[id] .. " isn't played in co-op: leave the Multiplayer lobby first")
             return
         end
+        -- (the Squad panel only knows its own buttons)
+        if id == "coopSquadPage" then return coopSquadPageButton() end
         return coopMainMenuActivate(id, ...)
     end
 end
@@ -364,6 +369,22 @@ local function huntFrame()
     hunt.start, hunt.told, hunt.next = os.clock(), 0, 4
 end
 
+-- On the way to Omaha the game asks for the difficulty (training or war) and the map cycle (shuffle or
+-- in order), and the boats wait for the answers. In co-op both are settled: the difficulty in the
+-- ready room, the map by the sector (shuffled, it would be somewhere else). War and in order, at
+-- once. "Troops ready?", with the game's brief, stays the host's.
+local LANDING_ANSWERS = { [-3] = "diffSelect2Button", [-5] = "diffSelect4Button" }
+local function answerLanding()
+    if player.gainz ~= 1 or player.landed ~= 0 or player.gameType == 1 then return end
+    local answer = LANDING_ANSWERS[player.beachFade]
+    if not answer or type(_G[answer]) ~= "function" then return end
+    local ok, err = pcall(_G[answer])
+    if not ok then print("[mnb_coop] landing: " .. tostring(err)) end
+end
+
+local okFeedback, feedback = pcall(require, "includes/tacticalFeedback")
+if not okFeedback or type(feedback) ~= "table" or type(feedback.update) ~= "function" then feedback = nil end
+
 local coopUpdate = love.update
 function love.update(dt, ...)
     pcall(huntFrame)
@@ -398,6 +419,9 @@ function love.update(dt, ...)
             pcall(squad.clientHud)   -- the game's HUD buttons, from this window's camera and menu page
         end
         pcall(squad.clientHover) -- the game's soldier card and tooltips on mouse-over (and the mission report's)
+        -- 1.0's status line of the soldier under the mouse in the tactical view (F9): the game does it in
+        -- its battle update (sessionServices.lua), which doesn't run here
+        if feedback then pcall(feedback.update, player, dt) end
         return
     end
     if campaign.active then
@@ -419,6 +443,7 @@ function love.update(dt, ...)
         if type(player) == "table" and player.gameState == 0 then
             local okk, errk = pcall(campaign.watchCasualties) -- who fell this frame: final, and his player is told
             if not okk then print("[mnb_coop] casualties: " .. tostring(errk)) end
+            answerLanding()
         end
         local okl, errl = pcall(campaign.updateLeavers) -- a leaver's soldiers walk off; newcomers come in
         if not okl then print("[mnb_coop] leavers: " .. tostring(errl)) end
@@ -562,13 +587,10 @@ end
 -- Battle HUD pass: number keys follow your own soldiers in co-op (coop_squad.lua).
 local coopButtonEngine = buttonEngine
 squad.setGameButtonEngine(coopButtonEngine) -- teammates build their HUD buttons with it
-local coopAddPauseLobby = function() end -- set further down (the pause menu's BACK TO LOBBY)
 function buttonEngine(...)
     local result = coopButtonEngine(...)
     local ok, err = pcall(squad.hostAfterButtonEngine)
     if not ok then print("[mnb_coop] squad keys: " .. tostring(err)) end
-    local okp, errp = pcall(coopAddPauseLobby) -- the host's BACK TO LOBBY in the pause menu
-    if not okp then print("[mnb_coop] pause menu: " .. tostring(errp)) end
     return result
 end
 
@@ -795,71 +817,34 @@ coopKeyreleased = qmInput.wrap("keyreleased", function() return onKeyreleased en
 -- teammates' H and Alt release are run through the game's own key handlers
 squad.setGameKeys(coopKeypressed, coopKeyreleased)
 
--- Pause > Options saves and leaves the battle (urb_engine.lua:45012): with teammates in the
--- battle it stays closed (it would drop everyone on the options page); BACK TO LOBBY, below,
--- is the way out.
+-- Game 1.0's pause menu (pauseMenu.lua) has its own SAVE & RETURN TO MAIN MENU (pause_option): it
+-- saves the battle, to be carried on later, and puts the profile back. With teammates in the battle
+-- everyone lands in the lobby: their view ends with the battle. (Until 1.9.0 it was refused with
+-- teammates in, for a BACK TO LOBBY entry of ours that 1.0's menu never lets you click.)
 local coopPauseOption = pause_optionButton
 function pause_optionButton(...)
-    if net.role == "host" and net.playerCount() > 1 and type(player) == "table" and player.gameState == 0 then
-        local text = "Options are closed while teammates are in the battle: use Back to lobby"
-        if not pcall(anounceStuff, text) then mnbCoop.notice(text) end
-        pcall(function() poop:clone():play() end)
-        return
-    end
-    if coopPauseOption then return coopPauseOption(...) end
-end
-
--- BACK TO LOBBY: a fifth entry in the host's pause menu while teammates are in the battle
--- (there was no way back to the multiplayer screen; a menu entry of its own rather than the
--- Options button). It does what the game's
--- Options does (saves the battle so it can be carried on later, and puts the profile back),
--- then everyone lands in the lobby: the teammates' view ends with the battle.
--- The game's pause items are at y 420/480/540/600, centred (drawFiles.lua:1676-1704).
-local PAUSE_LOBBY_Y = 660
-local PAUSE_LOBBY_TEXT = "Back to lobby"
-
-local function pauseLobbyShown()
-    return net.role == "host" and net.playerCount() > 1 and not battle.viewing and type(player) == "table"
-        and player.gameState == 0 and pause == 1 and (tonumber(rawget(_G, "quitConfirm")) or 0) == 0
-end
-
-local function pauseLobbyRect()
-    local font = bigFont or love.graphics.getFont()
-    local w = font:getWidth(PAUSE_LOBBY_TEXT)
-    return 640 - w / 2, PAUSE_LOBBY_Y - 2, w, 28
-end
-
-function coopPauseLobbyButton()
-    if not pauseLobbyShown() then return end
-    if coopPauseOption then coopPauseOption() end -- the game's save-and-leave
+    local together = net.role == "host" and net.playerCount() > 1 and type(player) == "table" and player.gameState == 0
+    local left = coopPauseOption(...)
+    if left == false or not together then return left end -- (false: it couldn't be saved, the battle stays open)
     pause = 0
     menuPage = lobby.getPage()
     mouseOverText = ""
     net.status = "The battle is saved; everyone is back in the lobby"
+    return left
 end
 
-function coopAddPauseLobby()
-    if not pauseLobbyShown() then return end
-    local x, y, w, h = pauseLobbyRect()
-    buttons[#buttons + 1] = Button.new(x + (player.screenx or 0), y + (player.screeny or 0), w, h, "coopPauseLobby",
-        "active", true, "Saves the battle (carry it on later) and takes everyone back to the co-op lobby")
-end
-
-local function drawPauseLobby()
-    if not pauseLobbyShown() then return end
-    local x, y, w, h = pauseLobbyRect()
-    local mx, my = love.mouse.getPosition()
-    local hot = mx > x and mx < x + w and my > y and my < y + h
-    love.graphics.push("all")
-    love.graphics.origin()
-    love.graphics.setFont(bigFont or love.graphics.getFont())
-    love.graphics.setColor(1, 1, 1, 1)
-    local black = { 0, 0, 0, 1 }
-    for _, d in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
-        love.graphics.printf({ black, PAUSE_LOBBY_TEXT }, d[1], PAUSE_LOBBY_Y + d[2], 1280, "center")
+-- ... and says where it goes
+local okPause, pauseMenu = pcall(require, "includes/pauseMenu")
+if okPause and type(pauseMenu) == "table" and type(pauseMenu.draw) == "function" then
+    local coopPauseDraw = pauseMenu.draw
+    function pauseMenu.draw(...)
+        if net.role ~= "offline" or campaign.active or campaign.classic.active then
+            for _, b in ipairs(buttons) do
+                if b.label == "pause_option" and b.title then b.title = "SAVE & RETURN TO CO-OP" end
+            end
+        end
+        return coopPauseDraw(...)
     end
-    love.graphics.printf({ hot and { 0.8, 0.15, 0.15, 1 } or { 1, 1, 1, 1 }, PAUSE_LOBBY_TEXT }, 0, PAUSE_LOBBY_Y, 1280, "center")
-    love.graphics.pop()
 end
 
 local coopDraw = love.draw
@@ -941,8 +926,6 @@ function love.draw(...)
     else
         coopDraw(...)
         if okm and unstub then unstub() end
-        local okp, errp = pcall(drawPauseLobby)
-        if not okp then print("[mnb_coop] pause menu: " .. tostring(errp)) end
     end
     local okf, errf = pcall(squad.drawFaceFrames)
     if not okf then print("[mnb_coop] face frames: " .. tostring(errf)) end
@@ -965,8 +948,17 @@ function love.draw(...)
     pcall(mnbCoop.drawToasts) -- error and notice pop-ups, on top of everything
 end
 
+-- A double click on one of our buttons: the second click lands on the page the first one opened. On
+-- CLASSIC that is the mode select, whose event card lies right under our tab: it started a battle at
+-- once (2026-12-21). For a moment after a click changed the page, menu clicks do nothing.
+local PAGE_REST = 0.45
+local pageChangedAt, restPress = -10, false
+local function inMenus() return type(player) == "table" and player.gameState ~= 0 end
+
 local coopMousepressed
 local function onMousepressed(x, y, button, ...)
+    restPress = inMenus() and love.timer.getTime() - pageChangedAt < PAGE_REST
+    if restPress then return end
     local okc, usedc = pcall(cheats.mousepressed, x, y, button)
     if okc and usedc then return end -- (the test cheat panel, or placing an item)
     local okp, usedp = pcall(comms.mousepressed, x, y, button) -- the middle button's ping; an open wheel
@@ -994,6 +986,10 @@ end
 
 local coopMousereleased
 local function onMousereleased(x, y, button, ...)
+    if restPress then -- (that press was not taken: nor is its release)
+        restPress = false
+        return
+    end
     local okc, usedc = pcall(cheats.mousereleased, x, y, button)
     if okc and usedc then return end
     local okp, usedp = pcall(comms.mousereleased, x, y, button)
@@ -1025,7 +1021,10 @@ local function onMousereleased(x, y, button, ...)
         if okg and opened then return end
     end
     pcall(squad.hostBeforeRelease, button) -- faces only reorder inside your own group
-    return coopMousereleased(x, y, button, ...)
+    local page = menuPage
+    local r = { coopMousereleased(x, y, button, ...) }
+    if menuPage ~= page and inMenus() then pageChangedAt = love.timer.getTime() end
+    return unpack(r)
 end
 coopMousereleased = qmInput.wrap("mousereleased", function() return onMousereleased end)
 -- teammates' move orders are replayed through the game's own release handler

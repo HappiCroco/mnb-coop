@@ -486,7 +486,19 @@ function classic.battleUnderWay()
     local c = store.table("classic")
     local side = pickedSide()
     if c and side then c = careerIn(c, side) end
-    return c ~= nil and (tonumber(c.ui_gameStarted) or 0) ~= 0
+    return c ~= nil and (tonumber(c.ui_gameStarted) or 0) ~= 0, c
+end
+
+-- Give that battle up: the next co-op Classic starts at the mode select. It counts for nothing.
+function classic.giveUp()
+    if classic.active then return false end
+    local save = store.table("classic")
+    if type(save) ~= "table" then return false end
+    local side = pickedSide()
+    local c = side and careerIn(save, side) or save
+    c.ui_gameStarted, c.ui_mapReset, c.gameState = 0, 1, 1
+    local data = serialize(save)
+    return data ~= nil and store.set("classic", data) == true
 end
 
 -- Open the co-op Classic profile. Returns false (and a reason) if it can't.
@@ -3910,9 +3922,9 @@ function campaign.drawSquadTags()
     for slot = 1, 6 do
         local going = campaign.isGoing(slot)
         local bx, by, bw = slotBox(slot)
-        -- (1.0's rows: right of the name, left of the slot number; the old cards: top left)
+        -- (1.0's rows: under the name, between the role and the health; the old cards: top left)
         local x, y = bx + 6, by + 4
-        if newSquadPanel() then x, y = bx + bw - 96, by + 12 end
+        if newSquadPanel() then x, y = bx + bw - 98, by + 43 end
         love.graphics.setColor(0, 0, 0, 1)
         love.graphics.print(going and "GOING" or "HOME", x + 1, y + 1)
         if going then love.graphics.setColor(0.45, 0.8, 0.35, 1) else love.graphics.setColor(0.75, 0.75, 0.75, 1) end
@@ -3920,9 +3932,10 @@ function campaign.drawSquadTags()
     end
     local hint = "You bring " .. campaign.share() .. " soldiers (alone, two grunts come along): pick them in the ready room, or right-drag a card onto another here."
     love.graphics.setColor(0, 0, 0, 1)
-    love.graphics.print(hint, 51, 656)
+    local hintY = newSquadPanel() and 649 or 655 -- (1.0: between its panels and its Back button)
+    love.graphics.print(hint, 51, hintY + 1)
     love.graphics.setColor(0.85, 0.85, 0.85, 1)
-    love.graphics.print(hint, 50, 655)
+    love.graphics.print(hint, 50, hintY)
     if drag then
         local s = campaign.profile and campaign.profile.deployedTroops[drag]
         local mx, my = love.mouse.getPosition()
@@ -3950,14 +3963,22 @@ function campaign.setPage(page)
     campaign.page = page
 end
 
+local PAGE_BUTTON = { x = 258, y = 673, w = 208, h = 39 } -- (right of 1.0's Back, its size)
+
 function campaign.onSquadPage()
     return SQUAD_PAGES[menuPage] == true
 end
 
 function campaign.registerButtons()
     if not campaign.active or not SQUAD_PAGES[menuPage] or coopSquadMax() <= 6 then return end
-    buttons[#buttons + 1] = Button.new(150, 686, 230, 30, "coopSquadPage", "active", true,
+    buttons[#buttons + 1] = Button.new(PAGE_BUTTON.x, PAGE_BUTTON.y, PAGE_BUTTON.w, PAGE_BUTTON.h, "coopSquadPage", "active", true,
         "Show the other soldiers of the co-op squad on this screen")
+end
+
+function campaign.drawSquadPage()
+    local label = campaign.squadPageLabel()
+    local ui = require("includes/mods/mnb_coop/coop_ui")
+    if label then ui.button(PAGE_BUTTON.x, PAGE_BUTTON.y, PAGE_BUTTON.w, PAGE_BUTTON.h, label, { size = { "mid", "small" } }) end
 end
 
 function coopSquadPageButton()
