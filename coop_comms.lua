@@ -352,6 +352,14 @@ local function dropLast(s)
 end
 
 -- Returns true when the key was ours.
+-- Game 1.0 uses Enter itself: it saves a soldier's new name on the Squad screen and closes a letter.
+function comms.gameWantsEnter()
+    if type(player) ~= "table" or player.gameState == 0 then return false end
+    if menuPage == 3 and (tonumber(rawget(_G, "changeName")) or 0) ~= 0 then return true end
+    local letters = rawget(_G, "MemorialView")
+    return type(letters) == "table" and type(letters.reading) == "function" and letters.reading() and true or false
+end
+
 function comms.keypressed(key)
     if typing then
         if key == "return" or key == "kpenter" then
@@ -370,6 +378,7 @@ function comms.keypressed(key)
     end
     if not comms.active() then return false end
     if key == "return" or key == "kpenter" then
+        if comms.gameWantsEnter() then return false end
         comms.openChat()
         return true
     end

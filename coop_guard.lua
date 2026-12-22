@@ -87,7 +87,10 @@ guard._within = within
 
 -- allied support calls (their arguments don't name the caller)
 local STRIKES = { "alliedArtyIncoming", "hvyMortarIncoming", "precisionStrikeIncoming", "alliedBomb", "alliedStrafe",
-    "p47Strafing", "howitzerArtyIncoming" }
+    "p47Strafing", "howitzerArtyIncoming", "wespeArtyIncoming" }
+-- ... and the two that German guns fire through as well: only the gun says whose shell it is
+-- (wespeArtyIncoming: the Wespe, and 1.0's M7 Priest)
+local GERMAN_TOO = { howitzerArtyIncoming = true, wespeArtyIncoming = true }
 -- weapon hits whose arguments carry the shooter (bazookaHit: arg4, the soldier) or a thrown
 -- grenade's sources (fragBlast: ribbon and memorial sources)
 local HITS = { "bazookaHit", "bazookaHit2", "shrekHit", "stuartHit", "greyHit", "pumaHit", "priestHit", "fragBlast",
@@ -114,10 +117,26 @@ function guard.install(squadModule)
             return coopExploDamageCheck(dude, explo, ...)
         end
     end
+    -- A strike only queues its blasts (player.delayedAction, run seconds later by delayUpdate): until
+    -- 2026-12-22 they went off with nobody as their cause and hurt everyone. Queued under a name of
+    -- ours, they still know.
+    function coopAlliedBlast(...) return within("allied", createExplosion, ...) end
     for _, name in ipairs(STRIKES) do
         local fn = rawget(_G, name)
         if type(fn) == "function" then
-            _G[name] = function(...) return within("allied", fn, ...) end
+            _G[name] = function(...)
+                -- (a gun's shell names the gun: the German howitzer comes through here too)
+                local src = sourceOf(...) or (not GERMAN_TOO[name] and "allied" or nil)
+                local queue = type(player) == "table" and player.delayedAction
+                local n = type(queue) == "table" and #queue or 0
+                local r = { within(src, fn, ...) }
+                if src and src ~= "axis" and active() and type(queue) == "table" then
+                    for k = n + 1, #queue do
+                        if queue[k].action == "createExplosion" then queue[k].action = "coopAlliedBlast" end
+                    end
+                end
+                return unpack(r)
+            end
         end
     end
     for _, name in ipairs(HITS) do

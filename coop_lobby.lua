@@ -44,6 +44,9 @@ local GAMES = { x = CARD.x + CARD.step, y = CARD.y, w = 2 * CARD.step - 12, h = 
 local FIELD = { x = CONN.x + 20, y = CONN.y + 62, w = CONN.w - 40, h = 34 }
 local MODE = { y = 498, h = 170, camp = 40, classic = 650, w = 590 }
 local SIDE = { us = { MODE.classic + 404, MODE.y + 62, 165, 34 }, german = { MODE.classic + 404, MODE.y + 104, 165, 34 } }
+-- "a Classic battle is under way", over the lobby (lobby.ask)
+local ASK = { x = 430, y = 220, w = 420, h = 262 }
+local ASK_BUTTONS = { { id = "coopAskCarryOn", y = 96 }, { id = "coopAskNew", y = 146 }, { id = "coopAskCancel", y = 196 } }
 -- campaign map
 local AREA = { x = 40, y = ui.TOP, w = 212, h = 74, step = 82 }
 local MAP = { x = 264, y = ui.TOP, w = 590, h = 522 }
@@ -1047,7 +1050,12 @@ function lobby.registerButtons()
         return
     end
     local at = screen()
+    if at ~= "lobby" or not canStart() then lobby.ask = nil end
     if not at then return end
+    if lobby.ask then -- (the question over the lobby: nothing under it can be clicked)
+        for _, b in ipairs(ASK_BUTTONS) do addButton(ASK.x + 24, ASK.y + b.y, ASK.w - 48, 40, b.id) end
+        return
+    end
     if at ~= "room" then
         for _, t in ipairs(tabRects()) do addButton(t.x, t.y, t.w, t.h, t.off and "coopNothing" or ("coopTab_" .. t.id), t.tip) end
     end
@@ -1238,12 +1246,12 @@ function coopCmdRespecButton()
 end
 
 -- Co-op Classic (coop_defense.lua): the game's Classic, with the defense layout
-function coopClassicButton()
+local function openClassic()
     if not canStart() then return notice("Only the host starts battles") end
     -- READY is asked once the host picks a mode (the ready room, lobby.gate). A battle under
     -- way in the co-op Classic save is carried on at once, with no mode to pick: so it is
     -- asked here, before it starts (otherwise it skips the ready).
-    if campaign.classic.battleUnderWay() and not lobby.gate("CO-OP CLASSIC (carry on)", coopClassicButton) then return end
+    if campaign.classic.battleUnderWay() and not lobby.gate("CO-OP CLASSIC (carry on)", openClassic) then return end
     if campaign.active then pcall(campaign.exit) end -- Classic has its own save
     -- co-op Classic runs on its own Classic profile (coop/classic), never the real one
     local ok, why = campaign.classic.enter()
@@ -1253,6 +1261,41 @@ function coopClassicButton()
     lobby.fieldFocus = false
     if mnbCoop and mnbCoop.defense then mnbCoop.defense.armed = true end
     menu_classicButton()
+end
+
+-- The game drops you straight into a Classic battle left half way: ask first (over the lobby).
+lobby.ask = nil -- { wave, sure = a first click on NEW BATTLE }
+function coopClassicButton()
+    if not canStart() then return notice("Only the host starts battles") end
+    local under, save = campaign.classic.battleUnderWay()
+    if not under then return openClassic() end
+    click()
+    lobby.fieldFocus = false
+    lobby.ask = { wave = tonumber(save.currentWave) or 0 }
+    menuPage = lobby.getPage()
+    mouseOverText = ""
+end
+
+function coopAskCarryOnButton()
+    lobby.ask = nil
+    openClassic()
+end
+
+function coopAskNewButton()
+    if not lobby.ask then return end
+    if not lobby.ask.sure then
+        click()
+        lobby.ask.sure = true
+        return
+    end
+    lobby.ask = nil
+    if not campaign.classic.giveUp() then return notice("The co-op Classic save couldn't be written") end
+    openClassic()
+end
+
+function coopAskCancelButton()
+    click()
+    lobby.ask = nil
 end
 
 function coopOptionsButton()
@@ -1605,6 +1648,19 @@ local function drawConnection()
     for _, b in ipairs(connButtons()) do ui.button(x + b[4], y + b[5], b[6], b[7], b[2], b[8]) end
 end
 
+-- The mode's photo. Game 1.0 no longer loads the old menu's icons: its own mode photos there.
+local PHOTOS = { campaign = { "campaingIcon1", "ui/menuCampaign.jpg" }, classic = { "classicIcon1", "ui/menuTrench.jpg" } }
+local photos = {}
+local function modePhoto(mode)
+    local old = rawget(_G, PHOTOS[mode][1])
+    if old then return old end
+    if photos[mode] == nil then
+        local ok, img = pcall(love.graphics.newImage, PHOTOS[mode][2], { mipmaps = true })
+        photos[mode] = ok and img or false
+    end
+    return photos[mode] or nil
+end
+
 local function drawMode(x, img, title, lines, enabled, hotW)
     local y, w, h = MODE.y, MODE.w, MODE.h
     local hot = enabled and ui.hovered(x, y, hotW or w, h)
@@ -1697,9 +1753,9 @@ local function drawLobby()
     drawConnection()
     local lines = campaignLines()
     if not leading() then lines[3] = seatName(net.leader) .. " picks the missions" end
-    drawMode(MODE.camp, campaingIcon1, "CAMPAIGN", lines, true)
+    drawMode(MODE.camp, modePhoto("campaign"),"CAMPAIGN", lines, true)
     local picked = lobby.side()
-    drawMode(MODE.classic, classicIcon1, "CLASSIC", { net.isOn("classicDefense", true) and "Defend the middle" or "Hold the line",
+    drawMode(MODE.classic, modePhoto("classic"),"CLASSIC", { net.isOn("classicDefense", true) and "Defend the middle" or "Hold the line",
         canStart() and "Waves until you break" or "The host starts it" }, canStart(), picked and SIDE.us[1] - MODE.classic - 8 or nil)
     if picked then
         ui.line("Play as", SIDE.us[1], MODE.y + 34, SIDE.us[3], "left", "small", ui.SOFT)
@@ -1709,6 +1765,19 @@ local function drawLobby()
         end
     end
     drawFooter("Back", 80, "Co-op " .. net.VERSION)
+    if lobby.ask then
+        love.graphics.setColor(0, 0, 0, 0.7)
+        love.graphics.rectangle("fill", 0, 0, 1280, 720)
+        ui.panel(ASK.x, ASK.y, ASK.w, ASK.h)
+        ui.color(ui.RED)
+        love.graphics.rectangle("fill", ASK.x, ASK.y, ASK.w, 4)
+        ui.line("A CLASSIC BATTLE IS UNDER WAY", ASK.x + 24, ASK.y + 22, ASK.w - 48, "center", { "big", "mid", "small" })
+        ui.line("You left it at wave " .. lobby.ask.wave, ASK.x + 24, ASK.y + 58, ASK.w - 48, "center", "small", ui.SOFT)
+        local labels = { "CARRY ON", lobby.ask.sure and "SURE? IT WILL BE LOST" or "NEW BATTLE", "BACK" }
+        for k, b in ipairs(ASK_BUTTONS) do
+            ui.button(ASK.x + 24, ASK.y + b.y, ASK.w - 48, 40, labels[k], { primary = k == 1, on = k == 2 and lobby.ask.sure })
+        end
+    end
 end
 
 -- ---------------------------------------------------------------- drawing: the campaign map
@@ -1964,7 +2033,7 @@ local function drawBrief(op, title)
     local x, y, w = BRIEF.x, BRIEF.y, BRIEF.w
     ui.panel(x, y, w, BRIEF.h)
     if not op then
-        ui.picture(classicIcon1, x + 16, y + 16, w - 32, 240, ui.HOT, 1, 0.75)
+        ui.picture(modePhoto("classic"), x + 16, y + 16, w - 32, 240, ui.HOT, 1, 0.75)
         ui.line(title, x + 16, y + 270, w - 32, "left", { "big", "mid", "small" })
         if lobby.side() then ui.line(lobby.side() == "german" and "As the Germans" or "As the U.S. Army", x + 16, y + 304, w - 32, "left", "mid", ui.SOFT) end
         ui.para("The soldiers a battle starts with are shared out between the players. Whoever you hire is yours.", x + 16, y + 336, w - 32, "left", "small")
