@@ -38,11 +38,13 @@ local modSettingsSync = require("includes/mods/mnb_coop/coop_settings") -- the h
 local ops = require("includes/mods/mnb_coop/coop_operations") -- the campaign's sectors and difficulties
 local frontline = require("includes/mods/mnb_coop/coop_frontline") -- the Germans' front line, per squad
 local comms = require("includes/mods/mnb_coop/coop_comms") -- pings, callout wheels, chat
+local guard = require("includes/mods/mnb_coop/coop_guard") -- players can't hurt each other's soldiers
+guard.install(squad)
 
 net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, version = net.VERSION }
+    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
 -- love.load (main.lua:29), which runs after this file: so ours starts on the first frame.
@@ -281,6 +283,32 @@ function mnbCoop.drawMenu()
     local okt, errt = pcall(campaign.drawSquadTags) -- GOING / HOME on the co-op Squad screen
     if not okt then print("[mnb_coop] squad tags: " .. tostring(errt)) end
     love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Game 1.0's main menu and its panels (Squad, Career, Options) are drawn by MainMenu.draw, and
+-- drawState1 returns before the place where qm.toml calls drawMenu (drawFiles.lua: "if
+-- MainMenu.active() then return MainMenu.draw() end"): drawn after it instead.
+if type(MainMenu) == "table" and type(MainMenu.draw) == "function" then
+    local coopMainMenuDraw = MainMenu.draw
+    function MainMenu.draw(...)
+        local r = { coopMainMenuDraw(...) }
+        mnbCoop.drawMenu()
+        return unpack(r)
+    end
+end
+-- While co-op is open the game's main menu shows the co-op profile. Mazocore keeps one run of its
+-- own (saveMazocore.lua) that co-op doesn't stand in for, and Trench shares Classic's save: both
+-- stay closed until you leave co-op (Back in the Multiplayer lobby).
+if type(MainMenu) == "table" and type(MainMenu.activate) == "function" then
+    local coopMainMenuActivate = MainMenu.activate
+    local CLOSED = { menu_mazocore = "Mazocore", menu_trench = "Trench" }
+    function MainMenu.activate(id, ...)
+        if CLOSED[id] and (campaign.active or campaign.classic.active) then
+            mnbCoop.notice(CLOSED[id] .. " isn't played in co-op: leave the Multiplayer lobby first")
+            return
+        end
+        return coopMainMenuActivate(id, ...)
+    end
 end
 
 -- two copies on one PC: the windows share the screen (coop_window.lua)

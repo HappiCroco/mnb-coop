@@ -231,6 +231,11 @@ local function screen()
     if menuPage == lobby.roomPage then return "room" end
     if campaign.active and menuPage == lobby.hubPage then return "campaign" end
     if campaign.active and menuPage == lobby.commandPage then return "command" end
+    -- (game 1.0 draws Career, Squad, Campaign and Classic as panels of its new menu, with a top
+    -- bar of their own and their own buttons: our header would cover it, and its tabs would go to
+    -- the panel's clicks, mainMenu.lua Menu.activate. Their Back still brings you to co-op.)
+    local mm = rawget(_G, "MainMenu")
+    if type(mm) == "table" and type(mm.active) == "function" and mm.active() then return nil end
     if GAME_PAGES[menuPage] and (campaign.active or campaign.classic.active) then return "game" end
 end
 
@@ -733,24 +738,85 @@ local function seatTip(i)
             for _, l in ipairs(list) do lines[#lines + 1] = "  " .. l end
         end
     end
+    if s.mod then lines[#lines + 1] = "Moderator: can mute players and remove them" end
+    -- (the host's count of this player's blasts that would have hurt another player's men: coop_guard.lua)
+    local guard = net.role == "host" and mnbCoop and mnbCoop.guard
+    local stopped = guard and guard.blocked[i] or 0
+    if stopped > 0 then lines[#lines + 1] = "Blasts that would have hit a teammate's men, stopped: " .. stopped end
+    if s.muted then lines[#lines + 1] = "Muted: their chat isn't passed on" end
     if isMe(i) then
         lines[#lines + 1] = "Click to change what your card shows"
-    elseif net.role == "host" then
-        lines[#lines + 1] = (lobby.kickArm == i) and "Click again to REMOVE from the lobby" or "Click twice to remove from the lobby"
+    elseif lobby.canModerate(i) then
+        lines[#lines + 1] = "Click for moderation (moderator, mute, remove)"
     end
     return table.concat(lines, "\n")
 end
 
+-- ---------------------------------------------------------------- moderation (1.9.0)
+-- The host and moderators (coop_net.lua, net.isModerator) click another player's card: a small
+-- menu on it. MODERATOR (the host only), MUTE / UNMUTE, REMOVE (two clicks). In a battle the same
+-- is typed in the chat: /kick, /mute, /unmute, /mod NAME (coop_comms.lua).
+function lobby.canModerate(i)
+    if isMe(i) or i == 1 or not net.seats[i] or not net.isModerator(net.mySeat) then return false end
+    return net.role == "host" or not net.seats[i].mod
+end
+
+local function cardMenuItems(i)
+    local s = net.seats[i]
+    if not s then return {} end
+    local items = {}
+    if net.role == "host" then items[#items + 1] = { "coopCardMod", s.mod and "NOT A MODERATOR" or "MAKE MODERATOR" } end
+    items[#items + 1] = { "coopCardMute", s.muted and "UNMUTE CHAT" or "MUTE CHAT" }
+    local armed = lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3
+    items[#items + 1] = { "coopCardKick", armed and "CLICK AGAIN: REMOVE" or "REMOVE FROM LOBBY", armed }
+    return items
+end
+
+local function cardMenuRect(i)
+    local n = #cardMenuItems(i)
+    return CARD.x + (i - 1) * CARD.step + 12, CARD.y + 40, CARD.w - 24, n * 36 + 8
+end
+
+local function cardMenuHovered()
+    local i = lobby.cardMenu
+    if not i then return false end
+    local x, y, w, h = cardMenuRect(i)
+    return ui.hovered(x, y, w, h)
+end
+
+function coopCardModButton()
+    local i = lobby.cardMenu
+    if not (i and net.seats[i]) then return end
+    click()
+    net.setModerator(i, not net.seats[i].mod)
+end
+
+function coopCardMuteButton()
+    local i = lobby.cardMenu
+    if not (i and net.seats[i]) then return end
+    click()
+    net.sendModAction(net.seats[i].muted and "unmute" or "mute", i)
+end
+
+function coopCardKickButton()
+    local i = lobby.cardMenu
+    if not (i and net.seats[i]) then return end
+    click()
+    -- removing a player takes two clicks within 3 seconds
+    if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
+        lobby.kickArm, lobby.cardMenu = nil, nil
+        net.sendModAction("kick", i)
+    else
+        lobby.kickArm, lobby.kickArmAt = i, love.timer.getTime()
+    end
+end
+
 local function seatClick(i)
-    if net.role == "host" and not isMe(i) and net.seats[i] then
-        -- removing a player takes two clicks within 3 seconds
-        if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
-            click()
-            lobby.kickArm = nil
-            net.kick(i)
-        else
-            lobby.kickArm, lobby.kickArmAt = i, love.timer.getTime()
-        end
+    if lobby.canModerate(i) then
+        if lobby.cardMenu == i and cardMenuHovered() then return end -- (a click on the menu, under it the card)
+        click()
+        lobby.cardMenu = lobby.cardMenu ~= i and i or nil
+        lobby.kickArm = nil
         return
     end
     if isMe(i) then
@@ -915,6 +981,15 @@ local function registerLobby()
                 or "Play " .. seatName(i) .. "'s campaign: their map, their picks, their abilities and ribbons.\nThe battle still runs on your PC, and everyone stays connected to you.")
         end
     end
+    -- a moderation menu open on a card
+    if lobby.cardMenu and not (showGames() and lobby.cardMenu > 1) and lobby.canModerate(lobby.cardMenu) then
+        local x, y, w = cardMenuRect(lobby.cardMenu)
+        for k, item in ipairs(cardMenuItems(lobby.cardMenu)) do
+            addButton(x + 4, y + 4 + (k - 1) * 36, w - 8, 32, item[1], "")
+        end
+    else
+        lobby.cardMenu = nil
+    end
     if net.role == "host" or net.role == "offline" then
         addButton(FIELD.x, FIELD.y, FIELD.w, FIELD.h, "coopField", net.role == "host"
             and "The address your teammates type. COPY ADDRESS adds the join code."
@@ -947,7 +1022,20 @@ local function registerCommand()
     campaign.command.register(addButton, campaign.commandProfile(), campaign.commandLocked())
 end
 
+-- Game 1.0's main menu (mainMenu.lua): the title on the left of its top bar, then CAREER,
+-- SQUAD, MODS and OPTIONS from x 570. MULTIPLAYER takes the gap before them, the same size.
+local MAIN_TILE = { x = 400, y = 17, w = 159, h = 50 }
+local function newMainMenu()
+    local mm = rawget(_G, "MainMenu")
+    return type(mm) == "table" and type(mm.active) == "function" and mm.active() and menuPage == 1
+end
+
 function lobby.registerButtons()
+    if menuPage == 1 and newMainMenu() then
+        lobby.bottomX = nil
+        addButton(MAIN_TILE.x, MAIN_TILE.y, MAIN_TILE.w, MAIN_TILE.h, "coopOpen", "Play together: host or join a co-op lobby")
+        return
+    end
     if menuPage == 1 then
         -- "Multiplayer" goes right of whatever is on the bottom bar (Quit, the mod menu, ...)
         local right = 50
@@ -1447,10 +1535,20 @@ local function drawSeat(i)
     ui.line(state, x, y + h - 26, w, "center", "small", color)
     drawModFlag(i, x + w - 26, y + 14)
     drawEditFlag(i, x + 8, y + 14)
-    if lobby.kickArm == i and love.timer.getTime() - (lobby.kickArmAt or 0) < 3 then
-        ui.color(ui.RED, 0.92)
-        love.graphics.rectangle("fill", x + 1, y + 120, w - 2, 50)
-        ui.line("REMOVE? CLICK AGAIN", x, y + 134, w, "center", "mid")
+    if s.mod or s.muted then
+        -- (a moderator wears a gold tag; a muted player a grey one)
+        local label = s.mod and "MOD" or "MUTED"
+        local tw = s.mod and 44 or 62
+        ui.color(s.mod and ui.GOLD or ui.LINE)
+        love.graphics.rectangle("fill", x + (w - tw) / 2, y + 120, tw, 16)
+        ui.line(label, x + (w - tw) / 2, y + 120, tw, "center", "tiny", ui.BG)
+    end
+    if lobby.cardMenu == i then
+        local mx, my, mw, mh = cardMenuRect(i)
+        ui.panel(mx, my, mw, mh, ui.HEADER)
+        for k, item in ipairs(cardMenuItems(i)) do
+            ui.button(mx + 4, my + 4 + (k - 1) * 36, mw - 8, 32, item[2], { primary = item[3], size = { "small", "tiny" } })
+        end
     end
 end
 
@@ -1966,6 +2064,30 @@ end
 local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom, command = drawCommand }
 
 function lobby.draw()
+    if menuPage == 1 and newMainMenu() then
+        local t = MAIN_TILE
+        local hot = ui.hovered(t.x, t.y, t.w, t.h)
+        -- (the look of 1.0's tool buttons: dark, a thin frame, red and a gold edge under the mouse)
+        love.graphics.setColor(hot and 100 / 255 or 32 / 255, hot and 21 / 255 or 34 / 255, hot and 21 / 255 or 32 / 255, 0.92)
+        love.graphics.rectangle("fill", t.x, t.y, t.w, t.h)
+        love.graphics.setLineWidth(1)
+        ui.color(hot and ui.GOLD or { 79 / 255, 79 / 255, 69 / 255 })
+        love.graphics.rectangle("line", t.x + 0.5, t.y + 0.5, t.w - 1, t.h - 1)
+        if hot then
+            ui.color(ui.GOLD)
+            love.graphics.rectangle("fill", t.x, t.y + t.h - 3, t.w, 3)
+        end
+        local label = "MULTIPLAYER"
+        if net.role ~= "offline" then label = "CO-OP " .. net.playerCount() .. "/" .. net.MAX_SEATS end
+        -- (the tools' own text: trenchUI's font at 21, white)
+        local okUI, gameUI = pcall(require, "includes/trenchUI")
+        if okUI and type(gameUI) == "table" and gameUI.text and gameUI.font then
+            gameUI.text(label, t.x, t.y + 12, t.w, gameUI.font(21), { 246, 245, 237 }, "center")
+        else
+            ui.line(label, t.x + 6, t.y + 12, t.w - 12, "center", { "big", "mid" }, ui.TEXT)
+        end
+        return
+    end
     if menuPage == 1 and lobby.bottomX then
         local label = "Multiplayer"
         if net.role ~= "offline" then label = label .. " (" .. net.playerCount() .. "/" .. net.MAX_SEATS .. ")" end
@@ -1981,8 +2103,7 @@ function lobby.draw()
             drawHeader(GAME_PAGES[menuPage], 178) -- (the game's title and its line at 160 lie under it)
             return
         end
-        ui.color(ui.BG)
-        love.graphics.rectangle("fill", 0, 0, 1280, 720)
+        ui.backdrop()
         drawHeader(at, ui.HEADER_H)
         SCREENS[at]()
         if type(mouseOverText) == "string" and mouseOverText ~= "" then

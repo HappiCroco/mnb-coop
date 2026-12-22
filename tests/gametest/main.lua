@@ -831,7 +831,7 @@ menu_backButton()
 mnbCoop.registerMenuButtons()
 check(player == own and menuPage == lobby.getPage() and own.coopMission == nil, "Back: our own campaign, in the lobby")
 check(not campaign.store.has("guest"), "nothing of hers is kept after a win")
-check(front == ops.progress(own) and ops.securedCount(own) == 18, "our map is ours")
+check(front == ops.progress(own) and ops.securedCount(own) == #ops.SECTORS, "our map is ours")
 -- lost: the field waits for her
 annStarts(3, 1)
 local lostField = player.buildings

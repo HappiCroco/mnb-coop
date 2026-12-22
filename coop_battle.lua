@@ -116,7 +116,11 @@ local ELEM_HOSTONLY = { pathQueue = true, _pfGoalX = true, _pfGoalY = true, _pfR
 for _, f in ipairs({ "tacticScore", "stress", "spamTouched", "seeksCover", "temporaryStop", "muddy", "lootSpam",
     "noObserve", "lastGround", "targetDistance", "obstruction", "currentROF", "consShot", "nextReloadAttempt",
     "nextRetreatAt", "nextSupportScan", "spotCalled", "npcImmunity", "latched", "gearTimer", "idleness", "mercySpam",
-    "free360", "breathTimer", "stepTimer", "spamTimer", "patrolTimer", "actionTimer", "stateTimer" }) do
+    "free360", "breathTimer", "stepTimer", "spamTimer", "patrolTimer", "actionTimer", "stateTimer",
+    -- game 1.0: the service record's counters and miles walked (soldierStats.lua, read only by the
+    -- squad menu, citations and letters, all after the battle on the host) and the Pionier's
+    -- wait between jobs (pionier.lua); 6 KB/s together in synctest
+    "serviceRecord", "totalGround", "pionierCooldown" }) do
     ELEM_HOSTONLY[f] = true
 end
 
@@ -1394,8 +1398,9 @@ function battle.hostUpdate(dt)
         H.st.packets = next(H.deaf or {}) == nil
         if inBattle then
             local now = love.timer.getTime()
+            local o = motion.worldOffset(player) -- (Mazocore's shift of the world: the places' frame)
             for _, d in ipairs(motion.pack(player, keyOf, now, 1 / every)) do
-                net.broadcastLoose(codec.encode({ t = "mv", ht = now, d = d }))
+                net.broadcastLoose(codec.encode({ t = "mv", ht = now, d = d, o = o ~= 0 and o or nil }))
             end
             net.flush()
         end
@@ -1572,7 +1577,45 @@ local function throwSeeds(ps)
     end
 end
 
+-- Game 1.0's Mazocore moved the whole world `delta` px left (worldOrigin.lua, on the host): the same
+-- here, before the update that says so is put in. Everything the host moved comes in that update
+-- anyway; what only this screen has moves here: its camera, its own effects and smoke, the glides
+-- in progress and this player's own soldiers' guesses. The game's own shift does the moving, on a
+-- stand-in profile that sees this copy's lists, so its own Mazocore numbers aren't counted twice.
+local Origin = nil
+local SHIFTED_KEYS = { "screenx", "masterScreenx", "endLine", "reorgX", "alliedFlarex", "highGroundX" }
+local SHIFTED_FIELDS = { x = true, targetx = true, fragx = true, callx = true, patrolX = true, homeBasex = true, trenchHome = true }
+local function shiftWorld(delta)
+    if Origin == nil then
+        local ok, mod = pcall(require, "includes/worldOrigin")
+        Origin = ok and type(mod) == "table" and type(mod.shift) == "function" and mod or false
+    end
+    if not Origin or delta == 0 or delta ~= delta then return end
+    local stand = setmetatable({ mazocore = { chunks = {}, offset = 0, generated = 0, floor = 0 }, delayedAction = {} },
+        { __index = player })
+    local ok, err = pcall(Origin.shift, stand, delta)
+    if not ok then log("world shift: %s", tostring(err)) return end
+    for _, k in ipairs(SHIFTED_KEYS) do
+        local v = rawget(stand, k)
+        if v ~= nil then player[k] = v end
+    end
+    for _, it in pairs(C.interp) do
+        for f, p in pairs(it) do
+            if SHIFTED_FIELDS[f] and type(p) == "table" then p[1], p[2] = p[1] - delta, p[2] - delta end
+        end
+    end
+    motion.shift(delta)
+end
+battle._shiftWorld = shiftWorld
+
 local function applySnap(msg)
+    -- (Mazocore: the world moved on the host since the last update)
+    local ms = type(msg.s) == "table" and msg.s.mazocore
+    local newOffset = type(ms) == "table" and tonumber(ms.offset)
+    local oldOffset = type(player.mazocore) == "table" and tonumber(player.mazocore.offset)
+    if newOffset and oldOffset and newOffset ~= oldOffset and math.abs(newOffset - oldOffset) < 1e6 then
+        shiftWorld(newOffset - oldOffset)
+    end
     if type(msg.lr) == "table" then
         for _, k in ipairs(msg.lr) do
             C.lists[k] = nil

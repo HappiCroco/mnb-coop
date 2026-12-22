@@ -1,6 +1,6 @@
 # Mud and Blood Co-op. Standalone; QuarterMaster 1.8's menu (or the old GMenu) gives it an options page and page numbers.
 [manifest]
-version = "1.8.4"
+version = "1.9.0"
 priority = 80
 
 # For QuarterMaster's mod list (Mods > Browse); the game ignores it.
@@ -114,6 +114,12 @@ name = "includes/mods/mnb_coop/coop_integrity"
 
 [[patches]]
 [patches.module]
+source = "coop_guard.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_guard"
+
+[[patches]]
+[patches.module]
 source = "coop_steam.lua"
 before = "main.lua"
 name = "includes/mods/mnb_coop/coop_steam"
@@ -219,7 +225,7 @@ times = 1
 [patches.pattern]
 target = "includes/drawFiles.lua"
 pattern = '''
-if(player.deployedTroops[i].selected == true) then
+if(player.deployedTroops[i].selected == true*) then
 love.graphics.setColor( love.math.colorFromBytes(255, 255, 255, 50))
 love.graphics.draw( selectionCircle, player.deployedTroops[i].x, player.deployedTroops[i].y, 0, 1 + (selectCircle/10)*
 '''
@@ -299,14 +305,44 @@ root_capture = "s"
 position = "at"
 payload = '((coopVehicleBackSign and coopVehicleBackSign(player.deployedVehicles[i]) or 1) * currentSpeed * dt)'
 
+# Game 1.0 drives a moving vehicle in handleRotation (urb_engine.lua) through
+# VehicleTraffic.drive (vehicleTraffic.lua), which also picks when to back up; the two
+# patches above still hold for the coasting branches left in vehicleUpdate.
+# ...when the driver backs up: the game's "axis and target to the right" test
+[[patches]]
+[patches.regex]
+target = "includes/vehicleTraffic.lua"
+pattern = 'veh\.faction == "axis" and (?P<c>dx > 0)'
+root_capture = "c"
+position = "at"
+payload = '(coopVehicleBacks == nil and dx > 0 or coopVehicleBacks ~= nil and coopVehicleBacks(veh))'
+
+# ...the same test where handleRotation picks the facing and the move (two places)
+[[patches]]
+[patches.regex]
+target = "includes/urb_engine.lua"
+pattern = '(?P<c>vehicle\.targetx > vehicle\.x) and vehicle\.faction == "axis"'
+root_capture = "c"
+position = "at"
+payload = '(coopVehicleBacks == nil and vehicle.targetx > vehicle.x or coopVehicleBacks ~= nil and coopVehicleBacks(vehicle))'
+
+# ...the backing-up move: x + speed for the right, x - speed for the left
+[[patches]]
+[patches.regex]
+target = "includes/urb_engine.lua"
+pattern = 'vehicle\.x = vehicle\.x \+ (?P<s>\(currentSpeed \* dt\))'
+root_capture = "s"
+position = "at"
+payload = '((coopVehicleBackSign and coopVehicleBackSign(vehicle) or 1) * currentSpeed * dt)'
+
 # ...and the facing while backing up: left (90) for the right, right (270) for the left
 [[patches]]
 [patches.regex]
-target = "includes/ai.lua"
-pattern = 'player\.deployedVehicles\[i\]\.intendedRotation = (?P<r>math\.rad\(90\))'
+target = "includes/urb_engine.lua"
+pattern = 'vehicle\.intendedRotation = (?P<r>math\.rad\(90\))'
 root_capture = "r"
 position = "at"
-payload = '(coopVehicleBackRot and coopVehicleBackRot(player.deployedVehicles[i]) or math.rad(90))'
+payload = '(coopVehicleBackRot and coopVehicleBackRot(vehicle) or math.rad(90))'
 
 # ---------------------------------------------------------------------------
 # Co-op campaign squad: the 6 are shared out now; above-6 squads (4 players x 3,

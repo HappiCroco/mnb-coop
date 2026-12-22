@@ -1,6 +1,6 @@
 -- =============================================================================
 -- CO-OP CAMPAIGN: SECTORS AND DIFFICULTIES (1.6.0; forward only since 1.7.0)
--- 18 sectors in five areas, from Omaha Beach to the Elbe. Your own campaign only moves forward
+-- 19 sectors in five areas (18 before game 1.0), from Omaha Beach to the Elbe. Your own campaign only moves forward
 -- (plans/front-line.md, topic 1): you play the sector your war is at, and securing it opens the
 -- next one. Earlier sectors are fought again only as a guest in a teammate's war. A win in your
 -- own sector counts on your map whoever hosts it; a win in a teammate's sector ahead of yours
@@ -13,7 +13,7 @@
 -- mapBuild.lua:11149 generateBiome).
 --
 -- Kept in the co-op save:
---   player.coopFront = { w = { wins per sector }, b = { hardest difficulty won } }
+--   player.coopFront = { w = { wins per sector }, b = { hardest difficulty won }, v = FRONT_VERSION }
 --   player.coopOp    = { sector, diff, gainz, dayz, field }  the mission picked last;
 --                      field = 1: its battlefield is still there (a lost one is fought again on it)
 --   player.coopBc    = { [difficulty] = three battle conditions (ids) }  each difficulty has its own
@@ -45,9 +45,14 @@ ops.SECTORS = {
     { zone = 14, name = "Roer", from = 216, to = 231, need = 2, area = 4, lon = 6.38, lat = 50.91, when = "February 1945" },
     { zone = 15, name = "Cologne Plain", from = 232, to = 261, need = 2, area = 4, lon = 6.72, lat = 51.00, when = "February 1945" },
     { zone = 16, name = "Munchen-Gladbach", from = 262, to = 267, need = 1, area = 4, lon = 6.43, lat = 51.20, when = "March 1945" },
-    { zone = 18, name = "Heart of Germany", from = 268, to = 329, need = 3, area = 5, lon = 8.75, lat = 51.72, crop = 0.95, when = "April 1945" },
-    { zone = 19, name = "Elbe River", from = 330, to = 332, need = 1, area = 5, lon = 11.25, lat = 53.08, when = "May 1945" },
+    -- game 1.0 split the old Heart of Germany (268-329, zone 18) into Heart of Germany (zone 17)
+    -- and the Magdeburg Corridor (zone 18, the old briefing picture), and the Elbe starts at 320
+    -- (zoneNbrTell, sectorTell2); old saves are moved over in ops.progress (FRONT_VERSION)
+    { zone = 17, name = "Heart of Germany", from = 268, to = 299, need = 3, area = 5, lon = 8.75, lat = 51.72, when = "April 1945" },
+    { zone = 18, name = "Magdeburg Corridor", from = 300, to = 319, need = 2, area = 5, lon = 11.63, lat = 52.13, crop = 0.95, when = "April 1945" },
+    { zone = 19, name = "Elbe River", from = 320, to = 332, need = 1, area = 5, lon = 11.25, lat = 53.08, when = "May 1945" },
 }
+local FRONT_VERSION = 2
 
 ops.AREAS = { "NORMANDY", "BRITTANY", "THE WEST WALL", "ARDENNES AND ROER", "INTO GERMANY" }
 
@@ -112,7 +117,25 @@ function ops.progress(p)
             local done = day > s.to
             f.w[i], f.b[i] = done and s.need or 0, done and 2 or 0
         end
+        f.v = FRONT_VERSION
         p.coopFront = f
+    end
+    if f.v == nil then
+        -- a war from before game 1.0 (18 sectors): its 17 was the whole old Heart of Germany and
+        -- its 18 the Elbe. The Elbe moves to 19; the new Magdeburg Corridor (18) counts as secured
+        -- if the old Heart of Germany was, since its days were part of it.
+        local heartDone = (tonumber(f.w[17]) or 0) >= ops.SECTORS[17].need
+        f.w[19], f.b[19] = f.w[18], f.b[18]
+        f.w[18], f.b[18] = heartDone and ops.SECTORS[18].need or 0, heartDone and f.b[17] or 0
+        local op = type(p.coopOp) == "table" and p.coopOp
+        if op then
+            local i = tonumber(op.sector)
+            if i == 18 then op.sector = 19
+            elseif i == 17 and (tonumber(op.gainz) or 0) > ops.SECTORS[17].to then
+                op.gainz, op.field = ops.SECTORS[17].to, nil -- its day now lies in the corridor
+            end
+        end
+        f.v = FRONT_VERSION
     end
     for i in ipairs(ops.SECTORS) do f.w[i], f.b[i] = tonumber(f.w[i]) or 0, tonumber(f.b[i]) or 0 end
     return f
@@ -487,7 +510,8 @@ end
 -- A game host's map and battle conditions as they arrive (campaign.cleanSheet): whole numbers
 -- in their range, and conditions the game has. What is missing is rolled like on a new save.
 function ops.cleanProgress(f)
-    local out = { w = {}, b = {} }
+    -- (a teammate's front comes from the same co-op version, already in today's sectors)
+    local out = { w = {}, b = {}, v = FRONT_VERSION }
     local function whole(list, i, top)
         local n = type(list) == "table" and tonumber(list[i]) or 0
         return n >= 0 and math.floor(math.min(n, top)) or 0 -- (nan too)

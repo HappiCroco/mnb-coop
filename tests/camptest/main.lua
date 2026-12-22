@@ -32,6 +32,14 @@ check(love.filesystem.read("saveMNB3.lua"):find("coop") ~= nil, "game's read goe
 player = love.filesystem.load("saveMNB3.lua")()
 check(player.dayz == 5 and player.name == "coop", "game's load gets co-op profile")
 check(love.filesystem.getInfo("backUp.lua") ~= nil, "backup redirected")
+-- game 1.0's ProfileStore: "<save>.pending" / ".bak" / ".bak2", each read back after writing
+love.filesystem.remove("saveMNB3.lua.bak")
+check(love.filesystem.write("saveMNB3.lua.bak", "return {name='coop'}") and love.filesystem.read("saveMNB3.lua.bak") == "return {name='coop'}",
+  "a co-op save's side file is written and read back")
+campaign.active = false
+check(love.filesystem.getInfo("saveMNB3.lua.bak") == nil, "and never reaches the real save folder")
+campaign.active = true
+check(love.filesystem.remove("saveMNB3.lua.bak") and love.filesystem.getInfo("saveMNB3.lua.bak") == nil, "and goes when removed")
 -- real save untouched
 local realNow = (function() campaign.active = false local r = love.filesystem.read("saveMNB3.lua") campaign.active = true return r end)()
 check(realNow == realOnDisk, "real save untouched during co-op")
@@ -106,5 +114,26 @@ campaign.applyCareer({ kind = "classic", xp = 10, wave = 3, side = "us" })
 cls = store.table("classic")
 check(cls and cls.gsSide == "us" and cls.mnb2Experience == 210 and cls.maxWave == 20 and cls.gameType == 1, "no Classic save yet: made with the profile's numbers")
 germanSide = nil
+
+-- game 1.0 split Heart of Germany: a war saved with 18 sectors moves over (ops.progress)
+local ops = require("includes/mods/mnb_coop/coop_operations")
+check(#ops.SECTORS == 19 and ops.SECTORS[18].name == "Magdeburg Corridor", "19 sectors, the Magdeburg Corridor 18th")
+local w, b = {}, {}
+for i = 1, 18 do w[i], b[i] = ops.SECTORS[i].need, 3 end
+w[18], b[18] = 1, 4 -- the old 18th: the Elbe, won on BRUTAL
+local old = { coopFront = { w = w, b = b }, coopOp = { sector = 18, gainz = 331 } }
+local f = ops.progress(old)
+check(f.v and f.w[19] == 1 and f.b[19] == 4 and old.coopOp.sector == 19, "an old war: the Elbe moves to 19 with its mission")
+check(f.w[18] == ops.SECTORS[18].need and f.b[18] == 3 and ops.secured(old, 17), "the corridor counts as secured with the old Heart of Germany")
+local again = ops.progress(old)
+check(again.w[19] == 1 and again.w[18] == ops.SECTORS[18].need, "and it moves only once")
+local w2 = {}
+for i = 1, 16 do w2[i] = ops.SECTORS[i].need end
+w2[17] = 1
+local mid = { coopFront = { w = w2, b = {} }, coopOp = { sector = 17, gainz = 310, field = 1 } }
+ops.progress(mid)
+check(mid.coopFront.w[18] == 0 and ops.open(mid, 17) and not ops.open(mid, 18), "half way through the old Heart of Germany: still there, the corridor next")
+check(mid.coopOp.gainz == 299 and mid.coopOp.field == nil, "its mission's day comes back inside Heart of Germany")
+check(ops.cleanProgress(f).v ~= nil, "a teammate's front arrives in today's sectors")
 print(("%d passed, %d failed"):format(passes, fails))
 love.event.quit(fails == 0 and 0 or 1)

@@ -27,7 +27,7 @@ local function noteMods(diffs, who)
     end
 end
 
-net.VERSION = "1.8.4" -- co-op protocol; must match on both sides
+net.VERSION = "1.9.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -359,6 +359,8 @@ local function cleanCard(c)
     out.where = net.WHERE[c.where] and c.where or nil
     -- (set by the host, never by the player: the host overwrites both for what joiners send)
     if c.verified == false then out.verified = false end -- joined by address: the Steam id is only his word
+    if c.mod == true then out.mod = true end -- a moderator (net.setModerator)
+    if c.muted == true then out.muted = true end -- his chat isn't passed on (net.modAction)
     if type(c.flags) == "table" then
         out.flags = {}
         for k = 1, math.min(6, #c.flags) do
@@ -375,6 +377,7 @@ end
 -- By address nothing checks it: "verified = false" says so on his card.
 local function hostCard(card, peer, old)
     card.verified, card.flags = nil, old and old.flags or nil
+    card.mod, card.muted = old and old.mod or nil, old and old.muted or nil -- (the host's to give, never claimed)
     if peer and peer.sid then
         card.steamId = peer.sid
     else
@@ -392,6 +395,79 @@ function net.setFlags(seat, flags)
     lastLobbySent = 0
 end
 
+-- ---------------------------------------------------------------- moderators (1.9.0)
+-- For games with strangers (the owner's event with Urb): the host makes a player a moderator by
+-- clicking his card, or lists Steam ids beforehand (co-op settings, `moderators`): whoever joins
+-- through Steam with a listed id is one at once. A moderator can mute a player's chat and send him
+-- out of the lobby, like the host; nobody but the host acts on the host or on another moderator.
+-- Joined by address, a Steam id is only the joiner's word: the list never counts for him.
+function net.isModerator(seat)
+    if seat == 1 then return true end
+    local s = net.seats[seat]
+    return s ~= nil and s.mod == true
+end
+
+-- the moderators setting: "id,id,..." (coop_profile.lua)
+local function moderatorIds()
+    local ids, text = {}, type(profile.settings) == "table" and tostring(profile.settings.moderators or "") or ""
+    for id in text:gmatch("%d+") do ids[#ids + 1] = id end
+    return ids
+end
+
+local function listedModerator(steamId)
+    if type(steamId) ~= "string" then return false end
+    for _, id in ipairs(moderatorIds()) do if id == steamId then return true end end
+    return false
+end
+
+-- Host: seat becomes (or stops being) a moderator. One who joined through Steam is remembered (or
+-- forgotten) in the moderators setting, so next time he is one as he joins.
+function net.setModerator(seat, on)
+    local s = net.seats[seat]
+    if net.role ~= "host" or not s or seat == 1 then return false end
+    s.mod = on == true or nil
+    net.status = s.name .. (s.mod and " is a moderator" or " is no longer a moderator")
+    lastLobbySent = 0
+    if s.steamId and s.verified ~= false then
+        local keep = {}
+        for _, id in ipairs(moderatorIds()) do if id ~= s.steamId then keep[#keep + 1] = id end end
+        if s.mod then keep[#keep + 1] = s.steamId end
+        profile.settings.moderators = table.concat(keep, ",")
+        pcall(profile.saveSettings)
+    end
+    return true
+end
+
+-- Host: what moderator `by` (or the host, 1) does to `target`: "kick", "mute", "unmute".
+-- False with why when it isn't allowed.
+function net.modAction(by, act, target)
+    if net.role ~= "host" then return false, "only the host" end
+    target = tonumber(target)
+    local s = target and net.seats[target]
+    if not net.isModerator(by) then return false, "not a moderator" end
+    if not s or target == 1 or target == by then return false, "not someone you can do that to" end
+    if by ~= 1 and s.mod then return false, "only the host can do that to a moderator" end
+    local who = by == 1 and "the host" or ("moderator " .. tostring(net.seats[by] and net.seats[by].name))
+    if act == "kick" then
+        net.kick(target, "Removed from the lobby by " .. who)
+    elseif act == "mute" or act == "unmute" then
+        s.muted = act == "mute" or nil
+        net.status = s.name .. (s.muted and " was muted by " or " was unmuted by ") .. who
+        lastLobbySent = 0
+    else
+        return false, "unknown"
+    end
+    log("%s: %s on seat %d", who, act, target)
+    return true
+end
+
+-- Teammate who is a moderator: ask the host to do it.
+function net.sendModAction(act, target)
+    if net.role == "host" then return net.modAction(1, act, target) end
+    net.sendToHost({ t = "mod", act = act, seat = target })
+    return true
+end
+
 -- lobby view sent to clients: cards without the avatar images
 local function lobbyView()
     local seats = {}
@@ -399,7 +475,7 @@ local function lobbyView()
         local s = net.seats[i]
         if s then
             seats[i] = { name = s.name, steamId = s.steamId, show = s.show, face = s.face, ready = s.ready, ping = s.ping,
-                where = s.where, verified = s.verified, flags = s.flags }
+                where = s.where, verified = s.verified, flags = s.flags, mod = s.mod, muted = s.muted }
         else
             seats[i] = false
         end
@@ -457,6 +533,7 @@ local function hostReceive(peer, msg)
             return
         end
         card.ready = false
+        if card.verified ~= false and listedModerator(card.steamId) then card.mod = true end
         net.seats[free] = card
         peerSeat[peer], seatPeer[free] = free, peer
         -- the mod check: their list against ours (an older co-op sends none: no check)
@@ -492,6 +569,10 @@ local function hostReceive(peer, msg)
             net.seats[seat] = card
             lastLobbySent = 0
         end
+    elseif msg.t == "mod" then
+        -- (a moderator's action; from anyone else it is refused, not punished: an old card)
+        local ok, why = net.modAction(seat, msg.act, msg.seat)
+        if not ok then send(peer, { t = "note", text = "Not done: " .. tostring(why) }) end
     elseif msg.t == "avatar" then
         if profile.isPng(msg.data) then
             avatarBytes[seat] = msg.data

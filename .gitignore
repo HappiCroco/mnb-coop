@@ -2,6 +2,8 @@
 game-dump/
 tools/lobbyPreview/*.png
 tools/boatPreview/*.png
+tools/menuPreview/*.png
+tools/menuPrototype/*.png
 dump/
 log/
 dist/

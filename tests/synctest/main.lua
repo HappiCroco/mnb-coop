@@ -270,7 +270,9 @@ local function watch(rtt, loss, jitter, kbps, instant)
     for f = 1, #truth + 240 do
         clock = clock + DT
         local c = clicks[clicked]
-        if c and f == c.f then
+        -- (on a slow line the first full state can still be on its way at her click's frame:
+        -- she clicks once she sees her men, as a player would)
+        if c and f >= c.f and battle.viewing and #player.deployedTroops >= 8 then
             -- her click, through her own window's code
             clicked = clicked + 1
             local mine = player.deployedTroops

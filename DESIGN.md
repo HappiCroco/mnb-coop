@@ -575,6 +575,95 @@ Accepted then, low risk: a hostile host could still send huge (bounded: 64 MB, 4
 the teammates who chose to join it, and set `temp*`/`box*Timer`-style debrief globals (drawing errors are caught and
 shown; the teammate's own globals come back when they leave). Closed in 1.8.4, below.
 
+## Game 1.0 (1.9.0, 2026-12-21, branch game-1.0; not released, not yet tried in game)
+Built against game 1.0a rebuilt from Gamiseus's decompile diffs (`<workspace>/vanilla-src-1.0a`, code only), before
+the game is out. Every headless test passes on it (`MNB_VANILLA_DIR=<that>`), gametest on SEED 7 and 21. What changed:
+- **Patches.** The selection-ring anchor's first line gained `or i == recruitmentTarget` (a wildcard now). Driving
+  moved into `handleRotation` (urb_engine.lua) through `VehicleTraffic.drive` (vehicleTraffic.lua), which also picks
+  when a vehicle backs up: the German-vehicles-from-the-left patches got three of their own there; the two in
+  vehicleUpdate still hold for its coasting branches.
+- **Sectors.** 1.0 split Heart of Germany: Heart of Germany (zone 17, days 268-299), the Magdeburg Corridor (zone 18,
+  300-319, the old briefing picture), the Elbe from 320 (zoneNbrTell, sectorTell2). The co-op map has 19 sectors.
+  A war saved with 18 is moved over once (`coopFront.v`, ops.progress): the Elbe's wins go to 19 and so does a picked
+  Elbe mission; the corridor counts as secured if the old Heart of Germany was; a Heart of Germany mission whose day
+  now lies in the corridor comes back to day 299 on a new field. A teammate's front arrives already in today's
+  sectors (ops.cleanProgress). The map's Magdeburg town label gave way to the sector's.
+- **Saves.** 1.0's ProfileStore writes `<save>.pending`, keeps `.bak` / `.bak2`, reads every write back, and on load
+  takes whichever has the highest revision. Those names weren't redirected: a co-op save's backups would have been
+  written into the real save folder, where the real campaign's next load could have picked the co-op profile. A
+  co-op save's side files now live in memory for the session (coop_campaign.lua, SIDE_FILES; a teammate's kept
+  campaign forgets its own when it closes). camptest checks they never reach the real folder.
+- **Main menu.** 1.0 draws the main menu and its Career, Squad, Campaign and Classic panels with MainMenu
+  (mainMenu.lua), and drawState1 returns before our drawMenu call there: drawMenu now also runs after
+  MainMenu.draw. MULTIPLAYER is a tile in the top bar's gap left of CAREER (x 400, 159x50, the tools' look). Our
+  header is left off 1.0's panels (it would cover their top bar, and its tabs would go to the panel's clicks); their
+  Back still leads to co-op. The co-op Squad screen's GOING / HOME tags and right-drag follow 1.0's roster rows.
+  Mazocore (one run of its own, saveMazocore.lua) and Trench (Classic's save) stay closed while co-op is open.
+- **Stream.** The service record, miles walked and the Pionier's job cooldown are host-only (6 KB/s together).
+  Left: a 1.0 Omaha landing has more moving men (113 in synctest's battle, 74 before), so the positions alone are
+  ~27 KB/s at 30 a second; synctest's 30 KB/s line can't carry it (its packets are recorded at full rate: the host's
+  automatic rate would step down on such a line, untested).
+- **Game wrappers.** 1.0 wraps some of the same functions in love.load (sessionServices.lua: preGameAdmin,
+  preMNB2Admin, spawnMNB2Wave, postMNB2Mission; Mazocore: postMissionAdmin, pause_optionButton, menu_backButton),
+  after every mod's: theirs run outside ours and call ours, except Mazocore's while a Mazocore run is active.
+- To look at in game: the MULTIPLAYER tile and the panels, the Omaha landing with teammates (1.0's own strike
+  cutscene draws men in the boat, Landing.passenger; co-op's own boats for late joiners are still there), and a
+  teammate's service records (they stay on the host's copy; results don't carry them yet).
+
+## Anti-griefing and moderation (1.9.0, 2026-12-21; the owner left the choices to me)
+The owner: "someone could kill another player's squad just for funsies and then leave", and for the event with Urb
+(he hosts as the Sarge, two bodyguards, spectators): tools for Urb "to deal with dicks", with no setup he'd skip.
+- **Players can't hurt each other's soldiers** (coop_guard.lua; host option protectTeammates, ON by default: games
+  with strangers are where it matters, and friends who want the chaos turn it off). The game never asks who caused
+  a blast (exploDamageCheck; a read of every damage path, 2026-12-21). Found while the blast is made: its shooter,
+  its memorial or ribbon source, or the weapon hit / support call making it (wrapped). A player's own blasts hurt
+  his own men as in the game; another player's don't; German blasts hurt everyone. A support call's caller isn't
+  recorded by the game, so its blasts spare every player's men, the caller's own too. Not covered yet: burning
+  ground and flamers, the air burst, mines (each hurts by a loop of its own; next). Every stopped blast is counted
+  against the player who caused it: on his lobby card for the host. tests/guardtest (real game): 15 checks.
+- **Moderators** (coop_net.lua): the host clicks a card: MAKE MODERATOR, MUTE CHAT, REMOVE FROM LOBBY (two clicks).
+  A moderator gets the same menu (not MAKE MODERATOR) and can't act on the host or another moderator. A moderator
+  who joined through Steam is remembered (coop/settings.txt, `moderators=id,id`), so he is one again as he joins:
+  the whitelist builds itself, and can be typed beforehand. One who joined by address isn't (his id is his word).
+  A card can't claim either. Removing bans the Steam id for the rest of the lobby (as before).
+- **In battle**, where the cards aren't on screen: chat commands `/kick`, `/mute`, `/unmute` NAME (the start of a
+  name, or a seat number), and the host's `/mod`, `/unmod`. Replies only to the one who typed. A muted player's chat
+  goes nowhere; his pings and callouts still reach his team. Tests: cooptest (over enet), guardtest.
+- **Planned with the spectators and the event queue** (my calls, for the owner to overrule): one watcher place kept
+  free for a listed moderator (a full lobby still lets him in); moderators can send a player to the back of the
+  queue (the gentle option); the event queue's wipe rotation plus a turn limit set by the host.
+
+## Co-op Mazocore (planned 2026-12-21; step 1 built: the recentring)
+Game 1.0's Mazocore (one squad, one 400-mile run; mazocore*.lua) with teammates. The owner's answers:
+- **The run:** a shared co-op run kept on the host's PC, starting with a fresh Mazocore squad like solo Mazocore
+  (careers aren't brought or touched; no rewards, as solo gives none). Saved on the host's PC; teammates rejoin it,
+  only the host continues it later.
+- **Squad:** 4 soldiers per player, as in co-op campaign, Germans scaled per extra player like co-op campaign.
+- **Recruits** (TAKE CHARGE): to whoever clicks, into one of their own empty slots. The owner's concern: more
+  soldiers to keep alive means more recovering. Solo Mazocore has no catch-up of any kind: a Take Charge pickup is a
+  5% roll every 1000 px advanced (mazocore.lua lootRules), whatever was lost; the only loss-based rule in the game
+  is perk 20 (+5% damage per missing squad member). Decided: fairness only, no mercy. The Take Charge chance is
+  multiplied by the number of players (5%, 10%, 15%), so each player gets about solo's share of recruits; with
+  the Germans scaled up per player, losses come as fast as in solo or faster. No extra help for a player who is
+  losing badly, beyond giving soldiers and fewest-men-first.
+- **Commands** picked up on the way: a shared stash, any player uses them.
+- **Leaving:** a teammate's soldiers stay in the run under the host until they rejoin. A different player joining
+  then (open question, my default): gets recruits for their share; the absent player's men stay theirs.
+- **A player with no soldiers left:** giving a soldier (right-click, 1.3.3, Classic only so far) also works in
+  Mazocore, a shared run; and the next recruit goes to the player with the fewest men.
+- **Late joiners** get recruits for their share. **Start:** a MAZOCORE card in the co-op lobby, ready room first.
+- **Step 1, the recentring (built):** 1.0 moves the whole world 4200 px left every so often (worldOrigin.lua).
+  Position packets carry the shift so far (`o` of an "mv"); the teammate keeps every place in world x (x + shift)
+  and shows it in this screen's x, so a place from before a shift and one from after match whichever comes first
+  (coop_motion.lua). The ordered update that brings a new shift first moves what only this screen has (camera,
+  its own effects, glides under way, this player's own soldiers' guesses) with the game's own Origin.shift on a
+  stand-in profile (coop_battle.lua, shiftWorld). Also: 1.0 parks some men at y 10000, beyond a position packet's
+  +-3276 px: those go by the ordered updates alone. tests/mazocoretest (not in run_tests.bat yet: Mazocore isn't
+  a co-op mode yet): 200 s of run, 2 recentrings, teammate off by 6 px (99%: 19), no jumps, camera follows,
+  nothing wrong at the end; ~27 KB/s.
+- Next: Mazocore's own drawing on a teammate's screen (ground, day and night, weather, its HUD), pickups and the
+  stash, the squad split and recruits, the save, the lobby card.
+
 ## Security pass 2 and fair play (1.8.4, 2026-12-21)
 The owner: "make sure the client and the host are not able to harm each other", and cheat detection for "someone
 [who] can just give their multiplayer units every single ribbon". Two read-only audits first (client to host, host

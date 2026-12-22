@@ -70,7 +70,7 @@ local TOWNS = {
     { "Cologne", 6.96, 50.93, 5 }, { "Dusseldorf", 6.78, 51.22, 1.8 }, { "Bonn", 7.1, 50.73, 1.8 }, { "Duren", 6.48, 50.8, 1.8 }, { "Maastricht", 5.7, 50.85, 1.8 },
     { "Liege", 5.57, 50.63, 1.8 }, { "Monschau", 6.24, 50.55, 1.8 }, { "Bastogne", 5.72, 50.0, 1.8 },
     { "Malmedy", 6.03, 50.43, 1.8 }, { "Roermond", 5.99, 51.19, 1.8 }, { "Essen", 7.0, 51.45, 5 }, { "Munster", 7.63, 51.96, 5 }, { "Kassel", 9.5, 51.31, 5 },
-    { "Hannover", 9.73, 52.37, 5 }, { "Bremen", 8.8, 53.08, 5 }, { "Hamburg", 9.99, 53.55, 5 }, { "Magdeburg", 11.63, 52.13, 5 }, { "Berlin", 13.4, 52.52, 5 },
+    { "Hannover", 9.73, 52.37, 5 }, { "Bremen", 8.8, 53.08, 5 }, { "Hamburg", 9.99, 53.55, 5 }, { "Berlin", 13.4, 52.52, 5 }, -- (Magdeburg: a sector since game 1.0)
 }
 
 local function flat(points) -- lon, lat -> map units (y down)

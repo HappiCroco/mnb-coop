@@ -227,7 +227,7 @@ do
   hostNet.onClientMessage = function(seat, msg) got = { seat, msg } return true end
   local ribs, w = {}, {}
   for i = 1, 111 do ribs[i] = i end
-  for i = 1, 18 do w[i] = 3 end
+  for i = 1, 19 do w[i] = 3 end
   c1.sendToHost({ t = "deploy", sector = 10, diff = 3, sheet = { front = { w = w, b = w }, ribs = ribs, skill = { { id = 3, use = 1 } }, rank = 13 } })
   pump(40)
   check(got and got[1] == 2 and got[2].sector == 10 and #got[2].sheet.ribs == 111 and got[2].sheet.front.w[18] == 3, "the game host's campaign sheet arrives whole")
@@ -275,6 +275,30 @@ check(hostNet.playerCount() == 3, "refused client got no seat")
 local old = code
 hostNet.newJoinCode()
 check(hostNet.joinCode ~= old and hostNet.playerCount() == 3, "new code keeps players")
+
+-- moderators (1.9.0): the host's to give, never claimed; a moderator mutes and removes, not the host
+c1.sendModAction("mute", 3)
+pump(40)
+check(not hostNet.seats[3].muted, "a player who isn't a moderator can't mute anyone")
+c2.sendToHost({ t = "card", card = { name = "Sneaky", mod = true, muted = false } })
+pump(40)
+check(not hostNet.seats[3].mod, "nobody makes himself a moderator with his card")
+check(hostNet.setModerator(2, true) and hostNet.isModerator(2), "the host makes a player a moderator")
+pump(40)
+check(c1.seats[2] and c1.seats[2].mod and c2.seats[2] and c2.seats[2].mod, "everyone sees who is a moderator")
+check(hostNet.seats[2].verified == false and (profile.settings.moderators or "") == "",
+  "one who joined by address isn't remembered as a moderator (his Steam id is only his word)")
+c1.sendModAction("mute", 3)
+pump(40)
+check(hostNet.seats[3].muted and c2.seats[3] and c2.seats[3].muted, "a moderator mutes a player's chat")
+check(not hostNet.modAction(2, "kick", 1) and not hostNet.modAction(2, "mute", 2), "a moderator can't act on the host, or on himself")
+hostNet.setModerator(3, true)
+check(not hostNet.modAction(2, "kick", 3), "nor on another moderator")
+hostNet.setModerator(3, false)
+c1.sendModAction("unmute", 3)
+pump(40)
+check(not hostNet.seats[3].muted, "and unmutes")
+hostNet.setModerator(2, false)
 
 -- kick: seat freed, can't come back
 local kickedId = hostNet.seats[3] and hostNet.seats[3].steamId

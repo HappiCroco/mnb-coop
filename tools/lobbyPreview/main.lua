@@ -29,6 +29,20 @@ function love.load()
         package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
     end
     package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
+    -- game 1.0: its menus' kit gives the co-op screens its look (coop_ui.lua), over its map
+    local function exists(p)
+        local f = io.open(VANILLA .. "/" .. p, "rb")
+        if f then f:close() end
+        return f ~= nil
+    end
+    if exists("includes/trenchUI.lua") then
+        package.preload["includes/trenchUI"] = function() return assert(loadfile(VANILLA .. "/includes/trenchUI.lua"))() end
+        local newImage = love.graphics.newImage
+        love.graphics.newImage = function(p, ...)
+            if type(p) == "string" and exists(p) then return newImage(data(p), ...) end
+            return newImage(p, ...)
+        end
+    end
     for name, size in pairs({ daFont = 12, nonoFont = 15, cardFont = 18, bigFont = 25, biggerFont = 35 }) do
         _G[name] = love.graphics.newFont(data("fonts/impact.ttf"), size)
     end
@@ -39,6 +53,7 @@ function love.load()
         defensivePostureIcon = "defensivePostureIcon", sitRepIcon = "sitRepIcon", fiftyIcon = "fifty", radarIcon = "radarIcon",
         barricadeIcon = "barricadeIcon" }) do _G[name] = image("ui/" .. file .. ".png") end
     for z = 1, 19 do if z ~= 17 then _G["briefing_" .. z] = image("ui/briefing_" .. z .. ".png") end end
+    briefing_17 = briefing_16 -- (game 1.0's Heart of Germany shows München-Gladbach's picture, main.lua:422)
     for z = 1, 74 do _G["cond" .. z] = image("ui/cond" .. z .. ".png") end
     for _, s in ipairs({ "medic", "gunner", "rifle", "", "sniper", "scout" }) do _G["spec_" .. s] = image("sprites/spec_" .. s .. ".png") end
     for _, s in ipairs(GUNS) do _G["side_" .. s] = true end
@@ -153,6 +168,13 @@ function love.load()
     net.seats = party(2)
     net.role, net.mySeat, net.status, net.joinCode = "host", 1, "Hosting through Steam and on UDP port 47913", "AB12C"
     shot("lobby_host")
+    -- moderation (1.9.0): Ann a moderator, the third player muted, the host's menu open on him
+    net.seats = party(3)
+    net.seats[2].mod, net.seats[3].muted = true, true
+    lobby.cardMenu = 3
+    shot("lobby_moderation")
+    lobby.cardMenu = nil
+    net.seats[2].mod, net.seats[3].muted = nil, nil
     net.seats = party(3)
     net.role, net.mySeat, net.side, net.joinCode, net.status = "client", 2, "us", nil, "Connected"
     shot("lobby_teammate")

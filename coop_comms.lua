@@ -69,6 +69,7 @@ local function camera()
 end
 
 local function seatName(seat)
+    if seat == 0 then return "Co-op" end -- (replies to this player's own commands)
     local s = net.seats and net.seats[seat]
     local name = type(s) == "table" and type(s.name) == "string" and s.name or ("Player " .. tostring(seat))
     return (name:gsub("%c", ""):sub(1, 24))
@@ -215,11 +216,58 @@ function comms.apply(seat, m)
     end
 end
 
+-- ---------------------------------------------------------------- moderation (1.9.0)
+-- Chat commands for the host and moderators (coop_net.lua, net.modAction), for the battle, where
+-- the lobby's cards aren't on screen: /kick NAME, /mute NAME, /unmute NAME; the host also /mod and
+-- /unmod NAME. NAME: the start of a player's name, or his seat number. Never shown to anyone else.
+local COMMANDS = { kick = "kick", mute = "mute", unmute = "unmute", mod = "mod", unmod = "unmod" }
+local function seatNamed(text)
+    local n = tonumber(text)
+    if n and net.seats[n] then return n end
+    text = tostring(text or ""):lower()
+    if text == "" then return nil end
+    local found
+    for seat, s in pairs(net.seats or {}) do
+        if type(s.name) == "string" and s.name:lower():sub(1, #text) == text then
+            if found then return nil, "more than one player's name starts like that" end
+            found = seat
+        end
+    end
+    return found
+end
+
+local function tellLocal(text) addChat(0, text, true) end
+
+-- `text` typed by `seat`: a command? Then it is done (on the host) or sent there, and true.
+function comms.command(seat, text)
+    local word, rest = tostring(text or ""):match("^/(%a+)%s*(.-)%s*$")
+    local act = word and COMMANDS[word:lower()]
+    if not act then return false end
+    if net.role ~= "host" then
+        net.sendToHost({ t = "comm", k = "chat", text = text }) -- (the host reads commands)
+        return true
+    end
+    local target, why = seatNamed(rest)
+    local ok
+    if not target then
+        ok, why = false, why or "no player by that name"
+    elseif act == "mod" or act == "unmod" then
+        if seat ~= 1 then ok, why = false, "only the host makes moderators"
+        else ok = net.setModerator(target, act == "mod") why = "not someone you can do that to" end
+    else
+        ok, why = net.modAction(seat, act, target)
+    end
+    local reply = ok and ("Done: /" .. act .. " " .. tostring(net.seats[target] and net.seats[target].name or target)) or ("Not done: " .. tostring(why))
+    if seat == 1 then tellLocal(reply) else net.sendTo(seat, { t = "note", text = reply }) end
+    return true
+end
+
 -- ---------------------------------------------------------------- the network
 -- This player's own: shown here at once, sent to the host (or, on the host, to everyone).
 local function say(m)
     local me = mySeat()
     if not me or not comms.active() then return end
+    if m.k == "chat" and comms.command(me, m.text) then return end
     m = comms.check(m)
     if not m or not allowed(me) then return end
     comms.apply(me, m)
@@ -238,6 +286,9 @@ function comms.onClientMessage(seat, msg)
     if type(msg) ~= "table" or msg.t ~= "comm" then return false end
     local m = comms.check(msg)
     if not m or not allowed(seat) then return true end
+    if m.k == "chat" and comms.command(seat, m.text) then return true end
+    -- (a muted player's chat goes nowhere; his pings and callouts still help his team)
+    if m.k == "chat" and net.seats[seat] and net.seats[seat].muted then return true end
     comms.apply(seat, m)
     local out = { t = "comm", s = seat, k = m.k, x = m.x, y = m.y, d = m.d, w = m.w, i = m.i, text = m.text }
     for other in pairs(net.seats or {}) do

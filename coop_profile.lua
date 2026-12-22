@@ -11,7 +11,9 @@ local profile = {}
 local SETTINGS_FILE = "coop/settings.txt"
 local MAX_AVATAR = 128 * 1024
 
-profile.settings = { lastAddress = "", shareAddress = "", showKind = "campaign", showRib = 0 }
+-- moderators: Steam ids, separated by commas, made moderators as they join this player's lobby
+-- (coop_net.lua; added and removed by MAKE MODERATOR on a card, or typed into the file beforehand)
+profile.settings = { lastAddress = "", shareAddress = "", showKind = "campaign", showRib = 0, moderators = "" }
 
 -- ---------------------------------------------------------------- settings
 -- Plain "key=value" lines. Never loaded as Lua.
