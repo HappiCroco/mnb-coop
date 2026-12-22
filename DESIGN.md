@@ -797,7 +797,7 @@ a teammate's side: they go out when that answer changes (`SIGN_ONLY`).
 Both together, the 60-second synctest battle: ordered updates 12.2 → 6.6 KB/s; on a 30 KB/s line soldiers off by 7-10 px
 instead of 9-14, no jumps.
 
-## Second copies, and positions in turns (1.10.0, 2026-12-22, not released)
+## Second copies, and positions in turns (1.10.0, 2026-12-22)
 Owner: "work on the network for stronger consistency and also better communication? can we use multithreading?"
 
 **Measured first**, with a new test: `tests/linetest` plays a real host and a real teammate over real enet through a relay
