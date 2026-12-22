@@ -36,6 +36,13 @@ return {
             description = "A lobby you host through Steam shows in everyone's OPEN GAMES. Open: anyone can join from the list. Locked: players also need the join code you send them.",
         },
         {
+            id = "protectTeammates",
+            label = "Players can't hurt each other's men (host)",
+            type = "checkbox",
+            default = true,
+            description = "Rockets, grenades and support strikes of one player don't hurt another player's soldiers. Off: friendly fire as in the game.",
+        },
+        {
             id = "refuseEdited",
             label = "Send away edited saves (host)",
             type = "checkbox",

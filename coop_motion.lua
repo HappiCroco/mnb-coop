@@ -41,6 +41,16 @@ local ALL_ONCE = 1         -- every unit at least this often, in seconds
 
 local H = nil -- { units = { [key] = { x, y, r, till } }, tick }
 
+-- Game 1.0's Mazocore moves the whole world 4200 px left now and then (worldOrigin.lua); its
+-- shift so far is player.mazocore.offset. Packets carry it (the "o" of an "mv"), and the teammate
+-- keeps every place as world x (x + offset), turned back into this screen's x with this copy's
+-- own offset when shown: a place from before a shift and one from after it are the same world,
+-- whichever arrives first. 0 outside Mazocore.
+function motion.worldOffset(p)
+    local m = type(p) == "table" and p.mazocore
+    return type(m) == "table" and tonumber(m.offset) or 0
+end
+
 local function tenths(v, most) return max(-most, min(most, floor(v * 10 + 0.5))) end
 local function turn(r) return floor(r / (2 * pi) * 256 + 0.5) % 256 end
 
@@ -63,7 +73,9 @@ function motion.pack(p, keyOf, now, rate)
         for _, el in ipairs(type(p[name]) == "table" and p[name] or {}) do
             local key = type(el) == "table" and keyOf[el]
             local x, y, r = key and tonumber(el.x), key and tonumber(el.y), key and (tonumber(el.rotation) or 0)
-            if key and x and y and x == x and y == y and r == r and abs(r) < 1e6 then
+            -- (a packet holds y to +-3276 px: game 1.0 parks some men at y 10000, off the field;
+            -- those go by the ordered updates alone, which carry any number)
+            if key and x and y and x == x and y == y and r == r and abs(r) < 1e6 and abs(y) < 3200 then
                 local u = H.units[key]
                 if not u then
                     u = { till = -1 }
@@ -140,9 +152,21 @@ function motion.onPacket(msg)
     local now = love.timer.getTime()
     noteTrip(now, ht)
     C.heard = now
+    local o = tonumber(msg.o) or 0
+    if o ~= o or abs(o) > 1e8 then o = 0 end
     for at = 1, #d, ENTRY_SIZE do
         local key, x, y, r = love.data.unpack(ENTRY, d, at)
-        place(key, ht, x / 10, y / 10, r / 256 * 2 * pi)
+        place(key, ht, x / 10 + o, y / 10, r / 256 * 2 * pi)
+    end
+end
+
+-- The world moved `delta` px left on this screen (coop_battle.lua, shiftWorld): this player's own
+-- soldiers' guesses move with it (the places from the packets are world x already).
+function motion.shift(delta)
+    for _, o in pairs(C.own) do
+        o.x = o.x - delta
+        if o.gx then o.gx = o.gx - delta end
+        if type(o.wasx) == "number" then o.wasx = o.wasx - delta end
     end
 end
 
@@ -156,7 +180,11 @@ function motion.fromUpdate(key, ht, el, d)
     if not ht or not (motion.alive() or C.units[key]) then return false end
     local u = C.units[key]
     local last = u and u[u.n] or el
-    local x, y = tonumber(d.x) or last.x, tonumber(d.y) or last.y
+    -- (the update's x is this screen's, its offset applied already: world x = x + offset; a kept
+    -- place is world x already, el.x is this screen's)
+    local o = motion.worldOffset(player)
+    local x = tonumber(d.x) and (tonumber(d.x) + o) or (u and last.x) or (tonumber(el.x) and el.x + o)
+    local y = tonumber(d.y) or last.y
     if not tonumber(x) or not tonumber(y) then return false end
     place(key, ht, x, y, tonumber(d.rotation) or last.r or tonumber(el.rotation) or 0)
     return true
@@ -299,12 +327,14 @@ function motion.update(dt, find)
         t = t > want + 0.5 and t or max(C.clock, want + max(-dt * 0.3, min(dt * 0.3, t - want)))
     end
     C.clock = t
+    local shifted = motion.worldOffset(player)
     for key, u in pairs(C.units) do
         local el = find(key)
         if not el then
             if t - u[u.n].ht > 5 then C.units[key] = nil end
         else
             local x, y, r, moving = at(u, t)
+            x = x - shifted -- (world x, shown on this screen)
             local o = C.own[el]
             if o then
                 local ox, oy, rot = ownFrame(el, o, x, y, moving, dt, now)

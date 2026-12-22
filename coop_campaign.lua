@@ -62,12 +62,28 @@ for _, name in ipairs({ "write", "load", "getInfo", "read", "remove", "exists", 
     if type(fs[name]) == "function" then realFs[name] = fs[name] end
 end
 
+-- Game 1.0's ProfileStore writes each save as "<save>.pending" first, keeps the last two as
+-- "<save>.bak" / ".bak2", reads every write back, and on load takes whichever of them has the
+-- highest revision. Those files of a co-op save must never reach the real save folder: the real
+-- campaign's next load could pick the co-op profile from them. They live here, in memory, for
+-- this session (the co-op file itself is QuarterMaster's to back up).
+local SIDE_FILES = {}
+campaign._sideFiles = SIDE_FILES
+-- (a teammate's campaign kept here: its side files go with it, never into the next one's load)
+local function forgetSideFiles(part)
+    for key in pairs(SIDE_FILES) do
+        if key:sub(1, #part + 1) == part .. ":" then SIDE_FILES[key] = nil end
+    end
+end
+
 -- The co-op save the game's `path` means right now, or nil (then it is the file itself).
 local function partFor(path)
     if not (campaign.active or campaign.classic.active) or type(path) ~= "string" then return nil end
-    local part = REDIRECT[path]
+    local base = path:match("^(.-%.lua)%.[^/]+$")
+    local part = REDIRECT[base or path]
     -- (a teammate's campaign being played here: never into this player's own save)
-    if campaign.guest and (part == "campaign" or part == "backup") then return "guest" end
+    if campaign.guest and (part == "campaign" or part == "backup") then part = "guest" end
+    if part and base then return part .. ":" .. path:sub(#base + 1), true end
     return part
 end
 
@@ -124,11 +140,47 @@ local COOP_FS = {
     newFile = function(_, path) return nil, path .. ": a co-op save has no file of its own" end,
 }
 
+-- The same for a save's side file (SIDE_FILES above): key = the co-op save's part and the suffix.
+local SIDE_FS = {
+    write = function(key, _, data, size) SIDE_FILES[key] = plain(data, size) return true end,
+    append = function(key, _, data, size) SIDE_FILES[key] = (SIDE_FILES[key] or "") .. plain(data, size) return true end,
+    load = function(key, path)
+        local text = SIDE_FILES[key]
+        if not text then return nil, path .. ": no co-op save" end
+        return loadstring(text, "@coop/" .. path)
+    end,
+    read = function(key, path, size)
+        local text = SIDE_FILES[key]
+        if not text then return nil, path .. ": no co-op save" end
+        text = type(size) == "number" and text:sub(1, size) or text
+        return text, #text
+    end,
+    getInfo = function(key)
+        local text = SIDE_FILES[key]
+        return text and { type = "file", size = #text, modtime = os.time() } or nil
+    end,
+    exists = function(key) return SIDE_FILES[key] ~= nil end,
+    remove = function(key)
+        if SIDE_FILES[key] == nil then return false end
+        SIDE_FILES[key] = nil
+        return true
+    end,
+    newFileData = function(key, path)
+        local text = SIDE_FILES[key]
+        if not text then return nil, path .. ": no co-op save" end
+        return realFs.newFileData(text, path)
+    end,
+    lines = function(key) return (SIDE_FILES[key] or ""):gmatch("[^\r\n]+") end,
+    newFile = function(_, path) return nil, path .. ": a co-op save has no file of its own" end,
+}
+
 for name, fn in pairs(realFs) do
     fs[name] = function(path, ...)
-        local part = partFor(path)
+        local part, side = partFor(path)
         -- (newFileData(text, name) makes data out of a text: not a file)
-        if part and not (name == "newFileData" and select("#", ...) > 0) then return COOP_FS[name](part, path, ...) end
+        if part and not (name == "newFileData" and select("#", ...) > 0) then
+            return (side and SIDE_FS or COOP_FS)[name](part, path, ...)
+        end
         return fn(path, ...)
     end
 end
@@ -320,8 +372,19 @@ function campaign.onQuitAfterGameSaved()
     else
         return
     end
+    -- Through the game's ProfileStore (1.0): it numbers each save, and a load takes the highest number
+    -- of the save and its backups. Written straight to the file, the profile kept the number it had
+    -- when it was loaded, so after any save since then the game opened the backup instead. (It also
+    -- lets other mods' ways of saving in, German Side's two campaigns.)
+    local slot = player.gameType == 0 and "saveMNB3.lua" or "saveMNB2.lua"
+    local profiles = rawget(_G, "ProfileStore")
+    if type(profiles) == "table" and type(profiles.save) == "function" then
+        local ok, saved = pcall(profiles.save, slot, player)
+        if not ok or saved == false then print("[mnb_coop] your own profile was not saved on quit; the last save stands") end
+        return
+    end
     local data = serialize(player)
-    if data then pcall(realFs.write, player.gameType == 0 and "saveMNB3.lua" or "saveMNB2.lua", data) end
+    if data then pcall(realFs.write, slot, data) end
 end
 
 -- =============================================================================
@@ -3113,6 +3176,7 @@ function campaign.openGuest(seat, sheet)
         p.coopRibsBefore = copyData(p.ribs, 0)
         for _, k in ipairs(GRADES) do p[k] = {} end
     end
+    forgetSideFiles("guest")
     campaign.own, campaign.guest = own, { id = id, name = net.seats[seat].name }
     campaign.profile, player = p, p
     ops.rollMissing(p)
@@ -3138,6 +3202,7 @@ function campaign.closeGuest()
     if campaign.underWay(p) or again then writeSaveFile(p, "guest") else store.set("guest", nil) end
     copySettings(p, own)
     campaign.guest, campaign.own = nil, nil
+    forgetSideFiles("guest")
     campaign.friendRosters[1] = nil
     campaign.profile, player = own, own
     own.gameState = 1
@@ -3783,13 +3848,24 @@ campaign.page = 1
 local SQUAD_PAGES = { [3] = true, [4] = true, [5] = true }
 local CARD_X, CARD_Y, CARD_W, CARD_H = { 50, 275, 500 }, { 185, 430 }, 200, 220
 
+-- Game 1.0's Squad panel (squadMenu.lua, layout) lists the six as rows instead: x 50, y 157 + 80
+-- a row, 306x74.
+local function newSquadPanel()
+    local mm = rawget(_G, "MainMenu")
+    return type(mm) == "table" and type(mm.active) == "function" and mm.active()
+end
+
+-- slot's card or row on the Squad screen: x, y, w, h
+local function slotBox(slot)
+    if newSquadPanel() then return 50, 157 + (slot - 1) * 80, 306, 74 end
+    local c, r = math.floor((slot - 1) / 2) + 1, (slot - 1) % 2 + 1
+    return CARD_X[c], CARD_Y[r], CARD_W, CARD_H
+end
+
 local function cardAt(x, y)
-    for c = 1, 3 do
-        for r = 1, 2 do
-            if x >= CARD_X[c] and x <= CARD_X[c] + CARD_W and y >= CARD_Y[r] and y <= CARD_Y[r] + CARD_H then
-                return (c - 1) * 2 + r
-            end
-        end
+    for slot = 1, 6 do
+        local bx, by, bw, bh = slotBox(slot)
+        if x >= bx and x <= bx + bw and y >= by and y <= by + bh then return slot end
     end
     return nil
 end
@@ -3831,16 +3907,16 @@ function campaign.drawSquadTags()
         love.graphics.setColor(1, 1, 1, 1)
         return
     end
-    for c = 1, 3 do
-        for r = 1, 2 do
-            local slot = (c - 1) * 2 + r
-            local going = campaign.isGoing(slot)
-            local x, y = CARD_X[c] + 6, CARD_Y[r] + 4
-            love.graphics.setColor(0, 0, 0, 1)
-            love.graphics.print(going and "GOING" or "HOME", x + 1, y + 1)
-            if going then love.graphics.setColor(0.45, 0.8, 0.35, 1) else love.graphics.setColor(0.75, 0.75, 0.75, 1) end
-            love.graphics.print(going and "GOING" or "HOME", x, y)
-        end
+    for slot = 1, 6 do
+        local going = campaign.isGoing(slot)
+        local bx, by, bw = slotBox(slot)
+        -- (1.0's rows: right of the name, left of the slot number; the old cards: top left)
+        local x, y = bx + 6, by + 4
+        if newSquadPanel() then x, y = bx + bw - 96, by + 12 end
+        love.graphics.setColor(0, 0, 0, 1)
+        love.graphics.print(going and "GOING" or "HOME", x + 1, y + 1)
+        if going then love.graphics.setColor(0.45, 0.8, 0.35, 1) else love.graphics.setColor(0.75, 0.75, 0.75, 1) end
+        love.graphics.print(going and "GOING" or "HOME", x, y)
     end
     local hint = "You bring " .. campaign.share() .. " soldiers (alone, two grunts come along): pick them in the ready room, or right-drag a card onto another here."
     love.graphics.setColor(0, 0, 0, 1)

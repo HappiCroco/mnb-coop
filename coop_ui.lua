@@ -20,6 +20,49 @@ ui.HOT = { 0.74, 0.19, 0.15 }
 ui.GREEN = { 0.52, 0.66, 0.33 }
 ui.GOLD = { 0.83, 0.66, 0.31 }
 
+-- Game 1.0's look (its menus' kit, includes/trenchUI.lua): the same layout and buttons, in its
+-- colours, over its map (owner, 2026-12-21: keep the co-op screens, a middle ground on the look).
+-- The 0.5.3b game has no trenchUI: the colours above stay.
+local function from255(c, a) return { c[1] / 255, c[2] / 255, c[3] / 255, a } end
+local WINE = from255({ 100, 21, 21 }) -- 1.0's hover red (mainMenu.lua)
+ui.GAME_LOOK = false
+do
+    local ok, kit = pcall(require, "includes/trenchUI")
+    if ok and type(kit) == "table" and type(kit.brass) == "table" and type(kit.cream) == "table" then
+        ui.GAME_LOOK = true
+        ui.BG = from255({ 10, 11, 10 })
+        ui.HEADER = from255({ 14, 15, 13 })
+        ui.PANEL = from255({ 30, 33, 27 })
+        ui.RAISED = from255(kit.olive or { 42, 46, 37 })
+        ui.LINE = from255(kit.edge or { 104, 99, 74 })
+        ui.TEXT = from255(kit.cream)
+        ui.SOFT = from255(kit.muted or { 188, 187, 161 })
+        ui.FAINT = from255({ 120, 118, 100 })
+        ui.RED = from255(kit.red or { 146, 43, 32 })
+        ui.HOT = from255({ 163, 45, 36 })
+        ui.GOLD = from255(kit.brass)
+    end
+end
+
+-- The whole screen's background: 1.0's menu map, darkened, as behind its own menus; else plain.
+local mapImage
+function ui.backdrop()
+    if ui.GAME_LOOK and mapImage == nil then
+        local ok, img = pcall(love.graphics.newImage, "ui/menuMap.png")
+        mapImage = ok and img or false
+    end
+    if mapImage then
+        local s = math.max(1280 / mapImage:getWidth(), 720 / mapImage:getHeight()) * 1.035
+        love.graphics.setColor(1, 1, 1, 1)
+        love.graphics.draw(mapImage, 640, 360, 0, s, s, mapImage:getWidth() / 2, mapImage:getHeight() / 2)
+        love.graphics.setColor(0.03, 0.031, 0.03, 0.78)
+        love.graphics.rectangle("fill", 0, 0, 1280, 720)
+        return
+    end
+    ui.color(ui.BG)
+    love.graphics.rectangle("fill", 0, 0, 1280, 720)
+end
+
 ui.HEADER_H = 130 -- the header ends here; screens start at TOP
 ui.TOP = 146
 ui.BOTTOM = 668
@@ -98,10 +141,24 @@ function ui.button(x, y, w, h, label, o)
     o = o or {}
     local hot = not o.off and ui.hovered(x, y, w, h)
     local fill = (o.primary and not o.off) and (hot and ui.HOT or ui.RED) or (o.on and ui.RED) or (hot and ui.LINE) or ui.RAISED
+    if ui.GAME_LOOK and hot and not o.primary then fill = WINE end
+    if ui.GAME_LOOK then
+        -- (1.0's buttons: a drop shadow, a little light at the top, a cream edge under the mouse)
+        love.graphics.setColor(0, 0, 0, o.off and 0.3 or 0.6)
+        love.graphics.rectangle("fill", x - 1, y + 2, w + 2, h + 1)
+    end
     ui.color(fill, o.off and 0.45 or 1)
     love.graphics.rectangle("fill", x, y, w, h)
+    if ui.GAME_LOOK and not o.off then
+        love.graphics.setColor(1, 1, 1, hot and 0.08 or 0.04)
+        love.graphics.rectangle("fill", x, y, w, math.floor(h / 2))
+    end
     love.graphics.setLineWidth(1)
-    ui.color((hot or o.on) and ui.HOT or ui.LINE, o.off and 0.5 or 1)
+    if ui.GAME_LOOK then
+        ui.color(hot and ui.TEXT or o.on and ui.GOLD or ui.LINE, o.off and 0.5 or 1)
+    else
+        ui.color((hot or o.on) and ui.HOT or ui.LINE, o.off and 0.5 or 1)
+    end
     love.graphics.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1)
     local sizes = o.size or { "mid", "small", "tiny" }
     local font = ui.font(type(sizes) == "table" and sizes[1] or sizes)
