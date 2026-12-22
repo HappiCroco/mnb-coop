@@ -321,9 +321,17 @@ if type(MainMenu) == "table" and type(MainMenu.activate) == "function" then
             mnbCoop.notice(CLOSED[id] .. " isn't played in co-op: leave the Multiplayer lobby first")
             return
         end
-        -- (the Squad panel only knows its own buttons)
-        if id == "coopSquadPage" then return coopSquadPageButton() end
-        if id == "coopGateOption" then return coopGateOptionButton() end -- (nor does Options)
+        -- our own buttons on the game's panels (the tabs, the squad's other page, AT START): the panels
+        -- only know theirs
+        if type(id) == "string" and id:match("^coop") and type(rawget(_G, id .. "Button")) == "function" then
+            local from = menuPage
+            _G[id .. "Button"]()
+            if menuPage ~= from then
+                buttons = {}
+                changeName = 0 -- (a soldier's name being typed stays as it was)
+            end
+            return
+        end
         return coopMainMenuActivate(id, ...)
     end
 end

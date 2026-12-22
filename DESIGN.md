@@ -804,10 +804,31 @@ mod ... it always gives the prompt until the person puts the reminder thing" (pl
   intro and the first start's warning); once per start. "Remember my choice" keeps the answer in coop/settings.txt (`startWith` =
   single / multi / empty); remembered, the game goes straight to the main menu or the Multiplayer lobby.
 - The game's Options page has the same answer in its top bar: AT START: ASK ME / SINGLE PLAYER / MULTIPLAYER.
+- MULTIPLAYER on the main menu moved from the top bar to under MOD SETTINGS and KEYBINDS (owner, after 1.11.0). The menu's QUIT stays
+  QUIT: a BACK to this screen was tried and dropped, as MULTIPLAYER is right there.
 - Back from the lobby shows the screen again, after leaving co-op as before (`coopBackButton` first).
 - The look is the prototype's: the owner showed that picture when a plainer version left things out.
 - A Steam join goes past it: `steamJoinNow` takes the page too, and an invite that is quicker than the page keeps it away.
 - Only with game 1.0's menus (their kit draws it). Test: screentest step `gate`.
+
+## One top bar on every co-op screen (1.12.0, 2026-12-22)
+Owner: "I like how lobby and campaign you just click and it's still like the same interface ... on classic, I need to press return to
+MNB. And for squad is the same thing". Since game 1.0 our tabs were only on our own pages: its panels have a bar of their own.
+- `drawBar` (coop_lobby.lua) is 1.0's bar (77 high, the logo left) with our tabs in it, the open one lit as 1.0 lights a panel's name.
+  Over a panel of the game (Classic, Squad, Career, the ability cards) it covers only the right part; the panel below isn't touched.
+  QuarterMaster's options page has it too when it was opened from our OPTIONS tab (`lobby.optionsFrom`).
+- A panel's clicks go through `MainMenu.activate`: every id starting with "coop" is ours there (mnb_coop_main.lua).
+- RETURN TO MNB is gone on those panels (`lobby.hidesBack`: `Chrome.back` draws nothing, its button is taken out).
+- The party is small in the bar: a face each, the seat's colour under it, a green frame for READY; who it is on mouse-over. Offline: none.
+- Our own screens kept their places: the row the tabs had holds the screen's name now.
+- Test: screentest step `tabs` clicks from every tab to every other and checks which profile is loaded.
+
+## OPEN, LOCKED, HIDDEN in the lobby (1.12.0, 2026-12-22)
+Owner: "when you're hosting, there should be an option for the host to change the state of the match to see if it's open, locked".
+Three buttons in the HOSTING panel, only while hosting through Steam (nothing else can be on the list). They set the option `listLobby`
+through QuarterMaster's own `setOptionValue`, so the options page agrees and it is kept; `lobby.listCard` reads it every frame and
+`steam.updateGames` sends the change. LOCKED with join codes switched off makes a code. Players in the lobby stay; the code stays the
+same (a teammate who drops out can come back), NEW CODE changes it. Test: screentest step `listing`.
 
 ## Omaha: the teammates have the two side boats (1.10.1, 2026-12-22)
 Owner: "we need to make the player 2 and 3 fit with the two side boats". Game 1.0's way in (landingSequence.lua) has two escorts,

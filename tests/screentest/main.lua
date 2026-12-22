@@ -178,7 +178,7 @@ end
 
 -- ---------------------------------------------------------------- what is clicked
 local STEPS = {}
-local ORDER = { "gate", "menu", "options", "classic", "carryon", "campaign", "career", "squad", "keybinds", "globals" }
+local ORDER = { "gate", "menu", "options", "classic", "carryon", "campaign", "career", "squad", "tabs", "listing", "keybinds", "globals" }
 local ROLE = os.getenv("ROLE")
 
 -- the start screen: asked at every start until the answer is remembered
@@ -227,6 +227,7 @@ function STEPS.gate()
     -- the same answer in the game's Options
     clickOn("coopGateSingle")
     rested()
+    shot("start-main-menu")
     clickOn("menu_options")
     rested()
     shot("start-screen-option")
@@ -370,7 +371,7 @@ function STEPS.carryon()
     rested()
     check(player.gameState ~= 0 and menuPage == 13, "NEW BATTLE opens the mode select")
     shot("new-battle")
-    clickOn("menu_back")
+    clickOn("coopTab_lobby")
     rested()
     check(menuPage == lobby.getPage(), "Back from the mode select returns to the lobby")
 end
@@ -387,8 +388,40 @@ function STEPS.career()
     clickOn("coopTab_career")
     shot("career")
     rested()
-    clickOn("menu_back")
-    check(menuPage == lobby.getPage(), "Back from Career returns to the lobby")
+    check(not find("menu_back"), "no way back to the main menu under the tabs")
+    clickOn("coopTab_lobby")
+    check(menuPage == lobby.getPage(), "the LOBBY tab returns to the lobby")
+end
+
+-- the tabs: from every screen straight to every other, the right profile loaded each time
+function STEPS.tabs()
+    toLobby()
+    local real = player
+    local pages = { lobby = lobby.getPage(), campaign = lobby.getHubPage(), classic = 13, squad = 3, career = 2,
+        options = QM.Menu.PAGE_MOD_OPTIONS }
+    local names = { "lobby", "campaign", "classic", "squad", "career", "options" }
+    for _, from in ipairs(names) do
+        for _, to in ipairs(names) do
+            if from ~= to then
+                if menuPage ~= pages[from] then clickOn("coopTab_" .. from) rested() end
+                clickOn("coopTab_" .. to)
+                local right = menuPage == pages[to] and find("coopTab_" .. from) ~= nil
+                if to == "campaign" or to == "squad" or to == "career" then right = right and campaign.active and not campaign.classic.active end
+                if to == "classic" then right = right and campaign.classic.active and not campaign.active end
+                check(right, from .. " > " .. to)
+                rested()
+            end
+        end
+    end
+    for _, name in ipairs(names) do
+        if menuPage ~= pages[name] then clickOn("coopTab_" .. name) rested() end
+        move(640, 690)
+        shot("tab-" .. name)
+    end
+    clickOn("coopTab_lobby")
+    rested()
+    clickOn("coopBack")
+    check(player == real and not campaign.active and not campaign.classic.active, "Back from the lobby: your own save again")
 end
 
 function STEPS.squad()
@@ -407,9 +440,50 @@ function STEPS.squad()
     love.keypressed("return", "return", false)
     check(M.comms.wantsKeyboard(), "and opens the chat otherwise")
     love.keypressed("escape", "escape", false)
+    -- a name half typed, and off to another tab
+    clickOn("squadRename")
+    love.textinput("Y")
+    clickOn("coopTab_career")
+    check(menuPage == 2 and changeName == 0 and s.name:sub(-1) == "X", "a tab while a name is typed: the name stays as it was")
     M.net.leave()
-    clickOn("menu_back")
-    check(menuPage == lobby.getPage(), "Back from Squad returns to the lobby")
+    rested()
+    clickOn("coopTab_lobby")
+    check(menuPage == lobby.getPage(), "the LOBBY tab returns to the lobby")
+end
+
+-- hosting through Steam (its address stood in for): OPEN, LOCKED, HIDDEN
+function STEPS.listing()
+    toLobby()
+    local net = M.net
+    check(net.hostGame(47996, true), "hosting")
+    local address, wasOk = net.steamAddress, M.steam.ok
+    net.steamAddress = function() return "steam:76561198000000001" end
+    frames(3)
+    local function saved()
+        local t = love.filesystem.load("saveModSettings.lua")
+        t = t and t()
+        return t and t.mnb_coop and t.mnb_coop.listLobby
+    end
+    local code = net.joinCode
+    for _, m in ipairs({ { 2, "locked", "1", "" }, { 0, "hidden" }, { 1, "open", "0", code } }) do
+        rested()
+        clickOn("coopListing" .. m[1])
+        local card = lobby.listCard()
+        check(m[3] and card and card.locked == m[3] and card.code == m[4] or not m[3] and card == nil, m[2] .. ": what the list says")
+        check(saved() == m[1], "and it is kept for the next lobby")
+        move(1000, 700)
+        shot("lobby-" .. m[2])
+    end
+    net.joinCode = nil -- (join codes off in the options)
+    rested()
+    clickOn("coopListing2")
+    check(net.joinCode and lobby.listCard().locked == "1", "LOCKED without a join code makes one")
+    rested()
+    clickOn("coopListing1")
+    net.steamAddress, M.steam.ok = address, wasOk
+    frames(3)
+    check(not find("coopListing1"), "hosting without Steam: no list to be on")
+    net.leave()
 end
 
 function STEPS.keybinds()
@@ -492,7 +566,7 @@ function TOGETHER.host()
             check(campaign.page == 2, "SOLDIERS 7-n turns the Squad screen's page")
             shot("squad-2")
             rested()
-            clickOn("menu_back")
+            clickOn("coopTab_lobby")
         end
         seconds(3)
         if player.gameState == 0 then return end
