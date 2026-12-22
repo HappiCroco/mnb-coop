@@ -4034,7 +4034,7 @@ function campaign.setPage(page)
     campaign.page = page
 end
 
-local PAGE_BUTTON = { x = 258, y = 673, w = 208, h = 39 } -- (right of 1.0's Back, its size)
+local PAGE_BUTTON = { x = 38, y = 673, w = 208, h = 39 } -- (where 1.0 has its Back, which the tabs replace: coop_lobby.lua)
 
 function campaign.onSquadPage()
     return SQUAD_PAGES[menuPage] == true

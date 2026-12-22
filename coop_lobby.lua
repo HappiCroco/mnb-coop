@@ -34,8 +34,11 @@ lobby.flashAt = -10
 lobby.steam = nil   -- coop_steam, set by mnb_coop_main
 
 -- ---------------------------------------------------------------- places on the screens
-local CHIP = { x = 1240 - 3 * 200 + 8, y = 18, w = 192, h = 58, step = 200 } -- the party, top right, on every screen
-local TABS_Y, TABS_H = 92, 32
+-- The top bar, the same on every co-op screen, the game's own (Classic, Squad, Career) and the options:
+-- 1.0's panels' own bar (menuChrome.lua: 77 high, the logo up to 295), with our tabs and the party in it.
+local BAR_H, TABS_X = 77, 296
+local CHIP = { x = 1242 - 3 * 62 + 6, y = 9, w = 56, h = 58, step = 62 } -- the party, small, top right (the lobby has the big cards)
+local TITLE_Y = 92 -- our own screens' name, under the bar
 -- lobby
 local CARD = { x = 40, y = ui.TOP, w = 258, h = 336, step = 270, lead = 270, leadH = 28 } -- lead: the game host strip
 local CONN = { x = 860, y = ui.TOP, w = 380, h = 336 }
@@ -132,12 +135,46 @@ function lobby.browsing()
     return menuPage ~= nil and menuPage == lobby.page and net.role == "offline"
 end
 
--- the keys our Steam lobby carries (coop_steam.readCard reads them), or nil: not listed
-function lobby.listCard()
+-- our Steam id while hosting through Steam (only those lobbies can be on the list), or nil
+local function listedAs()
     if net.role ~= "host" then return nil end
     local sa = net.steamAddress and net.steamAddress()
-    local sid = sa and sa:match("^steam:(%d+)$")
-    local mode = tonumber(net.option("listLobby", 1)) or 1
+    return sa and sa:match("^steam:(%d+)$")
+end
+local function listMode() return tonumber(net.option("listLobby", 1)) or 1 end
+
+-- OPEN, LOCKED and HIDDEN in the HOSTING panel: the same setting as in the options, for this lobby from
+-- the next frame on (coop_steam.updateGames sends what changed). Who is in stays in.
+local LISTING = {
+    { mode = 1, label = "OPEN", said = "Open: anyone can join from OPEN GAMES",
+        tip = "In everyone's OPEN GAMES: anyone can join." },
+    { mode = 2, label = "LOCKED", said = "Locked: joining from OPEN GAMES needs the code",
+        tip = "In everyone's OPEN GAMES, but joining needs the join code.\nPlayers already in stay. NEW CODE shuts out whoever had the old one." },
+    { mode = 0, label = "HIDDEN", said = "Hidden: not in OPEN GAMES",
+        tip = "Not in OPEN GAMES. Your teammates come by Steam invite,\nJoin Game, or the address you send them." },
+}
+local function setListing(l)
+    if not listedAs() or listMode() == l.mode then return end
+    click()
+    local menu = lobby.modMenu()
+    if menu and type(menu.setOptionValue) == "function" then
+        local def = { id = "listLobby", type = "cycle" }
+        for _, o in ipairs(type(menu.optionsByMod) == "table" and menu.optionsByMod.mnb_coop or {}) do
+            if type(o) == "table" and o.id == "listLobby" then def = o end
+        end
+        pcall(menu.setOptionValue, "mnb_coop", def, l.mode)
+    end
+    if listMode() ~= l.mode then return flash("Set it in OPTIONS: List my lobby in OPEN GAMES") end
+    if l.mode == 2 and not net.joinCode then net.newJoinCode() end -- (join codes are off in the options: a lock needs one)
+    flash(l.said)
+end
+for _, l in ipairs(LISTING) do
+    _G["coopListing" .. l.mode .. "Button"] = function() setListing(l) end
+end
+
+-- the keys our Steam lobby carries (coop_steam.readCard reads them), or nil: not listed
+function lobby.listCard()
+    local sid, mode = listedAs(), listMode()
     if not sid or mode == 0 then return nil end
     local me = net.seats[1] or {}
     local locked = mode == 2 and net.joinCode ~= nil
@@ -227,18 +264,17 @@ function lobby.getCommandPage() return page("commandPage", "command", 143) end
 -- ability cards, the Classic modes
 local GAME_PAGES = { [2] = "career", [3] = "squad", [7] = "career", [13] = "classic" }
 
--- which of our screens shows: "lobby", "campaign", "room", "game" (a game's one with our header), or nil
+-- which of our screens shows: "lobby", "campaign", "room", "game" (a game's one with our bar),
+-- "options" (QuarterMaster's page of co-op settings, opened from our tab), or nil
 local function screen()
     if menuPage == nil then return nil end
     if menuPage == lobby.page then return "lobby" end
     if menuPage == lobby.roomPage then return "room" end
     if campaign.active and menuPage == lobby.hubPage then return "campaign" end
     if campaign.active and menuPage == lobby.commandPage then return "command" end
-    -- (game 1.0 draws Career, Squad, Campaign and Classic as panels of its new menu, with a top
-    -- bar of their own and their own buttons: our header would cover it, and its tabs would go to
-    -- the panel's clicks, mainMenu.lua Menu.activate. Their Back still brings you to co-op.)
-    local mm = rawget(_G, "MainMenu")
-    if type(mm) == "table" and type(mm.active) == "function" and mm.active() then return nil end
+    local menu = lobby.optionsFrom and modMenu()
+    if menu and menuPage == menu.PAGE_MOD_OPTIONS then return "options" end
+    -- (game 1.0's panels: our tabs' clicks go through MainMenu.activate, mnb_coop_main.lua)
     if GAME_PAGES[menuPage] and (campaign.active or campaign.classic.active) then return "game" end
 end
 
@@ -686,14 +722,38 @@ local function tabs()
     return out
 end
 
+-- the game's menu kit (trenchUI.lua) and its top bar (menuChrome.lua); false without them
+local kit, chrome
+local function gameKit()
+    if kit == nil then
+        local ok, a = pcall(require, "includes/trenchUI")
+        local okc, b = pcall(require, "includes/menuChrome")
+        kit = ok and okc and type(a) == "table" and type(b) == "table" and type(a.text) == "function"
+            and type(b.brand) == "function" and type(b.back) == "function" and a or false
+        chrome = kit and b
+    end
+    return kit
+end
+local function tabFont() return gameKit() and kit.font(20) or ui.font("mid") end
+
 local function tabRects()
-    local font, x, out = ui.font("mid"), 40, {}
+    local font, x, out = tabFont(), TABS_X, {}
     for _, t in ipairs(tabs()) do
-        local w = font:getWidth(t[2]) + 26
-        out[#out + 1] = { id = t[1], label = t[2], tip = t[3], off = t[4], x = x, y = TABS_Y, w = w, h = TABS_H }
-        x = x + w + 4
+        local w = font:getWidth(t[2]) + 30
+        out[#out + 1] = { id = t[1], label = t[2], tip = t[3], off = t[4], x = x, y = 0, w = w, h = BAR_H }
+        x = x + w
     end
     return out
+end
+
+-- With the tabs there, the game's panels don't need their RETURN TO MNB (the lobby's Back leaves co-op).
+function lobby.hidesBack() return screen() == "game" and menuPage ~= 7 end
+if gameKit() then
+    local back = chrome.back
+    function chrome.back(...)
+        if lobby.hidesBack() then return false end
+        return back(...)
+    end
 end
 
 function coopTab_lobbyButton()
@@ -851,6 +911,12 @@ local function connButtons()
         }
         if net.joinCode then
             list[#list + 1] = { "coopNewCode", "NEW CODE", "Make a new join code. Players already in stay;\nanyone with the old address can't join any more.", x, 218, half, 36 }
+        end
+        if listedAs() then
+            local mode = listMode()
+            for k, l in ipairs(LISTING) do
+                list[#list + 1] = { "coopListing" .. l.mode, l.label, l.tip, x + (k - 1) * 116, 122, 108, 28, { on = mode == l.mode } }
+            end
         end
         list[#list + 1] = (lobby.steam and lobby.steam.ok)
             and { "coopInvite", "INVITE A FRIEND", "Steam's invite window: friends who accept join this lobby.\n" ..
@@ -1025,9 +1091,9 @@ local function registerCommand()
     campaign.command.register(addButton, campaign.commandProfile(), campaign.commandLocked())
 end
 
--- Game 1.0's main menu (mainMenu.lua): the title on the left of its top bar, then CAREER,
--- SQUAD, MODS and OPTIONS from x 570. MULTIPLAYER takes the gap before them, the same size.
-local MAIN_TILE = { x = 400, y = 17, w = 159, h = 50 }
+-- Game 1.0's main menu (mainMenu.lua): MULTIPLAYER stands under MOD SETTINGS and KEYBINDS
+-- (coop_qmmenu.lua, ENTRIES), the same size and with the same gap.
+local MAIN_TILE = { x = 610, y = 680, w = 156, h = 32 }
 local function newMainMenu()
     local mm = rawget(_G, "MainMenu")
     return type(mm) == "table" and type(mm.active) == "function" and mm.active() and menuPage == 1
@@ -1056,12 +1122,15 @@ function lobby.registerButtons()
         for _, b in ipairs(ASK_BUTTONS) do addButton(ASK.x + 24, ASK.y + b.y, ASK.w - 48, 40, b.id) end
         return
     end
+    if lobby.hidesBack() then
+        for i = #buttons, 1, -1 do if buttons[i].label == "menu_back" then table.remove(buttons, i) end end
+    end
     if at ~= "room" then
         for _, t in ipairs(tabRects()) do addButton(t.x, t.y, t.w, t.h, t.off and "coopNothing" or ("coopTab_" .. t.id), t.tip) end
     end
     if at ~= "lobby" then
         for i = 1, net.MAX_SEATS do
-            if seatCard(i) then addButton(CHIP.x + (i - 1) * CHIP.step, CHIP.y, CHIP.w, CHIP.h, "coopChip" .. i, seatTip(i):gsub("\nClick[^\n]*$", "")) end
+            if seatCard(i) and net.role ~= "offline" and net.role ~= "connecting" then addButton(CHIP.x + (i - 1) * CHIP.step, CHIP.y, CHIP.w, CHIP.h, "coopChip" .. i, seatTip(i):gsub("\nClick[^\n]*$", "")) end
         end
     end
     if at == "lobby" then registerLobby()
@@ -1470,21 +1539,18 @@ local function drawChips()
     for i = 1, net.MAX_SEATS do
         local s = seatCard(i)
         local x, y = CHIP.x + (i - 1) * CHIP.step, CHIP.y
-        if s then
-            ui.panel(x, y, CHIP.w, CHIP.h)
+        if s and net.role ~= "offline" and net.role ~= "connecting" then
+            drawAvatar(s, x, y, CHIP.w)
             ui.color(seatColor(i))
-            love.graphics.rectangle("fill", x, y, 4, CHIP.h)
-            drawAvatar(s, x + 10, y + 7, 44)
-            ui.line(s.name, x + 62, y + 8, CHIP.w - 70, "left", { "mid", "small", "tiny" })
-            local text, color = seatState(i, s)
-            ui.line(text, x + 62, y + 33, CHIP.w - 70, "left", { "small", "tiny" }, color)
-            drawModFlag(i, x + CHIP.w - 22, y + 4)
-            drawEditFlag(i, x + CHIP.w - 44, y + 4)
-        elseif net.role == "host" or net.role == "client" then
-            ui.color(ui.LINE, 0.6)
-            love.graphics.setLineWidth(1)
-            love.graphics.rectangle("line", x + 0.5, y + 0.5, CHIP.w - 1, CHIP.h - 1)
-            ui.line("OPEN", x, y + 18, CHIP.w, "center", "small", ui.FAINT)
+            love.graphics.rectangle("fill", x, y + CHIP.h - 3, CHIP.w, 3)
+            if net.stage and i ~= net.starter() and s.ready then
+                ui.color(ui.GREEN)
+                love.graphics.setLineWidth(2)
+                love.graphics.rectangle("line", x + 1, y + 1, CHIP.w - 2, CHIP.h - 2)
+                love.graphics.setLineWidth(1)
+            end
+            drawModFlag(i, x + CHIP.w - 18, y)
+            drawEditFlag(i, x, y)
         end
     end
 end
@@ -1493,33 +1559,57 @@ end
 local TITLE = { lobby = "LOBBY", campaign = "THE FRONT", room = "READY ROOM", career = "CAREER", squad = "YOUR SQUAD", classic = "CLASSIC",
     command = "COMMAND" }
 
-local function drawHeader(id, height)
+-- The bar, with the tab `id` lit as 1.0 lights a panel's name. `over`: on a panel of the game, which has
+-- drawn the bar, the logo and its own name already.
+local function drawBar(id, over)
     ui.color(ui.HEADER)
-    love.graphics.rectangle("fill", 0, 0, 1280, height)
-    ui.color(ui.RED)
-    love.graphics.rectangle("fill", 40, 20, 5, 54)
-    ui.line("MUD AND BLOOD CO-OP", 56, 18, 400, "left", "small", ui.SOFT)
-    ui.line(TITLE[id] or "", 56, 34, 500, "left", { "title", "big" }, ui.TEXT)
-    if id ~= "lobby" then drawChips() end -- (the lobby has the big cards)
-    if id ~= "room" then
-        for _, t in ipairs(tabRects()) do
-            local on = t.id == id
-            local hot = not t.off and ui.hovered(t.x, t.y, t.w, t.h)
-            if on or hot then
-                ui.color(on and ui.PANEL or ui.RAISED)
-                love.graphics.rectangle("fill", t.x, t.y, t.w, t.h)
-            end
-            ui.line(t.label, t.x, t.y + 5, t.w, "center", "mid", t.off and ui.FAINT or (on or hot) and ui.TEXT or ui.SOFT)
-            ui.color(on and ui.HOT or ui.LINE)
-            love.graphics.rectangle("fill", t.x, t.y + t.h - 3, t.w, 3)
-        end
+    if over then
+        love.graphics.rectangle("fill", TABS_X - 6, 0, 1280 - TABS_X + 6, BAR_H)
+        kit.line(TABS_X - 6, 76, 1280, 76, kit.edge) -- (the bar's edge, where its lit name was)
     else
+        love.graphics.rectangle("fill", 0, 0, 1280, BAR_H)
+        if gameKit() then chrome.brand(true) end
+    end
+    if id ~= "lobby" then drawChips() end -- (the lobby has the big cards)
+    if id == "room" then return end -- (START or Cancel first)
+    local font = tabFont()
+    for _, t in ipairs(tabRects()) do
+        local on = t.id == id
+        local hot = not t.off and ui.hovered(t.x, t.y, t.w, t.h)
+        if on and kit then
+            kit.fade(t.x, 76, t.w, -76, kit.red, 151)
+            kit.rect(t.x, 73, t.w, 4, kit.brass)
+        elseif on then
+            ui.color(ui.RED)
+            love.graphics.rectangle("fill", t.x, 73, t.w, 4)
+        end
+        love.graphics.setFont(font)
+        ui.color(t.off and ui.FAINT or (on or hot) and ui.TEXT or ui.SOFT)
+        love.graphics.printf(t.label, t.x, 25, t.w, "center")
+    end
+end
+
+-- our own screens: the bar, and the screen's name under it
+local function drawHeader(id)
+    drawBar(id)
+    local title = TITLE[id] or ""
+    ui.line(title, 40, TITLE_Y, 500, "left", { "title", "big" }, ui.TEXT)
+    if id == "room" then
         local op = lobby.room and lobby.room.op or net.op
         ui.line((op and not op.resume and "Pick who goes" or "Get set") .. (starting() and ", then START." or ", then press READY. " .. seatName(net.starter()) .. " starts it."),
-            56, TABS_Y + 2, 700, "left", "mid", ui.SOFT)
+            40 + ui.font("title"):getWidth(title) + 24, TITLE_Y + 14, 800, "left", "mid", ui.SOFT)
     end
-    ui.color(ui.LINE)
-    love.graphics.rectangle("fill", 0, height - 1, 1280, 1)
+end
+
+-- what the mouse is on in the bar, for the game's panels (they draw no tooltip of ours)
+local function barTip()
+    for _, t in ipairs(tabRects()) do if ui.hovered(t.x, t.y, t.w, t.h) then return t.tip end end
+    if net.role == "offline" or net.role == "connecting" then return end
+    for i = 1, net.MAX_SEATS do
+        if seatCard(i) and ui.hovered(CHIP.x + (i - 1) * CHIP.step, CHIP.y, CHIP.w, CHIP.h) then
+            return (seatTip(i):gsub("\nClick[^\n]*$", ""))
+        end
+    end
 end
 
 local function drawFooter(back, backW, right)
@@ -1625,13 +1715,17 @@ local function drawConnection()
     local status = net.status
     if lobby.flash and love.timer.getTime() - lobby.flashAt < 2 then status = lobby.flash end
     if hosting then
-        ui.para(status, x + 20, y + 104, w - 40, "left", "small")
-        local card = lobby.listCard()
         local codeText = net.joinCode and "Join code " .. net.joinCode .. " (the copied address has it)" or "No join code: anyone with the address can join"
-        if card and lobby.steam and lobby.steam.lobbies then
-            codeText = card.locked == "1" and ("In OPEN GAMES, locked: join code " .. net.joinCode) or "In OPEN GAMES: anyone can join"
+        if listedAs() then -- (OPEN, LOCKED, HIDDEN between the two lines)
+            ui.line(status, x + 20, y + 101, w - 40, "left", { "small", "tiny" }, ui.SOFT)
+            local mode = listMode()
+            if mode == 1 then codeText = "In OPEN GAMES: anyone can join"
+            elseif mode == 2 and net.joinCode then codeText = "In OPEN GAMES, with the join code " .. net.joinCode
+            elseif mode == 0 then codeText = "Not in OPEN GAMES" .. (net.joinCode and ". Join code " .. net.joinCode or "") end
+        else
+            ui.para(status, x + 20, y + 104, w - 40, "left", "small")
         end
-        ui.line(codeText .. (net.blocked > 0 and ("   turned away: " .. net.blocked) or ""), x + 20, y + 146, w - 40, "left", { "small", "tiny" }, ui.FAINT)
+        ui.line(codeText .. (net.blocked > 0 and ("   turned away: " .. net.blocked) or ""), x + 20, y + (listedAs() and 153 or 146), w - 40, "left", { "small", "tiny" }, ui.FAINT)
     elseif off then
         ui.para(status == "Offline" and "Or pick one in OPEN GAMES, accept a friend's Steam invite, or Join Game on them in your Steam friends list." or status,
             x + 20, y + 152, w - 40, "left", "small")
@@ -2135,25 +2229,15 @@ local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom, c
 function lobby.draw()
     if menuPage == 1 and newMainMenu() then
         local t = MAIN_TILE
-        local hot = ui.hovered(t.x, t.y, t.w, t.h)
-        -- (the look of 1.0's tool buttons: dark, a thin frame, red and a gold edge under the mouse)
-        love.graphics.setColor(hot and 100 / 255 or 32 / 255, hot and 21 / 255 or 34 / 255, hot and 21 / 255 or 32 / 255, 0.92)
-        love.graphics.rectangle("fill", t.x, t.y, t.w, t.h)
-        love.graphics.setLineWidth(1)
-        ui.color(hot and ui.GOLD or { 79 / 255, 79 / 255, 69 / 255 })
-        love.graphics.rectangle("line", t.x + 0.5, t.y + 0.5, t.w - 1, t.h - 1)
-        if hot then
-            ui.color(ui.GOLD)
-            love.graphics.rectangle("fill", t.x, t.y + t.h - 3, t.w, 3)
-        end
         local label = "MULTIPLAYER"
         if net.role ~= "offline" then label = "CO-OP " .. net.playerCount() .. "/" .. net.MAX_SEATS end
-        -- (the tools' own text: trenchUI's font at 21, white)
         local okUI, gameUI = pcall(require, "includes/trenchUI")
-        if okUI and type(gameUI) == "table" and gameUI.text and gameUI.font then
-            gameUI.text(label, t.x, t.y + 12, t.w, gameUI.font(21), { 246, 245, 237 }, "center")
+        if okUI and type(gameUI) == "table" and type(gameUI.button) == "function" then
+            love.graphics.push("all")
+            gameUI.button(t.x, t.y, t.w, t.h, label)
+            love.graphics.pop()
         else
-            ui.line(label, t.x + 6, t.y + 12, t.w - 12, "center", { "big", "mid" }, ui.TEXT)
+            ui.button(t.x, t.y, t.w, t.h, label)
         end
         return
     end
@@ -2168,12 +2252,14 @@ function lobby.draw()
     love.graphics.push("all")
     local depth = love.graphics.getStackDepth()
     local ok, err = pcall(function()
-        if at == "game" then
-            drawHeader(GAME_PAGES[menuPage], 178) -- (the game's title and its line at 160 lie under it)
+        if at == "game" or at == "options" then
+            drawBar(at == "options" and at or GAME_PAGES[menuPage], at == "game" and gameKit() and true)
+            local tip = barTip()
+            if tip then ui.tooltip(tip) mouseOverText = "" end
             return
         end
         ui.backdrop()
-        drawHeader(at, ui.HEADER_H)
+        drawHeader(at)
         SCREENS[at]()
         if type(mouseOverText) == "string" and mouseOverText ~= "" then
             ui.tooltip(mouseOverText)

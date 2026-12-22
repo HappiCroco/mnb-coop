@@ -33,8 +33,8 @@ they are (lobby, campaign, battle report...).
 
 **Open games.** Every lobby hosted through Steam shows in everyone's **OPEN GAMES** list on the Multiplayer screen,
 with what the host is doing, the free seats and the ping. Click one to join, no friend request needed. A host picks how
-it is listed in the co-op options: open to anyone (the default), locked (players also type the join code you send
-them), or not listed.
+it is listed right in the lobby: **OPEN** to anyone (the default), **LOCKED** (players also type the join code you send
+them), or **HIDDEN**.
 
 **Campaign.** Your war only goes forward: you fight the sector it is at, and securing it opens the next one. Everyone's
 war starts with a win on Omaha Beach. Pick a difficulty, then DEPLOY. Everyone lands in the ready room and picks who

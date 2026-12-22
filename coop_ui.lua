@@ -63,8 +63,7 @@ function ui.backdrop()
     love.graphics.rectangle("fill", 0, 0, 1280, 720)
 end
 
-ui.HEADER_H = 130 -- the header ends here; screens start at TOP
-ui.TOP = 146
+ui.TOP = 146 -- screens start here, under the top bar and their name (coop_lobby.lua, drawHeader)
 ui.BOTTOM = 668
 
 -- The game's fonts (main.lua:49-57), smaller ones standing in for any that is missing.
