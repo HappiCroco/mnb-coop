@@ -28,7 +28,7 @@ local function noteMods(diffs, who)
     end
 end
 
-net.VERSION = "1.12.2" -- co-op protocol; must match on both sides
+net.VERSION = "1.13.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -799,6 +799,8 @@ local function clientReceive(msg)
         -- what the host is getting ready to start (the ready room), or nil
         net.stage = type(msg.stage) == "string" and (msg.stage:gsub("[%c]", " "):sub(1, 40)) or nil
         net.op = net.stage and net.cleanOp and net.cleanOp(msg.op) or nil
+        net.classic = type(msg.classic) == "table" and net.cleanClassic and net.cleanClassic(msg.classic) or nil
+        if net.classic then net.classic.room = msg.classic.room == true end
         net.squads = {}
         for i = 1, net.MAX_SEATS do
             local cards = net.op and type(msg.squads) == "table" and msg.squads[i]
@@ -862,7 +864,7 @@ local function reset(status)
     net.joinCode, net.blocked = nil, 0
     net.pendingReady, net.pendingReadyAt = nil, nil
     net.modDiffs = {}
-    net.stage, net.side, net.op, net.squads = nil, nil, nil, {}
+    net.stage, net.side, net.op, net.squads, net.classic = nil, nil, nil, {}, nil
     net.leader, net.resume = 1, nil
     net.role, net.mySeat, net.seats = "offline", nil, {}
     net.status = status or "Offline"
@@ -1079,6 +1081,18 @@ function net.setSide(side)
     lastLobbySent = 0
 end
 
+-- The host's settings for a Classic battle (coop_defense.lua SETTINGS): { type, map, diff }, and room = the ready
+-- room is open for a battle they are for. They ride on the lobby update as well. Host only sets them.
+net.classic = nil
+net.cleanClassic = nil -- the check of them on arrival (coop_defense.cleanPick; set by mnb_coop_main)
+function net.setClassic(pick, room)
+    if net.role ~= "host" then return end
+    local a = net.classic
+    if a and a.type == pick.type and a.map == pick.map and a.diff == pick.diff and a.room == room then return end
+    net.classic = { type = pick.type, map = pick.map, diff = pick.diff, room = room }
+    lastLobbySent = 0
+end
+
 -- The game host: the seat whose campaign is played (their map, picks and START), 1 = the server host
 -- himself. The battle runs on the server host's machine either way (coop_campaign.lua, THE GAME HOST).
 -- net.resume: the battle of theirs saved here, as a brief (coop_operations.brief), or nil.
@@ -1233,7 +1247,7 @@ function net.update()
             local squads = net.op and {} or nil
             for i = 1, squads and net.MAX_SEATS or 0 do squads[i] = net.squads[i] or false end
             broadcast({ t = "lobby", seats = lobbyView(), stage = net.stage, op = net.op, squads = squads, side = net.side,
-                leader = net.leader, resume = net.resume })
+                classic = net.classic, leader = net.leader, resume = net.resume })
             lastLobbySent = now
         end
     end
