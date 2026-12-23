@@ -197,6 +197,53 @@ net.seats[2].ready = true
 coopRoomStartButton()
 check(started == 1 and menuPage == 77 and net.stage == nil and lobby.room == nil, "everyone ready: START replays the start from the page it came from")
 check(lobby.gate("CO-OP CLASSIC", start), "everyone ready already: no ready room")
+-- 1.13.0: a new Classic battle's settings are picked there, so it opens anyway
+do
+    local at, stepped = nil, nil
+    local savedD = mnbCoop.defense
+    local pick = { type = 1, map = 2, diff = 3 }
+    local two = function(name) return { id = name, name = name:upper(), { "One", "The first." }, { "Two", "The second." }, { "Three", "The third." } } end
+    mnbCoop.defense = { SETTINGS = { two("type"), two("map"), two("diff") }, pick = function() return pick end,
+        step = function(k, by) stepped = k .. ":" .. by end }
+    check(not lobby.gate("CO-OP CLASSIC", start, "pick") and menuPage == lobby.getRoomPage(), "with settings: the ready room, everyone ready or not")
+    at = zones()
+    check(at.coopSetBack1 and at.coopSetNext3 and draws(), "the host's arrows")
+    lobby.updateRoom()
+    check(net.classic and net.classic.map == 2 and net.classic.room == true, "the teammates are told")
+    coopSetNext2Button()
+    check(stepped == "2:1" and net.seats[2].ready == false, "a change asks for READY again")
+    net.seats[2].ready = true
+    local was = started
+    local again = function() if lobby.gate("CO-OP CLASSIC", nil, "pick") then started = started + 1 end end
+    lobby.room.start = again
+    coopRoomStartButton()
+    check(started == was + 1 and lobby.room == nil and not lobby.passing, "START goes through the gate, once")
+    started = was
+    net.seats[2].ready = false
+    check(not lobby.gate("CO-OP CLASSIC", start, { type = 2, map = 1, diff = 1 }), "one carried on")
+    at = zones()
+    local _, shown = lobby.classicSettings()
+    check(not at.coopSetNext1 and shown.type == 2 and draws(), "shows its own settings, not to be changed")
+    coopRoomCancelButton()
+    -- alone
+    net.role = "offline"
+    menuPage = 77
+    check(not lobby.gate("CO-OP CLASSIC", start, "pick") and menuPage == lobby.getRoomPage(), "alone: the ready room too")
+    lobby.updateRoom()
+    check(lobby.room and zones().coopSetNext1 and draws(), "and it stays open")
+    coopRoomStartButton()
+    check(started == was + 1 and menuPage == 77, "START")
+    started = was
+    -- a teammate's window
+    net.role, net.mySeat, net.stage, net.classic = "client", 2, "CO-OP CLASSIC", { type = 2, map = 1, diff = 3, room = true }
+    menuPage = lobby.getPage()
+    lobby.updateRoom()
+    at = zones()
+    check(at.coopRoomReady and not at.coopSetNext1 and draws(), "a teammate sees them and can't change them")
+    net.role, net.mySeat, net.stage, net.classic = "host", 1, nil, nil
+    mnbCoop.defense = savedD
+    menuPage = 77
+end
 net.seats[2].ready = false
 lobby.gate("CO-OP CAMPAIGN", start)
 coopRoomCancelButton()

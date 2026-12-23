@@ -131,6 +131,10 @@ coopVehicleBacks, coopVehicleBackSign, coopVehicleBackRot = defense.vehicleBacks
 fjDrop = defense.wrapFjDrop(fjDrop)                         -- German paratroopers: both fronts
 germanArtyPrefire = defense.wrapFrontStrike(germanArtyPrefire) -- front-line artillery: alternate fronts
 preAirBurst = defense.wrapFrontStrike(preAirBurst)
+-- the ready room's settings for a Classic battle: the map picked, and the difficulty's Germans
+if type(rawget(_G, "createMNB2Map")) == "function" then createMNB2Map = defense.wrapMap(createMNB2Map) end
+if type(rawget(_G, "spawnAxisTroops")) == "function" then spawnAxisTroops = defense.wrapSpawn(spawnAxisTroops) end
+net.cleanClassic = defense.cleanPick
 local coopPreMNB2 = preMNB2Admin
 function preMNB2Admin(...)
     -- a new field, or a battle under way being loaded (mnb2.lua:7, 262)
@@ -139,7 +143,10 @@ function preMNB2Admin(...)
     -- (urb_engine.lua:40033), waits for every teammate's READY: the ready room opens and replays
     -- this call on START (the buttons set mnb2SubGame first, so the replay starts the same mode)
     local args = { n = select("#", ...), ... }
-    if not lobby.gate("CO-OP CLASSIC", function() preMNB2Admin(unpack(args, 1, args.n)) end) then return end
+    -- (a new one with settings to pick always goes there, alone too; one carried on shows its own)
+    local settings = defense.settable() and (fresh and "pick" or type(player.coopClassic) == "table" and defense.cleanPick(player.coopClassic)) or nil
+    if not lobby.gate("CO-OP CLASSIC", function() preMNB2Admin(unpack(args, 1, args.n)) end, settings) then return end
+    defense.begin(fresh)
     local result = coopPreMNB2(...)
     local ok, err = pcall(defense.afterSetup, fresh)
     if not ok then print("[mnb_coop] defense setup: " .. tostring(err)) end

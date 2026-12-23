@@ -4,6 +4,7 @@ tools/lobbyPreview/*.png
 tools/boatPreview/*.png
 tools/menuPreview/*.png
 tools/menuPrototype/*.png
+tools/roomPrototype/*.png
 dump/
 log/
 dist/

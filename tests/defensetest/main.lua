@@ -105,6 +105,78 @@ do -- with teammates: three men each, the host's left, the second player's right
   check(d[2].x >= 7200 and d[2].x <= 7400 and d[2].targetx == d[2].x and d[2].coopSide == "R", "a German of the map next to the radar starts outside the clear zone")
   check(d[3].x <= 5400 and d[3].x >= 5200 and d[3].coopSide == "L", "on the left as well")
   check(d[4].x == 8000, "one further off stays")
+  -- 1.13.0: the ready room's settings
+  local profile = require("includes/mods/mnb_coop/coop_profile")
+  profile.saveSettings = function() end
+  local set = profile.settings
+  set.classicType, set.classicMap, set.classicDiff = 1, 1, 1
+  defense.step(2, -1)
+  check(set.classicMap == 4, "one back from the first: the last")
+  defense.step(2, 1)
+  defense.step(3, 1)
+  check(set.classicMap == 1 and set.classicDiff == 2, "one on")
+  local c = defense.cleanPick({ type = 9, map = "x", diff = 3 })
+  check(c.type == 1 and c.map == 1 and c.diff == 3 and defense.cleanPick("junk").diff == 1, "junk from a save or the network: the first of each")
+  net.role, net.seats = "offline", {}
+  player = { gameType = 1, gameState = 0, mnb2SubGame = 0, endLine = 12600, deployedTroops = {} }
+  defense.begin(true)
+  check(player.coopClassic and player.coopClassic.diff == 2 and math.abs(defense.waveScale() - 1.35) < 1e-9, "a new battle takes the pick; Hard: a third more men, alone too")
+  local spawn = defense.wrapSpawn(function() local t = troop("axis", 9000) t.skill, t.maxHealth = 20, 100 table.insert(player.deployedTroops, t) end)
+  spawn()
+  local g = player.deployedTroops[1]
+  check(g.skill == 25 and g.health == 115 and g.maxHealth == 115, "and each a little tougher")
+  set.classicDiff = 3
+  defense.begin(false)
+  check(player.coopClassic.diff == 2, "one carried on keeps its own")
+  player.mnb2SubGame = 8
+  defense.begin(true)
+  check(player.coopClassic == nil and defense.waveScale() == 1, "trench mode has none")
+  player.mnb2SubGame = 0
+  set.classicType = 2
+  defense.begin(true)
+  defense.afterSetup()
+  check(not defense.on, "Hold the left: the usual Classic")
+  set.classicDiff = 1
+  net.role, net.seats = "host", { { name = "P1" }, { name = "P2" } }
+  player = { gameType = 1, gameState = 0, mnb2SubGame = 0, endLine = 12600, deployedTroops = {} }
+  for i = 1, 4 do player.deployedTroops[i] = troop("allied", 300, 200 + i * 50, 1) end
+  function createMNB2RifleMan() table.insert(player.deployedTroops, troop("allied", 10, 500, 1)) end
+  defense.begin(true)
+  defense.afterSetup()
+  local six = player.deployedTroops
+  check(#six == 6 and not defense.on and six[1].x == 300 and six[6].x == 300 and six[6].y == 500, "with a teammate three men each there too, in the game's line")
+  defense.afterSetup(false)
+  check(#six == 6, "carried on: nobody added")
+  net.role, net.seats = "offline", {}
+  createMNB2RifleMan = nil
+  -- the map: the game's own builders, counted
+  local n, xs = {}, {}
+  local function builder(name)
+    _G[name] = function(k) n[name] = (n[name] or 0) + (k or 1) xs[#xs + 1] = randNbr(12800) end
+  end
+  local names = { "createTree", "createPlant", "createHedge", "createSmallHouse", "createTinyHouse", "createBigHouse", "createRuins1",
+    "createRuins2", "createAnyWall", "createWoodPile", "createWorkshop", "createDeadTree" }
+  for _, name in ipairs(names) do builder(name) end
+  local before = {}
+  for _, name in ipairs(names) do before[name] = _G[name] end
+  local makeMap = defense.wrapMap(function() createTree(100) createHedge(1) createSmallHouse() xs = {} end)
+  local function mapOf(k) n, set.classicMap, set.classicType = {}, k, 1 defense.begin(true) makeMap() return n end
+  local m = mapOf(1)
+  check(m.createTree == 100 and m.createHedge == 1 and #xs == 0, "Random: the game's map as it is")
+  m = mapOf(2)
+  check(m.createTree == 15 and not m.createHedge and not m.createSmallHouse, "Open fields: few trees, no houses or hedges")
+  m = mapOf(3)
+  check(m.createTree == 100 + defense.WOODS.trees and m.createSmallHouse == 1, "Woods: more trees")
+  m = mapOf(4)
+  check(m.createSmallHouse == 4 and m.createBigHouse == 2 and #xs > 10, "Village: houses")
+  local inside = true
+  for _, x in ipairs(xs) do inside = inside and x >= 3500 and x <= 9100 end
+  check(inside, "in the middle, where they fight")
+  local back = true
+  for _, name in ipairs(names) do back = back and _G[name] == before[name] end
+  check(back and randNbr(5) <= 5, "the game's builders and dice are its own again")
+  for _, name in ipairs(names) do _G[name] = nil end
+  set.classicType, set.classicMap, set.classicDiff = 1, 1, 1
   net.role, net.seats, player, defense.on = role, seats, savedP, savedOn
   defense.markAllSeen()
 end

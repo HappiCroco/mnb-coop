@@ -296,9 +296,14 @@ lobby.pick = nil -- the soldier card clicked first, for a swap (index in campaig
 
 -- Host about to start something called `title`: true if it may go now (offline, alone, or
 -- every teammate ready). Otherwise the ready room opens with `retry`, and it returns false.
-function lobby.gate(title, retry)
-    if net.role ~= "host" or net.allReady() then return true end
-    lobby.room = { title = title, back = menuPage, start = retry }
+-- classic: "pick" for a new Classic battle with settings (TYPE, MAP, DIFFICULTY: coop_defense.lua): the room
+-- always opens then, alone too, or they could not be picked. A table: a battle carried on, with its own.
+function lobby.gate(title, retry, classic)
+    if lobby.passing then return true end -- (START was pressed in the room: this is its start)
+    local pick = classic == "pick" and (net.role == "host" or net.role == "offline")
+    if not pick and (net.role ~= "host" or net.allReady()) then return true end
+    lobby.room = { title = title, back = menuPage, start = retry, classic = classic }
+    lobby.tellSettings() -- (with the room, not an update later)
     net.setStage(title)
     menuPage = lobby.getRoomPage()
     mouseOverText = ""
@@ -440,6 +445,41 @@ end
 function coopSide_usButton() sideClick("us") end
 function coopSide_germanButton() sideClick("german") end
 
+-- The Classic settings (coop_defense.lua SETTINGS) as this window shows them: the rows and the pick. The host sees his
+-- own (in the room for a battle carried on: that one's), a teammate the host's. Nil when there are none to show.
+function lobby.classicSettings()
+    local d = mnbCoop and mnbCoop.defense
+    if type(d) ~= "table" or not d.SETTINGS then return nil end
+    if net.role == "client" then return net.classic and d.SETTINGS, net.classic end
+    local room = lobby.room and lobby.room.classic
+    return d.SETTINGS, type(room) == "table" and room or d.pick()
+end
+
+-- whether the room's card shows them, and whether they can be changed here
+local function settingsShown()
+    if net.role == "client" then return net.classic ~= nil and net.classic.room == true, false end
+    local classic = lobby.room and lobby.room.classic
+    return classic ~= nil, classic == "pick"
+end
+
+-- the teammates' copy (host)
+function lobby.tellSettings()
+    local rows, pick = lobby.classicSettings()
+    if rows then net.setClassic(pick, (settingsShown())) end
+end
+
+local function stepSetting(k, by)
+    local _, mine = settingsShown()
+    if not mine then return end
+    click()
+    mnbCoop.defense.step(k, by)
+    net.resetReady() -- a READY is for the battle it was given to
+end
+for k = 1, 3 do
+    _G["coopSetBack" .. k .. "Button"] = function() stepSetting(k, -1) end
+    _G["coopSetNext" .. k .. "Button"] = function() stepSetting(k, 1) end
+end
+
 -- Every frame: teammates follow the host's ready room in and out; a host who lost the lobby leaves it.
 function lobby.updateRoom()
     -- a Hold in the ready room: everyone brings all six (campaign.share)
@@ -447,6 +487,7 @@ function lobby.updateRoom()
     campaign.holding = (menuPage == lobby.getRoomPage() and type(rop) == "table" and rop.hold) or nil
     if net.role == "host" then
         net.setSide(campaign.side())
+        lobby.tellSettings()
         local now = love.timer.getTime()
         if not campaign.guest and now - (lobby.resumeAt or -10) > 1 then
             -- a battle of the game host's kept here: his map offers it
@@ -471,7 +512,7 @@ function lobby.updateRoom()
     local battle = mnbCoop and mnbCoop.battle
     if battle and battle.viewing then return end -- the battle has begun (or a report is still open)
     if lobby.room then
-        if net.role ~= "host" and not (lobby.room.op and net.role == "offline") then
+        if net.role ~= "host" and not ((lobby.room.op or lobby.room.classic) and net.role == "offline") then
             closeRoom(lobby.room.back)
         elseif lobby.room.leader and lobby.room.leader ~= net.leader then
             lobby.cancelRoom() -- the game host left: his mission goes with him
@@ -519,7 +560,9 @@ function lobby.startRoom()
     local starter = net.seats[net.starter()]
     if starter then starter.ready = true end -- (START is their READY, for the game's own start further on)
     closeRoom(room.back)
+    lobby.passing = true
     local ok, err = pcall(room.start)
+    lobby.passing = false
     if not ok then print("[mnb_coop] start from the ready room: " .. tostring(err)) end
 end
 
@@ -949,6 +992,13 @@ local function sectorAt(i)
     return map.point(MAP.x, MAP.y, MAP.w, MAP.h, view, s.lon, s.lat)
 end
 
+-- the box of Classic setting k on the room's card: its left half is one back, its right half one on
+local SET = { y = 322, h = 34, step = 42, label = 96 }
+local function settingBox(k)
+    local down = lobby.side() and 10 or 0 -- (German Side's line is above them)
+    return BRIEF.x + 16 + SET.label, BRIEF.y + SET.y + down + (k - 1) * SET.step, BRIEF.w - 32 - SET.label, SET.h
+end
+
 local function registerRoom()
     local op = lobby.room and lobby.room.op or net.op
     if op and campaign.active and not op.resume then
@@ -972,6 +1022,12 @@ local function registerRoom()
     end
     for k, id in ipairs(op and op.bc or {}) do
         addButton(BRIEF.x + 16, BRIEF.y + 318 + (k - 1) * 44, BRIEF.w - 32, 40, "coopNothing", tostring(rawget(_G, "conditionText_" .. id) or ""))
+    end
+    local _, mine = settingsShown()
+    for k = 1, mine and 3 or 0 do
+        local x, y, w, h = settingBox(k)
+        addButton(x, y, w / 2, h, "coopSetBack" .. k)
+        addButton(x + w / 2, y, w / 2, h, "coopSetNext" .. k)
     end
     if starting() then
         addButton(BIG.x, BIG.y, BIG.w, BIG.h, "coopRoomStart", net.allReady() and "Start for everyone" or "Waits for every teammate's READY")
@@ -1849,7 +1905,8 @@ local function drawLobby()
     if not leading() then lines[3] = seatName(net.leader) .. " picks the missions" end
     drawMode(MODE.camp, modePhoto("campaign"),"CAMPAIGN", lines, true)
     local picked = lobby.side()
-    drawMode(MODE.classic, modePhoto("classic"),"CLASSIC", { net.isOn("classicDefense", true) and "Defend the middle" or "Hold the line",
+    local rows, pick = lobby.classicSettings()
+    drawMode(MODE.classic, modePhoto("classic"),"CLASSIC", { rows and rows[1][pick.type][1] or "Defend the middle",
         canStart() and "Waves until you break" or "The host starts it" }, canStart(), picked and SIDE.us[1] - MODE.classic - 8 or nil)
     if picked then
         ui.line("Play as", SIDE.us[1], MODE.y + 34, SIDE.us[3], "left", "small", ui.SOFT)
@@ -2123,13 +2180,49 @@ local function drawSoldier(card, x, y, going, mine, picked)
     love.graphics.setLineWidth(1)
 end
 
+local function arrow(x, y, dir, hot)
+    ui.color(hot and ui.TEXT or ui.SOFT)
+    love.graphics.polygon("fill", x + 5 * dir, y, x - 4 * dir, y - 6, x - 4 * dir, y + 6)
+end
+
+local settingLit = 1 -- the one the mouse was on last: its line is explained below them
+local function drawSettings()
+    local rows, pick = lobby.classicSettings()
+    local _, mine = settingsShown()
+    if not rows then return end
+    local mx = love.mouse.getPosition()
+    for k, s in ipairs(rows) do
+        local x, y, w, h = settingBox(k)
+        local hot = ui.hovered(x, y, w, h)
+        if hot then settingLit = k end
+        local name, ty = s[pick[s.id]][1], y + (h - ui.font("mid"):getHeight()) / 2
+        ui.line(s.name, BRIEF.x + 16, y + (h - ui.font("small"):getHeight()) / 2, SET.label - 6, "left", "small", ui.FAINT)
+        if mine then
+            ui.color(hot and ui.RAISED or ui.BG)
+            love.graphics.rectangle("fill", x, y, w, h)
+            ui.color(ui.LINE)
+            love.graphics.setLineWidth(1)
+            love.graphics.rectangle("line", x + 0.5, y + 0.5, w - 1, h - 1)
+            arrow(x + 13, y + h / 2, -1, hot and mx < x + w / 2)
+            arrow(x + w - 13, y + h / 2, 1, hot and mx >= x + w / 2)
+            ui.line(name, x + 22, ty, w - 44, "center", { "mid", "small" }, ui.TEXT)
+        else
+            ui.line(name, x, ty, w, "left", { "mid", "small" }, ui.TEXT)
+        end
+    end
+    local s = rows[settingLit]
+    local _, below = settingBox(#rows + 1)
+    ui.para(s[pick[s.id]][2], BRIEF.x + 16, below + 8, BRIEF.w - 32, "left", "small")
+end
+
 local function drawBrief(op, title)
     local x, y, w = BRIEF.x, BRIEF.y, BRIEF.w
     ui.panel(x, y, w, BRIEF.h)
     if not op then
         ui.picture(modePhoto("classic"), x + 16, y + 16, w - 32, 240, ui.HOT, 1, 0.75)
         ui.line(title, x + 16, y + 270, w - 32, "left", { "big", "mid", "small" })
-        if lobby.side() then ui.line(lobby.side() == "german" and "As the Germans" or "As the U.S. Army", x + 16, y + 304, w - 32, "left", "mid", ui.SOFT) end
+        if lobby.side() then ui.line(lobby.side() == "german" and "As the Germans" or "As the U.S. Army", x + 16, y + 298, w - 32, "left", "mid", ui.SOFT) end
+        if settingsShown() then return drawSettings() end
         ui.para("The soldiers a battle starts with are shared out between the players. Whoever you hire is yours.", x + 16, y + 336, w - 32, "left", "small")
         return
     end

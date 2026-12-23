@@ -96,13 +96,6 @@ return {
             description = "The banner at the top middle of a teammate's screen during the host's battle. It still shows on the mission report and after a first Esc (press Esc again to leave).",
         },
         {
-            id = "classicDefense",
-            label = "Co-op Classic: defend the middle",
-            type = "checkbox",
-            default = true,
-            description = "Co-op Classic starts your squads in the middle around a radar and the Germans come from both sides. Off: the usual Classic, everyone on the left.",
-        },
-        {
             id = "coopTips",
             label = "Tutorial tips in co-op battles",
             type = "checkbox",

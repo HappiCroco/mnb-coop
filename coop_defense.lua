@@ -23,6 +23,7 @@
 -- Active only for a Classic battle started from the CO-OP CLASSIC tile.
 -- =============================================================================
 local net = require("includes/mods/mnb_coop/coop_net")
+local profile = require("includes/mods/mnb_coop/coop_profile")
 
 local defense = {}
 
@@ -41,6 +42,156 @@ local ALLOWED = { [0] = true, [1] = true, [2] = true, [3] = true, [4] = true, [5
 
 local function log(fmt, ...)
     if net.isOn("debug", false) then print("[mnb_coop] " .. string.format(fmt, ...)) end
+end
+
+-- ---------------------------------------------------------------- the host's three settings
+-- TYPE, MAP and DIFFICULTY of a Classic battle, picked on the ready room's card (1.13.0; owner: "a little panel to
+-- set changes on the game mode without needing to go to options"). { name, what it does }; the host's
+-- last pick is kept in the co-op's own settings (coop_profile.lua, `key`), a battle's in its save
+-- (player.coopClassic = { type, map, diff }), so one carried on stays what it was.
+-- men: times the normal waves' men. aim, health: added to each German: the campaign's HARD
+-- and BRUTAL (coop_operations.lua DIFFS).
+defense.SETTINGS = {
+    { id = "type", name = "TYPE", key = "classicType",
+        { "Defend the middle", "You start around a radar and they come from both sides." },
+        { "Hold the left", "The usual Classic: everyone on the left, they come from the right." } },
+    { id = "map", name = "MAP", key = "classicMap",
+        { "Random", "A bit of everything, as Classic always does." },
+        { "Open fields", "Long views and little cover." },
+        { "Woods", "Trees and bushes everywhere: short views." },
+        { "Village", "Houses, ruins and walls to fight over." } },
+    { id = "diff", name = "DIFFICULTY", key = "classicDiff",
+        { "Normal", "Classic as it is." },
+        { "Hard", "A third more enemies, a little tougher and better shots.", men = 1.35, aim = 5, health = 15 },
+        { "Brutal", "Three quarters more enemies, tougher and better shots.", men = 1.75, aim = 10, health = 25 } },
+}
+
+-- three numbers that exist, from the settings, a save or the network
+function defense.cleanPick(t)
+    local out = {}
+    for _, s in ipairs(defense.SETTINGS) do
+        local n = type(t) == "table" and tonumber(t[s.id]) or 1
+        out[s.id] = s[n] and n or 1
+    end
+    return out
+end
+
+-- the host's pick now
+function defense.pick()
+    local t = {}
+    for _, s in ipairs(defense.SETTINGS) do t[s.id] = profile.settings[s.key] end
+    return defense.cleanPick(t)
+end
+
+-- one setting a step on (1) or back (-1)
+function defense.step(k, by)
+    local s = defense.SETTINGS[k]
+    if not s then return end
+    profile.settings[s.key] = (defense.pick()[s.id] - 1 + by) % #s + 1
+    profile.saveSettings()
+end
+
+-- a Classic of the co-op tile in a mode these settings are for
+function defense.settable()
+    return defense.wanted and type(player) == "table" and player.gameType == 1 and ALLOWED[tonumber(player.mnb2SubGame) or 0] == true
+end
+
+-- Before the game sets a battle up (preMNB2Admin): a new one takes the pick.
+function defense.begin(fresh)
+    if fresh and type(player) == "table" and player.gameType == 1 then
+        player.coopClassic = defense.settable() and defense.pick() or nil
+    end
+end
+
+-- the difficulty of the battle on this machine: a row of SETTINGS[3], or nil
+local function level()
+    if net.role == "client" or not defense.wanted or type(player) ~= "table" or player.gameType ~= 1 then return nil end
+    return type(player.coopClassic) == "table" and defense.SETTINGS[3][defense.cleanPick(player.coopClassic).diff] or nil
+end
+
+-- each German as the game makes him, from the map's to the special waves' (as the campaign does)
+function defense.wrapSpawn(orig)
+    return function(...)
+        local before = type(player) == "table" and type(player.deployedTroops) == "table" and #player.deployedTroops or 0
+        local results = { orig(...) }
+        local D = level()
+        if D and D.aim then
+            for i = before + 1, #player.deployedTroops do
+                local d = player.deployedTroops[i]
+                if d.faction == "axis" and not d.coopBumped then
+                    d.coopBumped = true
+                    if type(d.skill) == "number" then d.skill = d.skill + D.aim end
+                    if type(d.maxHealth) == "number" then d.maxHealth = d.maxHealth + D.health end
+                    if type(d.health) == "number" then d.health = d.health + D.health end
+                end
+            end
+        end
+        return unpack(results)
+    end
+end
+
+-- MAP: Classic has one map, everything strewn at random (createMNB2Map, mapBuild.lua:1362). The picks use the
+-- game's own builders: open fields leave most of it out, the other two add their own to it.
+local OPEN_NONE = { "createHedge", "createSmallHouse", "createTinyHouse", "createBigHouse", "createRuins1", "createRuins2",
+    "createAnyWall", "createWoodPile" }
+defense.OPEN_TREES = 0.15  -- of the map's trees and plants
+defense.WOODS = { trees = 110, dead = 15 }
+-- (ruins and walls first: a house clears the ground it is built on)
+defense.VILLAGE = { { "createRuins1", 2 }, { "createRuins2", 2 }, { "createAnyWall", 3 }, { "createBigHouse", 2 },
+    { "createSmallHouse", 3 }, { "createTinyHouse", 3 }, { "createWorkshop", 1 } }
+-- where woods and village go: the ground that is fought over (the map is 12,600 long)
+local ZONE = { { 3500, 5600 }, { 700, 5600 } } -- by type: from, length
+
+-- The builders pick x as randNbr(the map's length), or from further on for a Classic profile (its day
+-- is 1: a beach for them): while fn runs, those rolls land in the zone.
+local function inZone(fn)
+    local roll, len = randNbr, tonumber(player.endLine) or 12600
+    local from, long = unpack(ZONE[defense.cleanPick(player.coopClassic).type])
+    local base = { [len + 200] = 0, [9000] = 3800, [len - 3000] = 3000, [len - 4800] = 4000 }
+    function randNbr(n, ...)
+        if base[n] then return from + roll(long) - base[n] end
+        return roll(n, ...)
+    end
+    local ok, err = pcall(fn)
+    randNbr = roll
+    if not ok then print("[mnb_coop] the Classic map: " .. tostring(err)) end
+end
+
+local function build(name, ...)
+    if type(rawget(_G, name)) == "function" then _G[name](...) end
+end
+
+function defense.wrapMap(orig)
+    return function(...)
+        local pick = defense.settable() and type(player.coopClassic) == "table" and defense.cleanPick(player.coopClassic).map or 1
+        if pick ~= 2 then
+            local results = { orig(...) }
+            if pick == 3 then
+                inZone(function() build("createTree", defense.WOODS.trees) build("createDeadTree", defense.WOODS.dead) end)
+            elseif pick == 4 then
+                inZone(function()
+                    for _, b in ipairs(defense.VILLAGE) do
+                        for _ = 1, b[2] do build(b[1]) end
+                    end
+                end)
+            end
+            return unpack(results)
+        end
+        local saved = {}
+        for _, name in ipairs(OPEN_NONE) do
+            saved[name] = rawget(_G, name)
+            _G[name] = function() end
+        end
+        for _, name in ipairs({ "createTree", "createPlant" }) do
+            local real = rawget(_G, name)
+            saved[name] = real
+            _G[name] = function(n) return real(math.floor((tonumber(n) or 0) * defense.OPEN_TREES)) end
+        end
+        local results = { pcall(orig, ...) }
+        for name, fn in pairs(saved) do _G[name] = fn end
+        if not results[1] then error(results[2], 0) end
+        return unpack(results, 2)
+    end
 end
 
 function defense.active()
@@ -196,13 +347,30 @@ local function addMen(seats)
     player.mnb2vcDeploy = vc
 end
 
--- The men on both sides of the radar. With teammates they are dealt out here, in turn: the host's
--- hold the left, the second player's the right, a third player's go to both. Alone: half and half.
-local function placeSquad(cx, cy)
+local function seatsHere()
     local seats = {}
     if net.role == "host" then
         for s = 1, net.MAX_SEATS or 3 do if net.seats[s] then seats[#seats + 1] = s end end
     end
+    return seats
+end
+
+-- Hold the left: as many men each, in the game's own line (mnb2.lua:252: x 300, 50 px apart); the
+-- game's dealing shares them out (coop_squad.dealClassic)
+local function startLeft()
+    local seats = seatsHere()
+    if #seats < 2 then return end
+    addMen(seats)
+    for k, t in ipairs(ownMen()) do
+        t.x, t.y = 300, 200 + k * 50
+        t.targetx, t.targety = t.x, t.y
+    end
+end
+
+-- The men on both sides of the radar. With teammates they are dealt out here, in turn: the host's
+-- hold the left, the second player's the right, a third player's go to both. Alone: half and half.
+local function placeSquad(cx, cy)
+    local seats = seatsHere()
     local together = #seats > 1
     if together then addMen(seats) end
     local squad, sides, spread = ownMen(), { {}, {} }, 0
@@ -238,7 +406,7 @@ function defense.afterSetup(fresh)
     defense.waveCarry = 0
     if not defense.wanted or type(player) ~= "table" or player.gameType ~= 1 then return end
     if not ALLOWED[tonumber(player.mnb2SubGame) or 0] then return end
-    if not net.isOn("classicDefense", true) then return end
+    if defense.cleanPick(player.coopClassic).type ~= 1 then return startLeft() end -- (TYPE: the usual Classic, on the left)
     defense.on = true
     defense.flip = 0
     defense.aliasSprites()
@@ -322,9 +490,11 @@ defense.waveCarry = 0
 
 -- how many waves' worth a normal wave brings: 1 alone, more with teammates in a Classic battle
 function defense.waveScale()
-    if net.role ~= "host" or type(player) ~= "table" or player.gameType ~= 1 or player.gameState ~= 0 then return 1 end
+    if type(player) ~= "table" or player.gameType ~= 1 or player.gameState ~= 0 then return 1 end
     if not ALLOWED[tonumber(player.mnb2SubGame) or 0] then return 1 end
-    return 1 + defense.WAVE_PER_PLAYER * math.max(0, net.playerCount() - 1)
+    local D = level()
+    local players = net.role == "host" and 1 + defense.WAVE_PER_PLAYER * math.max(0, net.playerCount() - 1) or 1
+    return players * (D and D.men or 1) -- (the difficulty's share: alone too)
 end
 
 -- the extra men for the Germans a normal wave just made (troops[n0+1..], no side yet);

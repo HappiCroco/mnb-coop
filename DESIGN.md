@@ -487,7 +487,7 @@ four soldiers each since 1.7.0 (alone: four and two grunts), before that the van
 ## Co-op Classic: DEFENSE (2026-11-11; built v0.9.0, headless test 26 checks, not yet in-game)
 - CO-OP CLASSIC tile (host/offline) → leaves the co-op campaign save → the game's Classic on its own co-op Classic
   profile (`coop/classic/`, v0.9.11; not the host's real Classic rank) → the player picks a Classic mode. Plain modes (0-6, 9) get the defense layout; para (7),
-  trench (8, 10) and special events (99) play as usual. Option `classicDefense` (default on) turns it off.
+  trench (8, 10) and special events (99) play as usual. TYPE in the ready room turns it off (an option until 1.13.0).
 - Layout (after preMNB2Admin): squad (in a ring; since 1.12.2 a line on each side) around a radar at the map's middle (endLine/2, y 360), camera there.
   The radar uses its own placeable names `coopRadar`/`coopRadarTop` (pictures = the game's radarBase/radarTop) so
   the game's radar rules (alliedEw cancelling support, wave-end reveal, capture, destruction) don't touch it.
@@ -1217,6 +1217,20 @@ keys, Enter for chat, the game's own icons. `coop_comms.lua`; headless `tests/co
 - Esc never opened the teammate's menu: QuarterMaster 2.x's input layer sits in front of ours and binds Escape as the
   game's pause, handing it on as "space" (input_runtime.lua, action "pause", vanillaKey space). Space is a menu key on
   a teammate's window now (a teammate can't pause the host's battle anyway); Esc/Space also closes an open give menu.
+
+## Type, map and difficulty in the ready room (1.13.0, 2026-12-23)
+Owner: "a little panel to set changes on the game mode without needing to go to options much, so Type, Map and maybe even a
+difficulty". Mock-up agreed first (tools/roomPrototype). For the modes with the defense layout (0-6, 9).
+- `defense.SETTINGS` holds the three and their texts; the host's last pick is in coop/settings.txt, a battle's in its save
+  (`player.coopClassic`), so one carried on shows its own, unchangeable. The option `classicDefense` is gone (TYPE).
+- A new battle always opens the ready room now, alone too (`lobby.gate(title, retry, "pick")`; START passes it with
+  `lobby.passing`). A change takes the READYs back. Teammates get the pick on the lobby update (`net.classic`).
+- TYPE: the defense, or the game's own start on the left (`startLeft`: with teammates three men each there too).
+- MAP: createMNB2Map wrapped (`wrapMap`). Open fields leave out houses, hedges and most trees; Woods and Village add the
+  game's own trees or houses, in the 5,600 px that are fought over (`inZone` steers the builders' dice).
+- DIFFICULTY: the campaign's HARD and BRUTAL: 1.35 and 1.75 times a normal wave's men (alone too), +5/+10 aim and
+  +15/+25 health on every German. No extra XP or TP for it.
+- Tests: defensetest, hubtest; tests/screentest/classicSetup.lua (alone, pictures of each map) and pairSetup.lua (two games).
 
 ## Vehicles and items for everyone (1.12.2, 2026-12-23)
 From a player: "can't use items without passing the troop to your buddy, your coop buddy that doesn't host can't use the

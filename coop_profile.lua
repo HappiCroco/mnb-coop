@@ -14,7 +14,9 @@ local MAX_AVATAR = 128 * 1024
 -- moderators: Steam ids, separated by commas, made moderators as they join this player's lobby
 -- (coop_net.lua; added and removed by MAKE MODERATOR on a card, or typed into the file beforehand)
 -- startWith: "single" or "multi", the remembered answer of the start screen (coop_gate.lua); "" asks
-profile.settings = { lastAddress = "", shareAddress = "", showKind = "campaign", showRib = 0, moderators = "", startWith = "" }
+-- classicType, classicMap, classicDiff: the ready room's settings for a Classic battle (coop_defense.lua SETTINGS)
+profile.settings = { lastAddress = "", shareAddress = "", showKind = "campaign", showRib = 0, moderators = "", startWith = "",
+    classicType = 1, classicMap = 1, classicDiff = 1 }
 
 -- ---------------------------------------------------------------- settings
 -- Plain "key=value" lines. Never loaded as Lua.
