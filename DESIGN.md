@@ -488,7 +488,7 @@ four soldiers each since 1.7.0 (alone: four and two grunts), before that the van
 - CO-OP CLASSIC tile (host/offline) → leaves the co-op campaign save → the game's Classic on its own co-op Classic
   profile (`coop/classic/`, v0.9.11; not the host's real Classic rank) → the player picks a Classic mode. Plain modes (0-6, 9) get the defense layout; para (7),
   trench (8, 10) and special events (99) play as usual. Option `classicDefense` (default on) turns it off.
-- Layout (after preMNB2Admin): squad in a ring around a radar at the map's middle (endLine/2, y 360), camera there.
+- Layout (after preMNB2Admin): squad (in a ring; since 1.12.2 a line on each side) around a radar at the map's middle (endLine/2, y 360), camera there.
   The radar uses its own placeable names `coopRadar`/`coopRadarTop` (pictures = the game's radarBase/radarTop) so
   the game's radar rules (alliedEw cancelling support, wave-end reveal, capture, destruction) don't touch it.
 - Waves with teammates (doubled): every German infantryman a wave makes stays right and
@@ -1217,6 +1217,27 @@ keys, Enter for chat, the game's own icons. `coop_comms.lua`; headless `tests/co
 - Esc never opened the teammate's menu: QuarterMaster 2.x's input layer sits in front of ours and binds Escape as the
   game's pause, handing it on as "space" (input_runtime.lua, action "pause", vanillaKey space). Space is a menu key on
   a teammate's window now (a teammate can't pause the host's battle anyway); Esc/Space also closes an open give menu.
+
+## Vehicles and items for everyone (1.12.2, 2026-12-23)
+From a player: "can't use items without passing the troop to your buddy, your coop buddy that doesn't host can't use the
+vehicles that are called in".
+- Items: the give menu (next section) took every right click on your own soldier, host and teammate alike, so what the
+  game uses on the man himself or at his feet (cam net, camouflage, shovel, medic bag, toolbox, mines, smoke...) did
+  nothing. With him selected and such an item next in the game's order (`ITEMS`), the click is the item's now; with nobody
+  selected, nothing to use, or something thrown or fired, it opens the menu.
+- Vehicles (Classic; the game drives none in the campaign): a teammate's window could not select one, and the host's replay
+  cleared the selection. Click or box selects them there as in the game, `move` carries their ids (`veh`), the host checks
+  them (`squad.canDrive`). They are the whole team's: no owner, the host could always drive them all.
+- The defense's start (owner, 2026-12-23): with teammates every player has three riflemen (`defense.START_MEN`; the game's
+  four were shared out), in a line on each side of the radar, facing out (`placeSquad`; it was a ring): the host's left, the
+  second player's right, a third player's on both. Alone: the game's four, two a side. The added men are no Victoria Cross deploys.
+- The map's own Germans near the radar start outside the clear zone (900 px) too; one 300 px off had shot a man of
+  ours four seconds into a test battle.
+- Size limits: `coopSizeLimit` is 6 a player, at least 12 (was 12 for any team): three players 18, ten times as likely and
+  the Combined Force above 36. The most players the battle has had count, so one who leaves doesn't lower it. German
+  Side's crowd scales by it too.
+- Tests: ordertest, defensetest; two connected real games with tests/screentest/pairItems.lua (STEPS_FILE, STEPS=pairhost and
+  STEPS=pairjoin, two SLOTs, no ROLE).
 
 ## Giving a soldier (1.3.3, 2026-12-15)
 Owner: "right click units in classic to give them to one of the players". Right-click one of your own soldiers on the

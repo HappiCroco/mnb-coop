@@ -892,6 +892,59 @@ do
   mine.health = 100
   player.gameType = 0
   check(not squad.openGive(402, 301) and not squad.hostGive(1, 51, 2), "not outside Classic")
+
+  -- 1.12.2: with him selected and something to use on the spot, the right click is the item's
+  player.gameType = 1
+  mine.lootNet, mine.selected = 1, true
+  check(not squad.openGive(402, 301), "a selected man with a cam net: the click is the net's, not the menu's")
+  mine.selected = nil
+  check(squad.openGive(402, 301), "the same man not selected: the menu")
+  mine.lootNet, mine.selected = 0, true
+  check(squad.openGive(402, 301), "selected with nothing to use: the menu")
+  mine.lootFrag, mine.camo = 1, 0
+  check(squad.openGive(402, 301), "a grenade is not thrown at his own feet: the menu")
+  mine.camo = 1
+  check(not squad.openGive(402, 301), "camouflage comes before the grenade in the game's order: the item")
+  squad.give, mine.selected = nil, nil
+
+  -- 1.12.2: a teammate drives the vehicles
+  local jeep = { id = 900, tag = "jeep", faction = "allied", health = 100, x = 1000, y = 300, driver = 1 }
+  local tank = { id = 901, tag = "tiger", faction = "axis", health = 100, x = 1200, y = 300, driver = 1 }
+  local wreck = { id = 902, tag = "jeep", faction = "allied", health = 0, x = 1400, y = 300, driver = 1 }
+  player.deployedVehicles, player.lootables, player.buildings, anns.coopOwner = { jeep, tank, wreck }, {}, {}, 2
+  local toHost = {}
+  local savedSend, savedPrompt = net.sendToHost, mousePrompt
+  net.sendToHost = function(m) toHost[#toHost + 1] = m end
+  net.role, net.mySeat, mnbCoop.battle.viewing, mousePrompt = "client", 2, true, 0
+  squad.hudButtons = {}
+  local function click(x, y) squad.clientMousepressed(x, y, 1) squad.clientMousereleased(x, y, 1) end
+  click(1020, 320)
+  check(jeep.selected == true and #toHost == 0, "her click on the jeep selects it")
+  click(1220, 320)
+  check(not tank.selected and #toHost == 1 and toHost[1].veh and toHost[1].veh[1] == 900, "a German tank isn't hers: a place to drive to")
+  check(not jeep.selected, "and the selection is dropped")
+  squad.clientMousepressed(560, 260, 1) squad.clientMousereleased(1500, 340, 1)
+  check(jeep.selected and anns.selected and not wreck.selected and not tank.selected, "a box takes her man and the jeep")
+  click(1900, 500)
+  check(#toHost == 2 and #toHost[2].ids == 1 and toHost[2].veh[1] == 900, "both go in one order")
+  net.role, net.mySeat, mnbCoop.battle.viewing, net.sendToHost = "host", 1, false, savedSend
+  local drove
+  squad.setGameRelease(function(x, y)
+    drove = {}
+    for _, v in ipairs(player.deployedVehicles) do if v.selected then drove[#drove + 1] = v.id v.selected = false end end
+  end)
+  jeep.selected, tank.selected = nil, nil
+  squad.onClientMessage(2, { t = "move", ids = {}, veh = { 900, 901, 902, "x" }, x = 1900, y = 500 })
+  squad.hostRunOrders()
+  check(drove and #drove == 1 and drove[1] == 900, "the host drives the jeep, never the German tank or a wreck")
+  check(not jeep.selected and not tank.selected, "and the host's own selection is as it was")
+  drove = nil
+  player.gameType = 0
+  squad.onClientMessage(2, { t = "move", ids = {}, veh = { 900 }, x = 1900, y = 500 })
+  squad.hostRunOrders()
+  check(drove == nil, "not in the campaign (the game drives none there)")
+  squad.setGameRelease(fakeRelease)
+  mousePrompt = savedPrompt
   player, net.seats, mnbCoop.campaign.active, showFaces = savedP, savedSeats, savedCamp, savedFaces
 end
 

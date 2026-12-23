@@ -61,9 +61,53 @@ check(#player.deco == 1 and player.deco[1].name == "flowers", "the house's wall 
 check(player.decoStart == 1, "the map's deco count follows (battle mess trimming stays right)")
 check(#player.lootables == 1, "loot stays")
 check(defense.on and defense.radarX == 6300, "defense on, radar in the middle")
-local inRing = true
-for i = 1, 4 do if math.abs(T[i].x - 6300) > 100 or math.abs(T[i].y - 360) > 100 then inRing = false end end
-check(inRing, "squad in a ring around the radar")
+check(T[1].x == 6170 and T[3].x == 6170 and T[2].x == 6430 and T[4].x == 6430, "alone: two men on each side of the radar")
+check(T[1].y == 320 and T[3].y == 400 and T[1].coopOwner == nil, "one above the other, nobody's in particular")
+do -- with teammates: three men each, the host's left, the second player's right, a third's on both
+  local net = require("includes/mods/mnb_coop/coop_net")
+  local role, seats, savedP, savedOn = net.role, net.seats, player, defense.on
+  local function start(n, mode, men)
+    net.role, net.seats = "host", {}
+    for s = 1, n do net.seats[s] = { name = "P" .. s } end
+    player = { gameType = 1, gameState = 0, mnb2SubGame = mode, endLine = 12600, mnb2vcDeploy = 4, deployedTroops = {} }
+    for i = 1, men do player.deployedTroops[i] = troop("allied", 300, 200 + i * 50, 1) end
+    table.insert(player.deployedTroops, 3, troop("axis", 9000)) -- (a German of the map between them)
+    function createMNB2RifleMan()
+      player.mnb2vcDeploy = player.mnb2vcDeploy + 1
+      table.insert(player.deployedTroops, troop("allied", 10, 500, 1))
+    end
+    defense.afterSetup()
+    local c = {}
+    for _, t in ipairs(player.deployedTroops) do
+      if t.faction == "allied" then
+        local k = t.coopOwner .. (t.x < 6300 and "L" or "R")
+        c[k] = (c[k] or 0) + 1
+        c.all = (c.all or 0) + 1
+        check(math.abs(t.y - 360) <= 200 and t.targetx == t.x and math.abs(math.cos(t.rotation)) < 0.01, "in his line, facing out")
+        check((t.x < 6300) == (math.sin(t.rotation) > 0), "facing his own side")
+      end
+    end
+    return c
+  end
+  local two = start(2, 0, 4)
+  check(two.all == 6 and two["1L"] == 3 and two["2R"] == 3, "2 players: three each, one side each")
+  check(player.mnb2vcDeploy == 4, "the extra men aren't deploys for the Victoria Cross")
+  local three = start(3, 0, 4)
+  check(three.all == 9 and three["1L"] == 3 and three["2R"] == 3 and three["3L"] == 2 and three["3R"] == 1, "3 players: three each")
+  check(start(2, 4, 6).all == 6, "the commando mode keeps its own six")
+  check(start(2, 3, 0).all == nil, "a mode that starts with nobody still does")
+  createMNB2RifleMan = nil
+  -- the map's own Germans near the radar: out of the clear zone, each on his side; far ones stay
+  player = { gameType = 1, gameState = 0, mnb2SubGame = 0, endLine = 12600, deployedTroops = { troop("allied", 300, 300, 1),
+    troop("axis", 6600), troop("axis", 5900), troop("axis", 8000) } }
+  defense.afterSetup()
+  local d = player.deployedTroops
+  check(d[2].x >= 7200 and d[2].x <= 7400 and d[2].targetx == d[2].x and d[2].coopSide == "R", "a German of the map next to the radar starts outside the clear zone")
+  check(d[3].x <= 5400 and d[3].x >= 5200 and d[3].coopSide == "L", "on the left as well")
+  check(d[4].x == 8000, "one further off stays")
+  net.role, net.seats, player, defense.on = role, seats, savedP, savedOn
+  defense.markAllSeen()
+end
 local names = {}
 for _, p in ipairs(player.placeables) do names[p.name] = (names[p.name] or 0) + 1 end
 check(names.coopRadar == 1 and names.coopRadarTop == 1 and names.barbWire == 1 and not names.plant,
@@ -286,9 +330,9 @@ mf(gL)
 check(gL.targetx == gL.x, "fire ahead: no advance")
 function fireInFront() return 0 end
 
--- German support from both fronts (squad ring: west front 6210, east front 6390)
+-- German support from both fronts (the squad's two lines: west front 6170, east front 6430)
 local lo2, hi2 = defense.frontLines()
-check(lo2 == 6210 and hi2 == 6390, "the two fronts: westmost and eastmost of our soldiers (" .. lo2 .. ", " .. hi2 .. ")")
+check(lo2 == 6170 and hi2 == 6430, "the two fronts: westmost and eastmost of our soldiers (" .. lo2 .. ", " .. hi2 .. ")")
 check(defense.mirrorX(hi2 + 1000) == lo2 - 1000, "1000 past the east front mirrors to 1000 past the west front")
 local drops = {}
 local fj = defense.wrapFjDrop(function(x, y) drops[#drops + 1] = x end)

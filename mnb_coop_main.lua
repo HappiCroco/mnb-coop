@@ -626,10 +626,16 @@ end
 mnbCoop.coopClassicRules = coopClassicRules
 
 -- Classic's big-squad punishment (size control, urb_engine.lua:6022) starts above this
--- many soldiers (qm.toml patch). The game's 6 is one player's; co-op Classic allows 12
--- for the whole team. Campaign: its squad size.
+-- many soldiers (qm.toml patch). The game's 6 is one player's; co-op Classic allows 6 a player for the
+-- whole team, at least 12 (12 for three players too until 1.12.2). The most players this battle has
+-- had count: one who leaves doesn't get the others punished for his men. Campaign: its squad size.
+local sizeBattle, sizePlayers = nil, 0
 function coopSizeLimit()
-    if coopClassicRules() then return 12 end
+    if coopClassicRules() then
+        if sizeBattle ~= player.deployedTroops then sizeBattle, sizePlayers = player.deployedTroops, 0 end
+        sizePlayers = math.max(sizePlayers, net.playerCount())
+        return math.max(12, 6 * sizePlayers)
+    end
     return coopSquadMax and coopSquadMax() or 6
 end
 
