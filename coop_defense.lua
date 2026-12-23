@@ -168,8 +168,66 @@ function defense.clearAround(cx, cy, r)
     return n, nb
 end
 
+-- ---------------------------------------------------------------- the starting squad
+-- With teammates every player starts with START_MEN riflemen (owner, 2026-12-23; the game's four were
+-- shared out: two each, or one). Only in the modes that start with riflemen (mnb2.lua:145-181).
+defense.START_MEN = 3
+local RIFLE_START = { [0] = true, [1] = true, [5] = true, [9] = true }
+-- where they stand: a line on each side of the radar, facing out, LINE.x px from it, LINE.step apart
+defense.LINE = { x = 130, step = 80 }
+
+local function ownMen()
+    local out = {}
+    for _, t in ipairs(player.deployedTroops or {}) do
+        if t.faction == "allied" and t.playerControlled == 1 then out[#out + 1] = t end
+    end
+    return out
+end
+
+local function addMen(seats)
+    local have = #ownMen()
+    if have == 0 or not RIFLE_START[tonumber(player.mnb2SubGame) or 0] or type(createMNB2RifleMan) ~= "function" then return end
+    local vc = player.mnb2vcDeploy -- (not recruited: they don't count for the Victoria Cross)
+    for _ = have + 1, defense.START_MEN * #seats do
+        createMNB2RifleMan()
+        local t = player.deployedTroops[#player.deployedTroops]
+        t.announced, t.targetPointer, t.flagged, t.save = 1, 0, 0, t.maxSave -- (as mnb2.lua does for its own)
+    end
+    player.mnb2vcDeploy = vc
+end
+
+-- The men on both sides of the radar. With teammates they are dealt out here, in turn: the host's
+-- hold the left, the second player's the right, a third player's go to both. Alone: half and half.
+local function placeSquad(cx, cy)
+    local seats = {}
+    if net.role == "host" then
+        for s = 1, net.MAX_SEATS or 3 do if net.seats[s] then seats[#seats + 1] = s end end
+    end
+    local together = #seats > 1
+    if together then addMen(seats) end
+    local squad, sides, spread = ownMen(), { {}, {} }, 0
+    for k, t in ipairs(squad) do
+        local n = together and (k - 1) % #seats + 1 or 3
+        if together then t.coopOwner = seats[n] end
+        if n > 2 then
+            n = spread % 2 + 1
+            spread = spread + 1
+        end
+        table.insert(sides[n], t)
+    end
+    local L = defense.LINE
+    for n, men in ipairs(sides) do
+        for k, t in ipairs(men) do
+            t.x, t.y = cx + (n == 1 and -L.x or L.x), cy + math.floor((k - (#men + 1) / 2) * L.step)
+            t.targetx, t.targety = t.x, t.y
+            t.rotation = math.rad(n == 1 and 90 or 270) -- (270: facing right, as the game makes them)
+        end
+    end
+    return squad
+end
+
 -- ---------------------------------------------------------------- setup
--- After the game's preMNB2Admin: squad in a ring around the radar in the middle,
+-- After the game's preMNB2Admin: squad on both sides of the radar in the middle,
 -- camera there, the ground around it cleared, radar placed, Germans already on the
 -- map sorted by side.
 -- `fresh` = the game set up a new field (preMNB2Admin with ui_gameStarted == 0);
@@ -186,15 +244,7 @@ function defense.afterSetup(fresh)
     defense.aliasSprites()
     local cx, cy = math.floor((tonumber(player.endLine) or 12600) / 2), 360
     defense.radarX, defense.radarY = cx, cy
-    local squad = {}
-    for _, t in ipairs(player.deployedTroops or {}) do
-        if t.faction == "allied" and t.playerControlled == 1 then squad[#squad + 1] = t end
-    end
-    for k, t in ipairs(squad) do
-        local a = (k - 1) / math.max(1, #squad) * 2 * math.pi
-        t.x, t.y = cx + math.floor(math.cos(a) * 90), cy + math.floor(math.sin(a) * 90)
-        t.targetx, t.targety = t.x, t.y
-    end
+    local squad = placeSquad(cx, cy)
     defense.clearAround(cx, cy, defense.CLEAR_RADIUS)
     player.placeables = player.placeables or {}
     local p = player.placeables
@@ -202,7 +252,14 @@ function defense.afterSetup(fresh)
     p[#p + 1] = { name = "coopRadarTop", x = cx, y = cy, size = 10, rotation = 0, losBlocker = 0, cover = 0, radius = 30, save = 0 }
     player.masterScreenx, player.screenx = cx - 640, cx - 640
     for _, t in ipairs(player.deployedTroops or {}) do
-        if isGerman(t) then t.coopSide = t.x < cx and "L" or "R" end
+        if isGerman(t) then
+            t.coopSide = t.x < cx and "L" or "R"
+            -- the map puts some anywhere, next to the radar too: they shot men of ours in the first
+            -- seconds (1.12.2). Out of the clear zone like everyone who comes later.
+            if math.abs(t.x - cx) < defense.SPAWN_CLEAR and not defense.fromVehicle(t) then
+                defense.placeAt(t, defense.outsideClear(t.x, t.coopSide))
+            end
+        end
     end
     defense.markAllSeen() -- what's on the map now stays put; later friendly arrivals come in at the radar
     log("defense: squad of %d around the radar at x %d", #squad, cx)

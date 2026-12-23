@@ -72,6 +72,13 @@ local function canSelect(t)
     return t.dead == 0 and (t.health or 0) > 10 and (t.retreating or 0) <= 0 and (t.onFire or 0) <= 0
 end
 
+-- Vehicles belong to the whole team: any player may drive any of them, whoever called it in (1.12.2;
+-- before, a teammate's window could not select one at all). The game only moves them in Classic
+-- (main.lua:6994). Its own click wants more than 10 health (vehClick).
+function squad.canDrive(v)
+    return type(v) == "table" and player.gameType == 1 and v.faction == "allied" and (tonumber(v.health) or 0) > 10
+end
+
 -- slots (indexes in player.deployedTroops) commanded by `seat`, in face bar order
 function squad.slotsOf(seat)
     local out = {}
@@ -306,8 +313,15 @@ function squad.onClientMessage(seat, msg)
             local dx, dy = coord(type(s) == "table" and s[1] or nil), coord(type(s) == "table" and s[2] or nil)
             if dx and dy and math.abs(dx) <= 100 and math.abs(dy) <= 100 then spots[id] = { dx, dy } end
         end
+        local vehicles = {} -- ids of the vehicles they had selected (checked in runMove)
+        if type(msg.veh) == "table" then
+            for i = 1, math.min(#msg.veh, MAX_ORDER_IDS) do
+                local id = tonumber(msg.veh[i])
+                if id then vehicles[id] = true end
+            end
+        end
         queue[#queue + 1] = { seat = seat, ids = ids, x = x, y = y, button = msg.b == 2 and 2 or 1, alt = msg.alt == true,
-            keys = cleanKeys(msg.keys), spots = spots }
+            keys = cleanKeys(msg.keys), spots = spots, vehicles = vehicles }
     end
     return true
 end
@@ -460,7 +474,11 @@ local function runMove(o)
     -- (a right click leaves an armed prompt armed, as in the game)
     local armed = armedPrompt(o.seat)
     if armed or o.alt or (o.button or 1) ~= 1 then shift = nil end -- (a plain move only)
-    if not next(mine) and not (armed and o.button == 1) and o.button ~= 2 then return end
+    local drives = false
+    for _, v in ipairs(player.deployedVehicles or {}) do
+        drives = drives or (o.vehicles[v.id] == true and squad.canDrive(v))
+    end
+    if not next(mine) and not drives and not (armed and o.button == 1) and o.button ~= 2 then return end
     local savedSel, savedVeh = {}, {}
     for _, t in ipairs(troops) do
         savedSel[t] = t.selected
@@ -468,7 +486,7 @@ local function runMove(o)
     end
     for _, v in ipairs(player.deployedVehicles or {}) do
         savedVeh[v] = v.selected
-        v.selected = false
+        v.selected = o.vehicles[v.id] == true and squad.canDrive(v)
     end
     local g = {}
     for _, name in ipairs(SAVED_GLOBALS) do g[name] = _G[name] end
@@ -888,6 +906,27 @@ end
 
 local function clearSelection()
     for _, t in ipairs(player.deployedTroops or {}) do t.selected = nil end
+    for _, v in ipairs(player.deployedVehicles or {}) do v.selected = nil end
+end
+
+-- the vehicle under a world point, or nil: the game's buttons (75x75, urb_engine.lua:42695-42709); a
+-- Tobruk or the Brest gun lets the click through while soldiers are selected, to send them in as its crew
+local function vehicleAt(wx, wy)
+    local men = false
+    for _, t in ipairs(player.deployedTroops or {}) do men = men or t.selected == true end
+    for _, v in ipairs(player.deployedVehicles or {}) do
+        if squad.canDrive(v) and type(v.x) == "number" and wx > v.x - 12 and wx < v.x + 63 and wy > v.y - 12 and wy < v.y + 63
+            and not (men and (v.tag == "r35" or v.tag == "brestCannon")) then return v end
+    end
+    return nil
+end
+
+local function selectedVehicles()
+    local ids = {}
+    for _, v in ipairs(player.deployedVehicles or {}) do
+        if v.selected and v.id and squad.canDrive(v) then ids[#ids + 1] = v.id end
+    end
+    return ids
 end
 
 -- Classic's groups (the game's Ctrl + 1..6, main.lua:7899): Ctrl and a number gives your
@@ -1096,6 +1135,9 @@ function squad.clientMousereleased(x, y, button)
         for _, t in ipairs(mineSelectable()) do
             if t.x >= x1 and t.x <= x2 and t.y >= y1 and t.y <= y2 then t.selected = true end
         end
+        for _, v in ipairs(player.deployedVehicles or {}) do -- (as the game's box: doUnitSelection)
+            if squad.canDrive(v) and v.x >= x1 and v.x <= x2 and v.y >= y1 and v.y <= y2 then v.selected = true end
+        end
         return
     end
     if squad.clientMiniMapClick(x, y) then return end
@@ -1116,10 +1158,18 @@ function squad.clientMousereleased(x, y, button)
             return
         end
     end
+    -- a click on a vehicle selects it, alone (the game's vehClick)
+    local v = vehicleAt(wx, wy)
+    if v then
+        clearSelection()
+        v.selected = true
+        return
+    end
     -- otherwise: move the selected ones there (Alt held: a waypoint, they go on Alt release)
-    local ids = selectedIds()
-    if #ids == 0 then return end
-    net.sendToHost({ t = "move", ids = ids, x = wx, y = wy, alt = altHeld() or nil, keys = heldKeys(), spots = startAtOnce(ids, wx, wy) })
+    local ids, vehicles = selectedIds(), selectedVehicles()
+    if #ids == 0 and #vehicles == 0 then return end
+    net.sendToHost({ t = "move", ids = ids, veh = #vehicles > 0 and vehicles or nil, x = wx, y = wy, alt = altHeld() or nil,
+        keys = heldKeys(), spots = startAtOnce(ids, wx, wy) })
     clearSelection() -- the game also drops the selection after a move order
 end
 
@@ -1558,11 +1608,38 @@ local function givable(t)
         and canSelect(t)
 end
 
+-- What a right click makes a selected soldier use, in the game's order (main.lua:7432-7930: the first he
+-- has); true: used on himself or at his feet, so a click on him is meant for it. The others are
+-- thrown or fired at the spot, which nobody wants on his own man.
+local ITEMS = { { "molotov" }, { "lootFaust" }, { "HEMine", true }, { "leuchtPistole" }, { "improvedFaust" }, { "lootNet", true },
+    { "boysRifle", true }, { "pz39", true }, { "observationKit", true }, { "alarmKit", true }, { "shrek" }, { "fliegerfaust" },
+    { "detector", true }, { "medicBag", true }, { "toolBox", true }, { "camo", true }, { "shovel", true }, { "bangalore" },
+    { "extinguisher", true }, { "lootSmoke", true }, { "blendkorper" }, { "atGrenade" }, { "contactFrag" },
+    { "actionableIntel", true }, { "lootFrag" } }
+
+-- the right click is for an item: every selected soldier of yours with one uses it on the spot (1.12.2: the
+-- give menu took the click, so a cam net, camouflage, a shovel... could not be used on the man himself)
+local function usesItemHere()
+    local any = false
+    for _, t in ipairs(player.deployedTroops or {}) do
+        if t.selected and isMine(t) and canSelect(t) then
+            for _, item in ipairs(ITEMS) do
+                if (tonumber(t[item[1]]) or 0) > 0 then
+                    if not item[2] then return false end
+                    any = true
+                    break
+                end
+            end
+        end
+    end
+    return any
+end
+
 -- Right button released at screen x, y: opens the menu if one of your soldiers is under it.
 -- Returns true if it did (the click is then not the game's).
 function squad.openGive(x, y)
     squad.give = nil
-    if not squad.giveAvailable() then return false end
+    if not squad.giveAvailable() or usesItemHere() then return false end
     if showFaces == 1 and y >= 670 and y <= 710 then return false end -- the face bar: its own drags
     local wx, wy = x + (player.screenx or 0), y + (player.screeny or 0)
     local seats = giveTargets()
