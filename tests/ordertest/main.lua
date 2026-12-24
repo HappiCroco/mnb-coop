@@ -892,6 +892,12 @@ do
   mine.health = 100
   player.gameType = 0
   check(not squad.openGive(402, 301) and not squad.hostGive(1, 51, 2), "not outside Classic")
+  -- 1.15.2: a teammate who had his own co-op campaign open when the host's Classic battle began
+  player.gameType, mnbCoop.campaign.active, mnbCoop.battle.viewing, net.mySeat, anns.coopOwner = 1, true, true, 2, 2
+  check(squad.openGive(602, 300) and squad.give.id == 52, "a teammate with his own campaign open can give too")
+  player.gameType, squad.give = 0, nil
+  check(not squad.openGive(602, 300), "but not in a campaign battle he watches")
+  mnbCoop.campaign.active, mnbCoop.battle.viewing, net.mySeat, anns.coopOwner = false, false, 1, 3
 
   -- 1.12.2: with him selected and something to use on the spot, the right click is the item's
   player.gameType = 1

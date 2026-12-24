@@ -1283,6 +1283,9 @@ by him listing the other connected players in their seat colours (`squad.drawGiv
 4416, 6901: face drags only), so nothing is lost; a right-click on no soldier of yours is the game's as before. The host
 decides (`squad.hostGive`): the giver owns him, he can be selected (alive, standing), he's a Classic soldier (campaign
 squads are per-player rosters), the receiver is connected. Teammates send `give {id, to}`. Tests: ordertest.
+- 2026-12-24, owner as a teammate: the right click did nothing. `squad.giveAvailable` said no while `campaign.active`, and a
+  teammate's own co-op campaign stays open behind the host's Classic battle if he was on CAMPAIGN, SQUAD, CAREER or UNIT
+  before it. While watching, only the battle's own type counts now. Test: tests/screentest/pairGive.lua (two games).
 
 ## Resync (1.3.2, 2026-12-15)
 Owner, as a teammate over Steam (150 ms, not far behind): soldiers sometimes jump and seem to ignore orders, "backed
