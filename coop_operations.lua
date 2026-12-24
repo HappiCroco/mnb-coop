@@ -22,6 +22,7 @@
 --   player.coopAhead = days ahead of schedule (0-10); player.coopEncircled = 1 while the war is in a
 --                      pocket; player.coopGrace = first-try wins still to go before it can close again
 --   player.coopOp.hold = the mission is a Hold (the way out of the pocket)
+--   player.coopOp.war  = a German war's mission (German Side); such a war has a front instead of the sectors: player.gsWar
 -- =============================================================================
 local ops = {}
 
@@ -88,6 +89,12 @@ local function times(x)
     return (x == math.floor(x) and ("%d"):format(x) or ("%g"):format(x)) .. "x"
 end
 
+-- the same after a difficulty's name: ", 2x XP", or nothing
+function ops.xpShort(d)
+    local xp = ops.diff(d).xp
+    return xp == 1 and "" or ", " .. times(xp) .. " XP"
+end
+
 function ops.xpText(d)
     local xp = ops.diff(d).xp
     return xp == 1 and "The game's own XP per German" or ("XP per German " .. times(xp))
@@ -138,7 +145,16 @@ function ops.progress(p)
         f.v = FRONT_VERSION
     end
     for i in ipairs(ops.SECTORS) do f.w[i], f.b[i] = tonumber(f.w[i]) or 0, tonumber(f.b[i]) or 0 end
+    -- (a German war, with German Side, begins the day after: Omaha is the Americans' landing)
+    if ops.german(p) then f.w[1] = ops.SECTORS[1].need end
     return f
+end
+
+function ops.german(p) return type(p) == "table" and p.gsCampaign == "german" end
+
+-- a line of ours in a German war: the enemy is American
+function ops.words(text)
+    return (tostring(text):gsub("%f[%a]a German%f[%A]", "an American"):gsub("%f[%a]Germans%f[%A]", "Americans"):gsub("%f[%a]German%f[%A]", "American"))
 end
 
 function ops.secured(p, i) return ops.progress(p).w[i] >= ops.SECTORS[i].need end
@@ -291,7 +307,7 @@ end
 -- The game's day for the next mission in sector i: further on with each win, the sector's
 -- last day for the one that secures it (the game gives a sector's ribbon for passing it).
 function ops.missionDay(p, i)
-    local s, w = ops.SECTORS[i], ops.progress(p).w[i]
+    local s, w = ops.SECTORS[i], ops.progress(p).w[i] -- (the Americans' war: a German mission has its own map)
     if w >= s.need then return s.from + love.math.random(0, s.to - s.from) end
     if w >= s.need - 1 then return s.to end
     return s.from + math.floor((s.to - s.from + 1) * w / s.need)
@@ -323,8 +339,12 @@ local function idsOf(list)
     return out
 end
 
--- none of the overland ones in a set, while p's war is encircled
+-- none of the overland ones in a set, while p's war is encircled; in a German war none that only make
+-- sense in German Side's own missions (its coopWar.NOT_HERE)
 local function allowed(p, ids)
+    local gs = ids and ops.german(p) and rawget(_G, "germanSide")
+    local out = type(gs) == "table" and type(gs.coopWar) == "table" and gs.coopWar.NOT_HERE
+    if out then for _, id in ipairs(ids) do if out[id] then return nil end end end
     if not ids or not ops.encircled(p) then return ids end
     for _, id in ipairs(ids) do if ops.OVERLAND[id] then return nil end end
     return ids
@@ -353,7 +373,51 @@ function ops.rollMissing(p)
     for d in ipairs(ops.DIFFS) do
         p.coopBc[d] = allowed(p, idsOf(p.coopBc[d])) or roll(p) -- (encircled: a set that would bring friendlies is rolled again)
     end
+    ops.warOf(p)
     return p.coopBc
+end
+
+-- ---------------------------------------------------------------- a German war (German Side's G.coopWar)
+-- No map of sectors: p.gsWar has a front, a day and three missions to choose from, as in a war alone; each mission is a
+-- day, won or lost, and moves the front of everyone who was there. bc: today's three conditions, for all three missions.
+local function germanWar()
+    local gs = rawget(_G, "germanSide")
+    return type(gs) == "table" and type(gs.coopWar) == "table" and type(gs.coopWar.war) == "function" and gs.coopWar or nil
+end
+ops.germanWar = germanWar
+
+-- profile p's war, with its missions and conditions, or nil
+function ops.warOf(p)
+    local g = ops.german(p) and germanWar()
+    if not g then return nil end
+    local war = g.war(p)
+    if not war.over then war.bc = allowed(p, idsOf(war.bc)) or roll(p) end
+    return war
+end
+
+-- mission k of today's three, to be fought: the offer, its conditions and the day
+function ops.offer(p, k)
+    local war = ops.warOf(p)
+    local o = war and not war.over and type(war.offers) == "table" and war.offers[k]
+    if not o then return nil end
+    return { type = o.type, map = o.map, level = o.level, us = o.us, friend = o.friend, day = war.day, bc = { unpack(war.bc) } }
+end
+
+-- one from the network, or nil
+function ops.cleanOffer(o)
+    local g = germanWar()
+    local out = g and g.cleanOffer(o)
+    if not out then return nil end
+    local ids = idsOf(o.bc)
+    for _, id in ipairs(ids or {}) do if not rawget(_G, "cond" .. id) then return nil end end
+    out.bc = ids or {}
+    return out
+end
+
+-- the sector a map of the game's lies in
+function ops.sectorOf(map)
+    for i, s in ipairs(ops.SECTORS) do if map <= s.to then return i end end
+    return #ops.SECTORS
 end
 
 -- The three that count in sector i on difficulty d.
@@ -396,7 +460,8 @@ end
 function ops.reroll(p, d)
     local skill, left, why = ops.rerollState(p, d)
     if not skill or left <= 0 or why then return false end
-    ops.rollMissing(p)[d] = roll(p)
+    local war = ops.warOf(p)
+    if war then war.bc = roll(p) else ops.rollMissing(p)[d] = roll(p) end
     skill.use = (tonumber(skill.use) or 0) + 1 -- (counted as the game does: reRollBcButton, urb_engine.lua:9465)
     if skill.use >= (tonumber(skill.rarity) or 1) then skill.timer, skill.use = 1800, 0 end
     return true
@@ -405,11 +470,12 @@ end
 -- Sets the co-op profile `p` (which is the global `player` now) up for a mission in sector
 -- i on difficulty d, before the game's menu_goButton. Returns "again" when it is the one just
 -- lost: the same battlefield, the survivors reinforced, as in the game.
-function ops.prepare(p, i, d, hold)
+-- war: a German war's mission (ops.offer), with how many players: German Side's script_coopWar.lua reads it here.
+function ops.prepare(p, i, d, hold, war)
     local op = p.coopOp
     hold = hold and true or nil
     p.shuffleMaps = 0 -- (the option for random maps: the sector picks it here)
-    if type(op) == "table" and op.sector == i and op.diff == d and op.field == 1 and p.ui_mapReset == 0 and op.hold == hold then
+    if not war and type(op) == "table" and op.sector == i and op.diff == d and op.field == 1 and p.ui_mapReset == 0 and op.hold == hold then
         p.gainz, p.dayz, p.diff = op.gainz, op.dayz, ops.toughness(p, d)
         op.retry = true -- (a win now is a win after a retry: no day gained, topic 5)
         return "again"
@@ -418,16 +484,18 @@ function ops.prepare(p, i, d, hold)
     call("soldierBcResetAll")
     call("bcReset") -- the last mission's conditions
     p.bc = {}
-    for k, id in ipairs(ops.conditions(p, i, d)) do p.bc[k] = { id = id } end
+    for k, id in ipairs(war and war.bc or ops.conditions(p, i, d)) do p.bc[k] = { id = id } end
+    for k = #p.bc + 1, 3 do p.bc[k] = { id = ({ 10, 21, 22 })[k] } end -- (never fewer than three: the game reads them all)
     -- (a Hold is fought on the sector's first day: it doesn't pass the sector, so no sector ribbon comes
     -- of it, urb_engine.lua:39340)
     local s = ops.SECTORS[i]
-    local day = hold and s.to > s.from and s.from or ops.missionDay(p, i)
+    local day = war and war.map or hold and s.to > s.from and s.from or ops.missionDay(p, i)
     -- the days ahead are the war's own count (topic 5): the game's sector ribbons and Tip of the Spear
     -- go by gainz - dayz (urb_engine.lua:39340-39600, bcChecks.lua:1657); new game plus stacks (topic 9)
     p.gainz, p.dayz, p.diff = day, math.max(1, day - ops.ahead(p)), ops.toughness(p, d)
     if day == 8 and p.dayz == 1 then p.dayz = 2 end -- (the game takes 8 and 1 for a broken save: drawFiles.lua:2329)
-    p.coopOp = { sector = i, diff = d, gainz = p.gainz, dayz = p.dayz, field = 1, encircled = ops.encircled(p) or nil, hold = hold }
+    p.coopOp = { sector = i, diff = d, gainz = p.gainz, dayz = p.dayz, field = 1, encircled = ops.encircled(p) or nil, hold = hold,
+        war = war or nil }
     p.ui_gameStarted, p.ui_mapReset, p.ui_tries = 0, 1, 0
     p.endLine, p.flanking, p.currentCasualty = 12600, 0, 0
     p.keyboardBypass = 0
@@ -445,7 +513,7 @@ end
 -- game fills the map up to 30 + player.bcModAxisTroopBonus (resetEnemies, urb_engine.lua:40436).
 -- Called after its affectBc, which sets that number for a new field.
 function ops.addMen(p)
-    if type(p.coopOp) ~= "table" then return end
+    if type(p.coopOp) ~= "table" or p.coopOp.war then return end -- (a German mission says how many itself)
     local base = (tonumber(p.bcModAssault) or 0) > 0 and 45 or 30
     p.bcModAxisTroopBonus = (tonumber(p.bcModAxisTroopBonus) or 0) + math.floor(base * (ops.diff(p.coopOp.diff).men - 1) + 0.5)
 end
@@ -469,6 +537,10 @@ function ops.finish(p, won)
         end
     end
     if tonumber(p.lastRib) and p.lastRib > #ribs then p.lastRib = #ribs end
+    if op.war then -- (won or lost, the day is over: campaign.missionOver moves the front)
+        op.field = 0
+        return op.sector, false, won and "first" or "lost", false
+    end
     if not won then
         -- (a retreat after flanking gives a new field with new conditions: urb_engine.lua:6777)
         ops.rollMissing(p)[op.diff] = idsOf(p.bc) or p.coopBc[op.diff]
@@ -489,17 +561,19 @@ end
 
 -- ---------------------------------------------------------------- over the network
 -- What teammates see of the mission in the ready room.
-function ops.brief(p, i, d, resume, hold)
-    local bc = resume and idsOf(p.bc) or ops.conditions(p, i, d)
-    if resume and type(p.coopOp) == "table" then hold = p.coopOp.hold end
+-- war: a German war's mission (ops.offer)
+function ops.brief(p, i, d, resume, hold, war)
+    if resume and type(p.coopOp) == "table" then hold, war = p.coopOp.hold, p.coopOp.war end
+    local bc = resume and idsOf(p.bc) or war and war.bc or ops.conditions(p, i, d)
     return { sector = i, diff = d, bc = ops.shown(bc), resume = resume or nil, ahead = ops.ahead(p), encircled = ops.encircled(p) or nil,
-        hold = hold and true or nil }
+        hold = hold and true or nil, war = war or nil }
 end
 
 function ops.cleanBrief(b)
     if type(b) ~= "table" or not ops.sector(b.sector) or not ops.DIFFS[tonumber(b.diff) or 0] then return nil end
     local out = { sector = tonumber(b.sector), diff = tonumber(b.diff), bc = {}, resume = b.resume == true or nil,
-        ahead = ops.ahead({ coopAhead = b.ahead }), encircled = b.encircled == true or nil, hold = b.hold == true or nil }
+        ahead = ops.ahead({ coopAhead = b.ahead }), encircled = b.encircled == true or nil, hold = b.hold == true or nil,
+        war = ops.cleanOffer(b.war) }
     for k = 1, 3 do
         local id = type(b.bc) == "table" and tonumber(b.bc[k])
         if id and id == math.floor(id) and rawget(_G, "cond" .. id) then out.bc[#out.bc + 1] = id end

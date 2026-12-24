@@ -95,6 +95,7 @@ end
 -- One line; the first of `sizes` that fits w is used, the last one is cut.
 function ui.line(text, x, y, w, align, sizes, color, alpha)
     if type(sizes) == "string" then sizes = { sizes } end
+    if ui.words then text = ui.words(text) end -- (coop_lobby.lua, a German war)
     local font
     for _, size in ipairs(sizes) do
         font = ui.font(size)
@@ -113,6 +114,7 @@ end
 -- Wrapped text. Returns its height.
 function ui.para(text, x, y, w, align, size, color)
     local font = ui.font(size)
+    if ui.words then text = ui.words(text) end
     love.graphics.setFont(font)
     ui.color(color or ui.SOFT)
     love.graphics.printf(text, math.floor(x), math.floor(y), w, align or "left")
@@ -207,6 +209,7 @@ end
 -- gets a box that stays on screen.
 function ui.tooltip(text)
     local font = ui.font("small")
+    if ui.words then text = ui.words(text) end
     local w = 0
     for l in (text .. "\n"):gmatch("([^\n]*)\n") do w = math.max(w, font:getWidth(l)) end
     w = math.min(w, 440)

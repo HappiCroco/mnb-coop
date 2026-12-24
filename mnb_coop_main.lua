@@ -167,6 +167,7 @@ battle.beforeView = function(msg)
 end
 -- a client that stops watching lands back in the lobby
 battle.onStartView = modSettingsSync.battleStarts
+battle.onFought = campaign.coolDown
 battle.onStopView = function(why)
     local oks, errs = pcall(modSettingsSync.restore) -- this player's own mod settings again
     if not oks then print("[mnb_coop] mod settings: " .. tostring(errs)) end

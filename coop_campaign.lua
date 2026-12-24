@@ -57,6 +57,16 @@ campaign.classic = { active = false }
 -- and Classic share them, as the game's own do: one co-op career shows both.
 local REDIRECT = { ["saveMNB3.lua"] = "campaign", ["backUp.lua"] = "backup", ["saveMNB2.lua"] = "classic" }
 
+-- THE SIDE OF THE WAR (1.14.0, with German Side): "us" or "german". Each is a co-op career of its own,
+-- squad, front and rank, in a part of its own of the co-op save; the lobby's switch says which is open.
+campaign.warSide = "us"
+local GERMAN_PART = { campaign = "german", backup = "germanBackup" }
+local function warPart(part)
+    part = part or "campaign"
+    return campaign.warSide == "german" and GERMAN_PART[part] or part
+end
+function campaign.warPart() return warPart() end
+
 local fs = love.filesystem
 local realFs = {}
 for _, name in ipairs({ "write", "load", "getInfo", "read", "remove", "exists", "append", "newFile", "lines", "newFileData" }) do
@@ -84,6 +94,7 @@ local function partFor(path)
     local part = REDIRECT[base or path]
     -- (a teammate's campaign being played here: never into this player's own save)
     if campaign.guest and (part == "campaign" or part == "backup") then part = "guest" end
+    if part then part = warPart(part) end
     if part and base then return part .. ":" .. path:sub(#base + 1), true end
     return part
 end
@@ -225,27 +236,56 @@ local function asPlayer(p, fn, ...)
 end
 
 function campaign.hasSave()
-    return store.has("campaign")
+    return store.has(warPart())
 end
 
 local function writeSaveFile(p, part)
     local data = serialize(p)
-    if data then store.set(part or "campaign", data) end
+    if data then store.set(part or p.gsCampaign == "german" and "german" or "campaign", data) end
+end
+
+-- What a profile made from nothing starts with: a German one is marked before the game's newProfile runs
+-- (German Side sees the mark: no landing at Omaha, German names).
+local function seed(unit)
+    if campaign.warSide ~= "german" then return {} end
+    return { gsCampaign = "german", gameType = 0, gsUnit = unit or "wehr" }
+end
+
+-- German Side's part in this (script_coopWar.lua), or nil: without it there is only the American war
+local function germans()
+    local gs = rawget(_G, "germanSide")
+    return type(gs) == "table" and type(gs.coopWar) == "table" and type(gs.shareProfile) == "function" and gs.coopWar or nil
+end
+campaign.germans = germans
+
+-- The Classic numbers and ribbons are one career whatever side the campaign is on, and both campaign
+-- profiles show them: the one opened last (coopTouched) hands them to the other.
+local function shareClassic(p, fresh)
+    if not germans() then return end
+    local other = store.table(campaign.warSide == "german" and "campaign" or "german")
+    local theirs, ours = type(other) == "table" and tonumber(other.coopTouched) or 0, tonumber(p.coopTouched) or 0
+    if type(other) == "table" and (fresh or theirs > ours) then
+        local ok, err = pcall(germanSide.shareProfile, other, p)
+        if not ok then print("[mnb_coop] the other side's career: " .. tostring(err)) end
+    end
+    p.coopTouched = math.max(theirs, ours) + 1
 end
 
 -- The co-op profile from disk, or a brand-new one with fresh rookies (the game's
 -- newProfile, which works on the global `player`). `base` gives the startup flags.
 function campaign.loadProfile(base)
-    local p = store.table("campaign")
+    if not (campaign.active or campaign.classic.active) then campaign.warSide = campaign.wantedSide() end
+    local p = store.table(warPart())
     local fresh = false
     if not p then
-        p = asPlayer({}, function()
+        p = asPlayer(seed(), function()
             newProfile()
             return player
         end)
         if type(p) ~= "table" then return nil, "could not make a co-op profile" end
         fresh = true
     end
+    shareClassic(p, fresh)
     -- same order as the game's own startup: bloop is set before updateProfile, or
     -- updateProfile takes the profile for an old one and resets it
     p.bloop = (type(base) == "table" and base.bloop) or p.bloop or 0
@@ -262,8 +302,92 @@ function campaign.loadProfile(base)
     if type(p.coopMission) ~= "table" then
         campaign.normalize(p)
         campaign.replaceFallen(p)
+        campaign.enlist(p)
     end
     return p, fresh
+end
+
+-- The side the lobby plays: the host's pick (net.side), your own while you aren't in one.
+function campaign.wantedSide()
+    if not germans() then return "us" end
+    local side = net.role == "client" and net.side or campaign.side()
+    return side == "german" and "german" or "us"
+end
+
+-- The lobby's switch was turned (here or by the host): the other side's co-op career takes this one's
+-- place. Only between battles; until then it waits (campaign.update).
+function campaign.followSide()
+    local want = campaign.wantedSide()
+    if want == campaign.warSide or campaign.classic.active then return end
+    if not campaign.active then
+        campaign.warSide = want
+        return
+    end
+    local battle = mnbCoop and mnbCoop.battle
+    if campaign.guest or battle and (battle.viewing or battle.DEBRIEF_PAGES[menuPage]) or player.gameState == 0 then return end
+    campaign.track()
+    if type(campaign.profile.coopMission) == "table" and not campaign.underWay(campaign.profile) then campaign.settleMission() end
+    campaign.save()
+    local old, was = campaign.profile, campaign.warSide
+    campaign.warSide = want
+    local p = campaign.loadProfile(old)
+    if type(p) ~= "table" then
+        campaign.warSide = was
+        return
+    end
+    copySettings(old, p)
+    p.gameState = 1
+    campaign.profile, player = p, p
+    campaign.showPickedSide(p)
+    if type(p.coopMission) == "table" and not campaign.underWay(p) then campaign.settleMission() end
+    ops.rollMissing(p)
+    campaign.save()
+    if campaign.onSide then pcall(campaign.onSide) end
+    print("[mnb_coop] the co-op campaign as the " .. (want == "german" and "Germans" or "Americans"))
+end
+
+-- ---------------------------------------------------------------- the unit you belong to (German Side)
+-- In a German war every player's six belong to a unit of his choice (p.gsUnit); the six of a unit he
+-- left wait for him in p.coopUnits (never sent with a battle: coop_battle.lua HOSTONLY).
+function campaign.enlist(p)
+    local g = germans()
+    if not g or type(p) ~= "table" or p.gsCampaign ~= "german" or type(p.coopMission) == "table" then return end
+    p.gsUnit = g.isUnit(p.gsUnit) and p.gsUnit or "wehr"
+    if p.gsUnit == "wehr" then return end -- (the game's own recruit)
+    for i = 1, 6 do
+        local s = p.deployedTroops[i]
+        if type(s) == "table" and not s.gsGroup and (tonumber(s.dead) or 0) == 0 then asPlayer(p, g.enlist, s, p.gsUnit) end
+    end
+end
+
+function campaign.unit()
+    local p = campaign.own or campaign.profile
+    return type(p) == "table" and p.gsCampaign == "german" and (p.gsUnit or "wehr") or nil
+end
+
+-- Returns why not, or nil.
+function campaign.chooseUnit(id)
+    local g = germans()
+    if not g or not g.isUnit(id) or not campaign.active or campaign.guest then return "Not now" end
+    campaign.track()
+    local p = campaign.profile
+    if p.gsCampaign ~= "german" then return "Units are for the Germans" end
+    if p.gsUnit == id then return nil end
+    if type(p.coopMission) == "table" then return "Your soldiers are in a battle: finish it or give it up first" end
+    local units = type(p.coopUnits) == "table" and p.coopUnits or {}
+    p.coopUnits = units
+    local six = {}
+    for i = 1, 6 do six[i] = p.deployedTroops[i] end
+    units[p.gsUnit or "wehr"] = six
+    p.gsUnit = id
+    local back = type(units[id]) == "table" and units[id] or {}
+    units[id] = nil
+    for i = 1, 6 do p.deployedTroops[i] = type(back[i]) == "table" and back[i] or asPlayer(p, campaign.newSoldier) end
+    campaign.enlist(p)
+    ops.warOf(p) -- (today's missions for this unit)
+    campaign.save()
+    if net.role == "client" then campaign.sendRoster() end
+    return nil
 end
 
 -- Open the co-op profile (any player). Returns false (and a reason) if it can't.
@@ -334,10 +458,33 @@ end
 -- Throw the co-op campaign away (keeps a .old copy, just in case).
 function campaign.reset()
     if campaign.active then return false end
-    for _, part in ipairs({ "campaign", "backup" }) do
+    for _, part in ipairs({ warPart(), warPart("backup") }) do
         if store.keepCopy(part, ".old") then store.set(part, nil) end
     end
     return true
+end
+
+-- Commander abilities recover in battle, a second a second (urb_engine.lua ~6355), and the game counts
+-- that on the profile the battle runs on: the game host's. Everyone else's stood still (a player's
+-- report, 2026-12-23: Westpointer at 60:00 for good), so theirs are counted here.
+local function coolSkills(p, seconds)
+    for _, s in ipairs(type(p) == "table" and type(p.skill) == "table" and p.skill or {}) do
+        if type(s) == "table" and (tonumber(s.timer) or 0) > 0 then s.timer = math.max(0, s.timer - seconds) end
+    end
+end
+
+-- a teammate, after `seconds` of a campaign battle (the game host's come back with "campaign")
+function campaign.coolDown(seconds)
+    if net.leader == net.mySeat then return end
+    campaign.withProfile(function(p) coolSkills(p, seconds) end)
+end
+
+-- the server host, while a teammate's campaign is played here and his own waits
+local guestClock
+local function coolOwn()
+    local t = campaign.guest and campaign.own and player.gameState == 0 and player.gameType == 0 and tonumber(player.missionTime) or nil
+    if t and guestClock and t > guestClock and t - guestClock < 60 then coolSkills(campaign.own, t - guestClock) end
+    guestClock = t
 end
 
 -- Called every frame (menu button pass). The co-op profile stays loaded on the
@@ -346,11 +493,14 @@ end
 function campaign.update()
     campaign.classic.update()
     campaign.track()
+    campaign.followSide()
+    if campaign.active and not campaign.guest and player.gameState ~= 0 then campaign.enlist(campaign.profile) end -- (recruits)
     campaign.watchRoster() -- a teammate's soldiers changed: the host needs to know
     if #campaign.pendingCareer > 0 and not (mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing) then
         campaign.applyPendingCareer()
     end
     if not campaign.active then return end
+    coolOwn()
     -- a teammate's campaign was played here and its battle and report are over: back to our own
     local battle = mnbCoop and mnbCoop.battle
     if campaign.guest and player.gameState ~= 0 and (tonumber(menuPage) or 0) ~= 0 and not (battle and battle.DEBRIEF_PAGES[menuPage]) then
@@ -508,6 +658,7 @@ function classic.enter()
     if campaign.active then return false, "leave the co-op campaign first" end
     if type(player) ~= "table" then return false, "no profile loaded" end
     local base = player
+    campaign.followSide()
     classic.active = true -- before anything below can make the game write a file
     -- the co-op campaign profile (made with fresh rookies if there is none yet)
     local p = campaign.loadProfile(base)
@@ -534,7 +685,7 @@ function classic.exit()
     local viewing = mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing
     if type(cur) == "table" and not viewing then
         local data = serialize(cur)
-        if data then store.set(cur.gameType == 1 and "classic" or "campaign", data) end
+        if data then store.set(cur.gameType == 1 and "classic" or cur.gsCampaign == "german" and "german" or "campaign", data) end
     end
     classic.active = false
     rawset(_G, "mnb3Tomnb2_maxWave", classicMaxWave)
@@ -649,6 +800,7 @@ local function newSoldier()
     s.coopUid = newUid()
     return s
 end
+campaign.newSoldier = newSoldier
 
 -- A grunt (plans/front-line.md topic 12): a plain rifleman beside a lone player's four. Not on any
 -- roster, no perks, no veterancy saves (bcChecks.lua:548 fills `save` from maxSave), 100 health;
@@ -848,6 +1000,8 @@ local function sanitize(s)
     if type(t.perks) ~= "table" then t.perks = {} end
     if type(t.awards) ~= "table" then t.awards = {} end
     if type(t.coopUid) ~= "string" or #t.coopUid > 40 then t.coopUid = nil end
+    local g = germans() -- (German Side: the unit he belongs to)
+    if not (g and g.isUnit(t.gsGroup)) then t.gsGroup = nil end
     for _, k in ipairs(BATTLE_TAGS) do t[k] = nil end
 
     -- Fields the game turns into sprite or text names (security pass 2026-11-12): a value
@@ -1528,9 +1682,12 @@ function campaign.abandon()
     campaign.settleMission()
     p = campaign.profile
     p.ui_gameStarted, p.ui_mapReset = 0, 1
+    local war = type(p.coopOp) == "table" and p.coopOp.war
     if type(p.coopOp) == "table" then p.coopOp.field = 0 end
+    -- (a German war: a lost day, for the one whose battle it was)
+    if war and not campaign.guest then campaign.warDay(p, { war = war.type, won = false }) end
     campaign.save()
-    return true
+    return true, war and war.type or nil
 end
 
 -- The game's end-of-mission bookkeeping ran (host). won: the map was passed. The sector goes
@@ -1542,16 +1699,23 @@ function campaign.missionOver(won)
     local op = p.coopOp
     -- teammates whose own war is behind this battle: a win here pulls them forward (Pathfinder, topic 8)
     local pulled = 0
-    if won and type(op) == "table" and type(p.coopMission) == "table" then
+    if won and type(op) == "table" and not op.war and type(p.coopMission) == "table" then
         for seat, fr in pairs(campaign.friendRosters) do
             local fought = (p.coopMission.seats or {})[seat] ~= nil or (seat == 1 and campaign.guest)
             if fought and not ownsTheWar(seat) and fr.landed ~= false and tonumber(fr.at) and fr.at < (tonumber(op.sector) or 0) then pulled = pulled + 1 end
         end
     end
     local sector, secured, kind, closed = ops.finish(p, won)
+    if sector and op.war then
+        -- a German war (German Side): the front of everyone who was there moves by the same
+        local msg = { t = "front", war = op.war.type, diff = op.diff, won = won and true or false }
+        for seat = 2, net.MAX_SEATS do
+            if net.role == "host" and net.seats[seat] then net.sendTo(seat, msg) end
+        end
+        if campaign.guest then tell(1, msg) else campaign.warDay(p, msg) end
     -- the battle's result, the same for everyone it counts for (plans/front-line.md topic 1): a win on
     -- the map, and the days ahead (first try +1, after a retry 0, lost -1). own: it is his war.
-    if sector then
+    elseif sector then
         local msg = { t = "front", sector = sector, diff = op.diff, won = won and true or false, kind = kind }
         for seat = 2, net.MAX_SEATS do
             if net.role == "host" and net.seats[seat] then
@@ -1582,10 +1746,21 @@ function campaign.missionOver(won)
     campaign.save()
 end
 
+-- A German war's mission is over (msg.war: its kind), on the war of one who was there.
+function campaign.warDay(p, msg)
+    local g = ops.german(p) and ops.germanWar()
+    if not g or not g.mission(msg.war) then return end
+    if msg.won == true and ribbons then pcall(ribbons.missionWon, p, tonumber(msg.diff) or 1) end
+    local text = g.result(p, msg.war, msg.won == true)
+    ops.warOf(p) -- (tomorrow's conditions)
+    if text and mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, text) end
+end
+
 -- Teammate: a win with the host, as it counts on your own map (ops.recordFor: your own sector, or
 -- one step forward when the battle was ahead of your war; nothing when it was behind it).
 -- A lost battle that counts on your war (in your sector or ahead of it) costs a day ahead (topic 5).
 function campaign.onFront(msg)
+    if msg.war then return campaign.withProfile(function(p) campaign.warDay(p, msg) end) end
     if not ops.sector(msg.sector) then return end
     local counted, secured, closed
     local hold = msg.kind == "hold"
@@ -1808,6 +1983,7 @@ function campaign.byChute(p, seat)
     if seat == nil or ownsTheWar(seat) then return false end
     local m, op = p.coopMission, p.coopOp
     if type(m) == "table" and (m.encircled or m.hold) then return true end
+    if type(op) == "table" and op.war then return false end -- (a German war: nobody's is further than another's)
     local fr = campaign.friendRosters[seat]
     return fr ~= nil and tonumber(fr.at) ~= nil and type(op) == "table" and fr.at < (tonumber(op.sector) or 0)
 end
@@ -2338,6 +2514,8 @@ function campaign.menShare(p)
     if m and tonumber(m.menShare) then return m.menShare end
     local base = ((tonumber(p.bcModAssault) or 0) > 0 and 45 or 30) + (tonumber(p.bcModAxisTroopBonus) or 0)
     local n = math.max(0, math.floor(base * campaign.MEN_PER_PLAYER + 0.5))
+    local war = type(p.coopOp) == "table" and p.coopOp.war
+    if war then n = math.floor((tonumber(war.us) or 0) * 0.3 + 0.5) end -- (script_coopWar.lua C.MORE)
     if m then m.menShare = n end
     return n
 end
@@ -2381,6 +2559,7 @@ if type(spawnAxisTroopsBeforeCoop) == "function" then
         local results = { spawnAxisTroopsBeforeCoop(...) }
         if coopBattleHere() and type(player.deployedTroops) == "table" then
             local aim, health = ops.bump(player.coopOp.diff)
+            if player.coopOp.war then aim, health = 0, 0 end -- (German Side makes them what the card says)
             if aim ~= 0 or health ~= 0 then
                 for i = before + 1, #player.deployedTroops do
                     local d = player.deployedTroops[i]
@@ -2750,15 +2929,25 @@ local function updateHold(p, m, dt)
     end
 end
 
--- The Hold is won: the game's own end of a won mission, as its finish line does (urb_engine.lua:6729-6749).
+-- The Hold (or a German war's mission) is won: the game's own end of a won mission, as its finish line does (urb_engine.lua:6729-6749).
 function campaign.winHold()
-    print("[mnb_coop] the Hold is won")
+    print("[mnb_coop] the field is won")
     player.ui_mapReset, player.ui_sack, player.currentCasualty = 1, 0, 0
     if type(postMissionAdmin) == "function" then postMissionAdmin() end
     pcall(love.audio.stop)
     if player.option_music == 1 then pcall(function() mudAndBloodVictory:clone():play() end) end
     menuPage = 4
     if type(clearNPCs) == "function" then clearNPCs() end
+end
+
+-- One is lost with men still standing: the game's own end of a retreat (urb_engine.lua ~6753).
+function campaign.loseField()
+    print("[mnb_coop] the mission is lost")
+    player.ui_mapReset, player.ui_sack = 0, 1
+    if type(postMissionAdmin) == "function" then postMissionAdmin() end
+    pcall(love.audio.stop)
+    if player.option_music == 1 then pcall(function() squadLost:clone():play() end) end
+    menuPage = 5
 end
 
 -- Host (or alone), every battle frame: who pulls back alone, the grunts, the Germans following the
@@ -2782,6 +2971,13 @@ function campaign.updateFight()
     updateChasers(p)
     flankAttacks(p, m, dt)
     if m.hold then updateHold(p, m, dt) end
+    -- a German war's mission: German Side runs it and says how it ended (its script_coopWar.lua)
+    local s = type(p.coopOp) == "table" and p.coopOp.war and type(p.gsSpecial) == "table" and p.gsSpecial
+    if s and (s.won or s.lost) and not m.won then
+        m.won = true -- (settled: once only)
+        if s.won then return campaign.winHold() end
+        return campaign.loseField()
+    end
     local n, set = campaign.fightingCount(p)
     -- the grunts: out when a teammate fights beside the lone player, back when he is alone again.
     -- One left alone by a teammate who went (pulled back, left the lobby) gets them too, though the
@@ -2902,7 +3098,8 @@ function campaign.xpFactor(dude)
     local seat = squad and squad.ownerOf and squad.ownerOf(dude) or nil
     local bonus = ribbons and ribbons.xpBonus(ribsOf(seat)) or 0 -- (the tier ribbons, Ten Days Ahead: topic 8)
     if seat and dude.coopGrunt ~= 1 then bonus = bonus + command.xpBonus(campaign.commandOf(seat)) end -- (Field Training)
-    return ops.diff(op.diff).xp * ops.positionXp(op.sector, warAt(seat, op)) * (1 + bonus)
+    -- (a German war: the card's difficulty pays, EASY half to VERY HARD double; no sectors to be ahead or behind in)
+    return ops.diff(op.diff).xp * (op.war and 1 or ops.positionXp(op.sector, warAt(seat, op))) * (1 + bonus)
 end
 
 -- =============================================================================
@@ -3051,7 +3248,7 @@ end
 
 -- a brand-new profile (the game's own newProfile), settings carried over from `old`
 local function blankProfile(old)
-    local fresh = asPlayer({}, function()
+    local fresh = asPlayer(seed(old.gsUnit), function()
         newProfile()
         return player
     end)
@@ -3085,7 +3282,7 @@ function campaign.restart(kind)
     end
     campaign.normalize(p)
     campaign.save()
-    store.keepCopy("campaign", "." .. kind .. os.time())
+    store.keepCopy(warPart(), "." .. kind .. os.time())
 
     local result = p
     if kind == "war" or kind == "fresh" then
@@ -3107,6 +3304,7 @@ function campaign.restart(kind)
             fresh.coopWar = ops.war(p) + (won and 1 or 0)
             fresh.coopWars = (tonumber(p.coopWars) or 0) + (won and 1 or 0)
             fresh.coopLanded = ops.landed(p) and 1 or nil
+            fresh.coopUnits = p.coopUnits -- (the other units' men: German Side)
         else
             resetClassicSave()
         end
@@ -3125,6 +3323,8 @@ function campaign.restart(kind)
         return false, "unknown restart"
     end
     result.gameState = 1
+    result.coopTouched = math.max(tonumber(p.coopTouched) or 0, tonumber(result.coopTouched) or 0)
+    campaign.enlist(result)
     campaign.showPickedSide(result) -- (a blank career shows the US side)
     player = result
     campaign.profile = result
@@ -3164,6 +3364,7 @@ function campaign.sheet(p)
     return { front = copyData(ops.progress(p), 0), bc = copyData(ops.rollMissing(p), 0),
         war = ops.war(p), wars = p.coopWars, landed = ops.landed(p),
         ahead = ops.ahead(p), encircled = ops.encircled(p), grace = p.coopGrace,
+        unit = p.gsUnit, day = type(p.gsWar) == "table" and p.gsWar.day or nil, -- (a German war)
         rank = p.rank, experience = p.experience, winStreak = p.winStreak, noCasWin = p.noCasWin,
         ribs = sendable(p.ribs, tonumber),
         skill = sendable(p.skill, function(s) return { id = s.id, rarity = s.rarity, use = s.use, timer = s.timer } end),
@@ -3194,6 +3395,11 @@ function campaign.cleanSheet(s)
         coopGrace = whole(s.grace, 0, ops.HOLD_GRACE) > 0 and whole(s.grace, 0, ops.HOLD_GRACE) or nil,
         coopCommand = { ranks = command.clean(s.command) }, -- (his tree, for his soldiers; no points here)
         ribs = {}, skill = {} }
+    local g = ops.germanWar()
+    if g and campaign.warSide == "german" then
+        out.gsUnit = g.isUnit(s.unit) and s.unit or "wehr"
+        out.gsWar = { day = whole(s.day, 1, 99999), front = 10 } -- (the day: how tough they have become)
+    end
     local has = {}
     for i, r in ipairs(type(s.ribs) == "table" and s.ribs or {}) do
         r = whole(r, 0, 1e5)
@@ -3206,7 +3412,7 @@ function campaign.cleanSheet(s)
         local k = type(s.skill) == "table" and type(s.skill[i]) == "table" and s.skill[i] or {}
         local id = whole(k.id, 0, 1000)
         local name = id > 0 and rawget(_G, "skillText_" .. id)
-        out.skill[i] = name and { name = name, id = id, rarity = whole(k.rarity, 1, 10), use = whole(k.use, 0, 10), timer = whole(k.timer, 0, 1800) }
+        out.skill[i] = name and { name = name, id = id, rarity = whole(k.rarity, 1, 10), use = whole(k.use, 0, 10), timer = whole(k.timer, 0, 3600) }
             or { name = "", id = 0, rarity = 0, use = 0, timer = 0 }
     end
     return out
@@ -3218,7 +3424,7 @@ function campaign.guestSave(id)
     local now = store.stamp()
     if guestSeen.stamp ~= now then guestSeen = { stamp = now, p = store.table("guest") } end
     local p = guestSeen.p
-    return id and type(p) == "table" and p.coopGuest == id and p or nil
+    return id and type(p) == "table" and p.coopGuest == id and (p.gsCampaign == "german") == (campaign.warSide == "german") and p or nil
 end
 
 -- the person in a seat, as slots and saves name them
@@ -3235,7 +3441,7 @@ function campaign.openGuest(seat, sheet)
     campaign.save()
     local own = campaign.profile
     local p = store.table("guest")
-    if type(p) ~= "table" or p.coopGuest ~= id then p = nil end
+    if type(p) ~= "table" or p.coopGuest ~= id or (p.gsCampaign == "german") ~= (campaign.warSide == "german") then p = nil end
     if not id or not (p or sheet) then return false end
     if p then
         p.bloop = own.bloop or 0
@@ -3298,8 +3504,9 @@ function campaign.abandonGuest(seat)
     local p = campaign.guestSave(campaign.personIn(seat))
     if not campaign.underWay(p or {}) or not campaign.openGuest(seat) then return false end
     campaign.reseat()
-    local ok = campaign.abandon()
+    local ok, war = campaign.abandon()
     campaign.closeGuest()
+    if ok and war then net.sendTo(seat, { t = "front", war = war, won = false }) end
     return ok
 end
 
@@ -3355,7 +3562,7 @@ function campaign.applyCampaign(msg)
         for i, s in ipairs(type(p.skill) == "table" and p.skill or {}) do
             local now = type(msg.skill) == "table" and msg.skill[i]
             if type(now) == "table" and tonumber(now.id) == s.id and s.id ~= 0 then
-                s.use, s.timer = whole(now.use, 0, 10), whole(now.timer, 0, 1800)
+                s.use, s.timer = whole(now.use, 0, 10), whole(now.timer, 0, 3600) -- (Westpointer's: an hour)
             end
         end
     end)
@@ -3446,7 +3653,7 @@ function campaign.placeExtras(dday)
     -- a teammate's squad that comes to a war ahead of its own, or into a pocket, comes by parachute
     -- (topic 2): a plane for each player's squad, the men in the battle once they land
     local p = campaign.profile or player
-    if not dday and type(p.coopMission) == "table" then
+    if not dday and type(p.coopMission) == "table" and not (type(p.coopOp) == "table" and p.coopOp.war) then -- (a German mission places everyone itself)
         local seats, k, bySeat, order = p.coopSlotSeats or {}, 0, {}, {}
         for i = 1, coopSquadMax() do
             local t = troops[i]
@@ -3497,6 +3704,7 @@ local function rosterStamp(p)
     out[7] = tostring(ops.wonWar(p))
     out[8] = tostring(ops.landed(p)) .. "," .. ops.current(p)
     out[9] = table.concat(campaign.coopRibs(p), ",")
+    out[10] = tostring(p.gsCampaign) .. tostring(p.gsUnit)
     return table.concat(out, ";")
 end
 
@@ -3681,7 +3889,7 @@ end
 function campaign.card(s)
     if type(s) ~= "table" then return nil end
     return { name = tostring(s.name or "?"):sub(1, 24), level = tonumber(s.level) or 1, spec = type(s.spec) == "string" and s.spec or "",
-        gun = type(s.weapon) == "table" and tostring(s.weapon.tag or "") or "", face = { tonumber(s.eyes) or 1, tonumber(s.nose) or 1, tonumber(s.mouth) or 1, tonumber(s.hair) or 1 } }
+        gun = type(s.weapon) == "table" and tostring(s.weapon.tag or "") or "", unit = campaign.warSide == "german" and (s.gsGroup or "wehr") or nil, face = { tonumber(s.eyes) or 1, tonumber(s.nose) or 1, tonumber(s.mouth) or 1, tonumber(s.hair) or 1 } }
 end
 
 function campaign.cleanCard(c)
@@ -3689,6 +3897,8 @@ function campaign.cleanCard(c)
     local out = { name = tostring(c.name or "?"):gsub("%c", " "):sub(1, 24), level = math.max(1, math.min(11, math.floor(tonumber(c.level) or 1))) }
     out.spec = type(c.spec) == "string" and rawget(_G, "spec_" .. c.spec) and c.spec or ""
     out.gun = type(c.gun) == "string" and rawget(_G, "side_" .. c.gun) and c.gun or ""
+    local g = germans()
+    out.unit = g and g.isUnit(c.unit) and c.unit or nil
     out.face = {}
     for i, part in ipairs({ "eyes", "nose", "mouth", "hair" }) do
         local n = type(c.face) == "table" and tonumber(c.face[i]) or 1

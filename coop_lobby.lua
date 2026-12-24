@@ -46,7 +46,8 @@ local CONN = { x = 860, y = ui.TOP, w = 380, h = 336 }
 local GAMES = { x = CARD.x + CARD.step, y = CARD.y, w = 2 * CARD.step - 12, h = CARD.h, rows = 6, rowY = 80, rowH = 40, step = 42 }
 local FIELD = { x = CONN.x + 20, y = CONN.y + 62, w = CONN.w - 40, h = 34 }
 local MODE = { y = 498, h = 170, camp = 40, classic = 650, w = 590 }
-local SIDE = { us = { MODE.classic + 404, MODE.y + 62, 165, 34 }, german = { MODE.classic + 404, MODE.y + 104, 165, 34 } }
+-- (German Side) the lobby's one switch, for the campaign and Classic both, under their tiles
+local SIDE = { us = { 726, 678, 150, 34 }, german = { 884, 678, 150, 34 } }
 -- "a Classic battle is under way", over the lobby (lobby.ask)
 local ASK = { x = 430, y = 220, w = 420, h = 262 }
 local ASK_BUTTONS = { { id = "coopAskCarryOn", y = 96 }, { id = "coopAskNew", y = 146 }, { id = "coopAskCancel", y = 196 } }
@@ -259,6 +260,8 @@ function lobby.getHubPage() return page("hubPage", "hub", 141) end
 function lobby.getRoomPage() return page("roomPage", "room", 142) end
 -- the command tree (coop_command.lua), on the co-op profile
 function lobby.getCommandPage() return page("commandPage", "command", 143) end
+-- the unit a player's Germans belong to (German Side draws it: script_coopWar.lua)
+function lobby.getUnitPage() return page("unitPage", "unit", 145) end -- (144: coop_gate.lua)
 
 -- the game's own screens our header lies over while co-op is open: Career, Squad, the
 -- ability cards, the Classic modes
@@ -272,6 +275,7 @@ local function screen()
     if menuPage == lobby.roomPage then return "room" end
     if campaign.active and menuPage == lobby.hubPage then return "campaign" end
     if campaign.active and menuPage == lobby.commandPage then return "command" end
+    if campaign.active and menuPage == lobby.unitPage then return "unit" end
     local menu = lobby.optionsFrom and modMenu()
     if menu and menuPage == menu.PAGE_MOD_OPTIONS then return "options" end
     -- (game 1.0's panels: our tabs' clicks go through MainMenu.activate, mnb_coop_main.lua)
@@ -322,23 +326,26 @@ function lobby.launch(op)
     if not campaign.active or type(player) ~= "table" then return end
     if not campaign.underWay() then
         campaign.settleMission() -- (a mission the game was closed on)
-        ops.prepare(player, op.sector, op.diff, op.hold)
+        if op.war then op.war.players = net.role == "host" and net.playerCount() or 1 end
+        ops.prepare(player, op.sector, op.diff, op.hold, op.war)
     end
     menu_goButton()
 end
 
--- The mission goes to the ready room. hold: a Hold (only while encircled).
-function lobby.openRoom(sector, diff, hold)
+-- The mission goes to the ready room. hold: a Hold (only while encircled); war: a German war's mission
+-- (ops.offer), sector and diff are its own.
+function lobby.openRoom(sector, diff, hold, war)
     local p = campaign.profile
     if not canStart() or not leading() or not campaign.active or type(p) ~= "table" then return false end
     local resume = campaign.underWay(p)
     if resume and type(p.coopOp) == "table" then sector, diff, hold = p.coopOp.sector, p.coopOp.diff, p.coopOp.hold end
     if not ops.sector(sector) then return false, "No such sector" end
-    if not resume and not ops.playable(p, sector) then return false, ops.whyNot(p, sector) end
+    if not resume and ops.warOf(p) and not war then return false, "Pick one of the three missions" end
+    if not resume and not war and not ops.playable(p, sector) then return false, ops.whyNot(p, sector) end
     if hold and not resume and not ops.encircled(p) then return false, "A Hold is for a war that is encircled" end
     local closed = not resume and campaign.closedFor(diff)
     if closed then return false, closed end
-    local op = ops.brief(p, sector, diff, resume, hold)
+    local op = ops.brief(p, sector, diff, resume, hold, war)
     net.resetReady() -- a READY is for the mission it was given to
     lobby.room = { title = "CAMPAIGN", back = lobby.getHubPage(), op = op, start = function() lobby.launch(op) end }
     lobby.pick, lobby.squadsAt = nil, nil
@@ -366,14 +373,18 @@ local function openFor(seat, msg)
     if not (saved and campaign.underWay(saved) and type(saved.coopOp) == "table") then saved = nil end
     local sector, diff, hold = tonumber(msg.sector), tonumber(msg.diff), msg.hold == true
     if saved then sector, diff, hold = saved.coopOp.sector, saved.coopOp.diff, saved.coopOp.hold end
+    -- (a German war: the mission he picked says where and how hard)
+    local war = not saved and campaign.warSide == "german" and ops.cleanOffer(msg.war) or nil
+    if war then sector, diff, hold = ops.sectorOf(war.map), war.level, false end
+    if not saved and not war and campaign.warSide == "german" and ops.germanWar() then return "No such mission" end
     if not ops.sector(sector) or not ops.DIFFS[diff or 0] then return "No such mission" end
     if not saved then
-        if not ops.playable(sheet, sector) then return ops.whyNot(sheet, sector) end
+        if not war and not ops.playable(sheet, sector) then return ops.whyNot(sheet, sector) end
         if hold and not ops.encircled(sheet) then return "A Hold is for a war that is encircled" end
         local closed = campaign.closedFor(diff)
         if closed then return closed end
     end
-    local op = ops.brief(saved or sheet, sector, diff, saved ~= nil, hold)
+    local op = ops.brief(saved or sheet, sector, diff, saved ~= nil, hold, war)
     net.resetReady()
     lobby.room = { title = "CAMPAIGN", back = lobby.getPage(), op = op, saved = saved, leader = seat, start = function()
         if not campaign.openGuest(seat, sheet) then return notice("That campaign couldn't be opened") end
@@ -436,7 +447,7 @@ function lobby.side()
 end
 
 local function sideClick(side)
-    if net.role == "client" or net.role == "connecting" or lobby.side() == side then return end
+    if net.role == "client" or net.role == "connecting" or lobby.room or lobby.side() == side then return end
     if campaign.chooseSide(side) then
         click()
         net.setSide(side)
@@ -668,23 +679,24 @@ function coopRerollButton()
     end
 end
 
-local function deploy(hold)
+local function deploy(hold, war)
     if not leading() then return notice(seatName(net.leader) .. " picks the missions") end
     if net.role == "client" then
         -- the game host on a teammate's server: that machine opens the ready room and plays the battle
         local p = campaign.profile
         if type(p) ~= "table" then return end
         if campaign.underWay(p) then return notice("You left a battle of your own: give it up, or host a lobby to carry it on") end
-        if not net.resume then
+        if not net.resume and not war then
             if not ops.playable(p, lobby.sector) then return notice(ops.whyNot(p, lobby.sector)) end
             local closed = campaign.closedFor(lobby.diffPick)
             if closed then return notice(closed) end
         end
         click()
         campaign.sendRoster() -- (the soldiers as they are now)
-        return net.sendToHost({ t = "deploy", sector = lobby.sector, diff = lobby.diffPick, sheet = campaign.sheet(p), hold = hold or nil })
+        return net.sendToHost({ t = "deploy", sector = lobby.sector, diff = lobby.diffPick, sheet = campaign.sheet(p), hold = hold or nil,
+            war = war })
     end
-    local ok, why = lobby.openRoom(lobby.sector, lobby.diffPick, hold)
+    local ok, why = lobby.openRoom(war and ops.sectorOf(war.map) or lobby.sector, war and war.level or lobby.diffPick, hold, war)
     if ok then click() elseif why then notice(why) end
 end
 
@@ -698,6 +710,32 @@ end
 function coopHoldButton()
     if not lobby.holdShown(campaign.profile) then return end
     deploy(true)
+end
+
+-- A German war (German Side; owner, 2026-12-24): three missions to choose from instead of the map, as in a war alone.
+for k = 1, 3 do
+    _G["coopWarTake" .. k .. "Button"] = function()
+        local offer = not lobby.battleUnderWay() and ops.offer(campaign.profile, k)
+        if offer then deploy(false, offer) end
+    end
+end
+
+-- three others, for a day and some ground (your own war, so only when it is the one being played)
+function coopWarWaitButton()
+    local p, g = campaign.profile, ops.germanWar()
+    if not g or not ops.warOf(p) or not leading() or lobby.battleUnderWay() then return end
+    if g.wait(p) then
+        click()
+        ops.warOf(p)
+        campaign.save()
+    end
+end
+
+-- the four restarts, behind one button there
+lobby.startOver = false
+function coopStartOverButton()
+    click()
+    lobby.startOver = not lobby.startOver
 end
 
 -- giving up a battle under way takes two clicks within 3 seconds
@@ -740,7 +778,7 @@ local function restartClick(r)
     local ok, why = campaign.restart(r.kind)
     notice(ok and r.done or (r.label .. ": " .. tostring(why)))
     if ok then
-        menuPage = lobby.getHubPage()
+        menuPage, lobby.startOver = lobby.getHubPage(), false
         openMap()
     end
     mouseOverText = ""
@@ -754,15 +792,23 @@ end
 local function tabs()
     local out = {
         { "lobby", "LOBBY", "Who is here, and the two modes" },
-        { "campaign", "CAMPAIGN", "The map of the front: pick the next mission" },
+        { "campaign", "CAMPAIGN", campaign.wantedSide() == "german" and "The front, and the three missions to choose from"
+            or "The map of the front: pick the next mission" },
+        { "unit", "UNIT", "The German unit your soldiers belong to" },
         { "classic", "CLASSIC", canStart() and "Co-op Classic: pick a mode" or "The host starts Classic", not canStart() },
         { "squad", "SQUAD", "Your six soldiers: gear, perks, names" },
         { "command", "COMMAND", "Your own tree: points from your soldiers' XP" },
         { "career", "CAREER", "Your co-op career: ranks, ribbons and records,\ncampaign and Classic together" },
         { "options", "OPTIONS", "Co-op settings" },
     }
-    if not campaign.command.ENABLED then table.remove(out, 5) end -- (switched off for now: coop_command.lua)
-    return out
+    local shown = {}
+    for _, t in ipairs(out) do
+        -- (the command tree is switched off for now: coop_command.lua; units are a German war's)
+        if not (t[1] == "command" and not campaign.command.ENABLED) and not (t[1] == "unit" and campaign.wantedSide() ~= "german") then
+            shown[#shown + 1] = t
+        end
+    end
+    return shown
 end
 
 -- the game's menu kit (trenchUI.lua) and its top bar (menuChrome.lua); false without them
@@ -809,6 +855,7 @@ function coopTab_campaignButton() if screen() ~= "campaign" then coopCampaignBut
 function coopTab_classicButton() if menuPage ~= 13 then coopClassicButton() end end
 function coopTab_careerButton() coopCareerButton() end
 function coopTab_squadButton() coopSquadButton() end
+function coopTab_unitButton() if screen() ~= "unit" then coopUnitButton() end end
 function coopTab_commandButton() if screen() ~= "command" then coopCommandButton() end end
 function coopTab_optionsButton() coopOptionsButton() end
 
@@ -1021,7 +1068,7 @@ local function registerRoom()
         end
     end
     for k, id in ipairs(op and op.bc or {}) do
-        addButton(BRIEF.x + 16, BRIEF.y + 318 + (k - 1) * 44, BRIEF.w - 32, 40, "coopNothing", tostring(rawget(_G, "conditionText_" .. id) or ""))
+        addButton(BRIEF.x + 16, BRIEF.y + 318 + (lobby.briefDown or 0) + (k - 1) * 44, BRIEF.w - 32, 40, "coopNothing", tostring(rawget(_G, "conditionText_" .. id) or ""))
     end
     local _, mine = settingsShown()
     for k = 1, mine and 3 or 0 do
@@ -1041,8 +1088,55 @@ local function registerRoom()
     end
 end
 
+-- A German war's page (German Side draws the cards and the front: script_coopWar.lua): three missions, and along the
+-- bottom the restarts, today's conditions and ASK FOR OTHERS.
+local WAR = { y = 682, h = 30, over = { x = 136, w = 124 }, bc = { x = 392, step = 36 }, reroll = { x = 508, w = 130 }, ask = { x = 1040, w = 200 },
+    box = { x = 340, y = 236, w = 600, h = 220 }, menu = { x = 136, y = 552, w = 250, h = 118 } }
+local function restartAt(i) return WAR.menu.x + 12 + (i - 1) % 2 * 115, WAR.menu.y + 38 + math.floor((i - 1) / 2) * 37, 109, 32 end
+local WAR_TIP = "The war starts over: day 1, the front in Normandy.\nYour career, ribbons and soldiers stay."
+
+local function registerWar(p, war)
+    local g, B = ops.germanWar(), WAR.box
+    addButton(40, 684, 80, 30, "coopHubBack", "Back to the lobby")
+    addButton(WAR.over.x, WAR.y, WAR.over.w, WAR.h, "coopStartOver", "A new war, career or squad")
+    if lobby.startOver then -- (over the cards: nothing under it can be pressed)
+        for i, r in ipairs(lobby.RESTARTS) do
+            local x, y, w, h = restartAt(i)
+            addButton(x, y, w, h, "coopRestart_" .. r.kind, lobby.restartArmed(r.kind) and ("Click again: " .. r.label:upper() .. " now")
+                or ((r.kind == "war" and WAR_TIP or r.tip) .. "\nThe old save is kept as a backup."))
+        end
+        return
+    end
+    if lobby.battleUnderWay() then
+        addButton(B.x + 40, B.y + 150, 250, 42, "coopDeploy", "To the ready room, with everyone in the lobby")
+        addButton(B.x + 310, B.y + 150, 250, 42, "coopAbandon",
+            "It counts as lost: the front moves toward Berlin.\nWho fell stays dead, the others come home.")
+        return
+    end
+    if war.over then
+        addButton(B.x + 175, B.y + 150, 250, 42, "coopRestart_war", WAR_TIP)
+        return
+    end
+    for k, id in ipairs(ops.shown(war.bc)) do
+        addButton(WAR.bc.x + (k - 1) * WAR.bc.step, WAR.y, 32, 32, "coopNothing",
+            tostring(rawget(_G, "conditionTitle_" .. id) or "") .. "\n" .. tostring(rawget(_G, "conditionText_" .. id) or ""))
+    end
+    local skill, _, why = ops.rerollState(p, lobby.diffPick)
+    if skill then
+        addButton(WAR.reroll.x, WAR.y, WAR.reroll.w, WAR.h, "coopReroll", "Tactical Advantage: new conditions for today" .. (why and ("\n" .. why) or ""))
+    end
+    if not leading() then return end
+    for k = 1, 3 do
+        local x, y, w, h = g.cardButton(k)
+        addButton(x, y, w, h, "coopWarTake" .. k, "")
+    end
+    addButton(WAR.ask.x, WAR.y, WAR.ask.w, WAR.h, "coopWarWait", "Three other missions.\nA day passes and they gain some ground.")
+end
+
 local function registerMap()
     local p = campaign.profile
+    local war = ops.warOf(p)
+    if war then return registerWar(p, war) end
     for i, name in ipairs(ops.AREAS) do
         addButton(AREA.x, AREA.y + (i - 1) * AREA.step, AREA.w, AREA.h, "coopArea" .. i, "Look at " .. name:lower():gsub("^%l", string.upper))
     end
@@ -1121,20 +1215,15 @@ local function registerLobby()
             or "The host's address: steam:<numbers>#CODE, an IP (192.168.0.10:47913) or a playit.gg one.\nCtrl+V pastes, Enter joins.")
     end
     for _, b in ipairs(connButtons()) do addButton(CONN.x + b[4], CONN.y + b[5], b[6], b[7], b[1], b[3]) end
-    -- the side switch lies on the Classic tile, whose own zone ends before it (the game clicks
-    -- every button under the mouse)
     if lobby.side() then
         for side, b in pairs(SIDE) do
             addButton(b[1], b[2], b[3], b[4], "coopSide_" .. side, not canStart() and "The host picks the side"
-                or side == "german" and "Co-op Classic as the Germans, with your co-op German career"
-                or "Co-op Classic as the U.S. Army, with your co-op US career")
+                or side == "german" and "Campaign and Classic as the Germans, with your German co-op career"
+                or "Campaign and Classic as the U.S. Army, with your American co-op career")
         end
-        addButton(MODE.classic, MODE.y, SIDE.us[1] - MODE.classic - 8, MODE.h, "coopClassic", canStart()
-            and "Pick a Classic mode" or "The host starts the battle. You'll be pulled in when it begins.")
-    else
-        addButton(MODE.classic, MODE.y, MODE.w, MODE.h, "coopClassic", canStart()
-            and "Pick a Classic mode" or "The host starts the battle. You'll be pulled in when it begins.")
     end
+    addButton(MODE.classic, MODE.y, MODE.w, MODE.h, "coopClassic", canStart()
+        and "Pick a Classic mode" or "The host starts the battle. You'll be pulled in when it begins.")
     addButton(MODE.camp, MODE.y, MODE.w, MODE.h, "coopCampaign", leading()
         and "The map of the front. Your own campaign is not touched."
         or "Look at your own map. " .. seatName(net.leader) .. " picks the missions; what you win with them counts on it.")
@@ -1145,6 +1234,14 @@ end
 local function registerCommand()
     addButton(40, 684, 80, 30, "coopCommandBack", "Back")
     campaign.command.register(addButton, campaign.commandProfile(), campaign.commandLocked())
+end
+
+local function registerUnit()
+    addButton(40, 684, 80, 30, "coopUnitBack", "Back")
+    local g = campaign.germans()
+    if not g then return end
+    g.register(addButton, "coopUnitPick_")
+    addButton(968, 668, 274, 46, "coopUnitJoin", "")
 end
 
 -- Game 1.0's main menu (mainMenu.lua): MULTIPLAYER stands under MOD SETTINGS and KEYBINDS
@@ -1192,6 +1289,7 @@ function lobby.registerButtons()
     if at == "lobby" then registerLobby()
     elseif at == "campaign" then registerMap()
     elseif at == "room" then registerRoom()
+    elseif at == "unit" then registerUnit()
     elseif at == "command" then registerCommand() end
 end
 
@@ -1328,6 +1426,40 @@ local function openOnCoop(open)
 end
 function coopCareerButton() openOnCoop(menu_careerButton) end
 function coopSquadButton() openOnCoop(menu_squadButton) end
+
+-- ---------------------------------------------------------------- the unit (German Side)
+lobby.unitPick = nil -- the tile clicked, not yet joined
+function coopUnitButton()
+    openOnCoop(function()
+        lobby.unitPick = campaign.unit() or "wehr"
+        menuPage = lobby.getUnitPage()
+    end)
+end
+function coopUnitBackButton()
+    click()
+    mouseOverText = ""
+    menuPage = lobby.backPage()
+end
+function coopUnitJoinButton()
+    if not lobby.unitPick or lobby.unitPick == campaign.unit() then return end
+    click()
+    local why = campaign.chooseUnit(lobby.unitPick)
+    if why then return notice(why) end
+    local g = campaign.germans()
+    notice("Your soldiers are " .. g.name(lobby.unitPick) .. " now. The others wait for you")
+end
+for _, id in ipairs({ "wehr", "volks", "vg", "jager", "feld", "fj", "luft", "brand", "ss" }) do -- (script_war.lua W.UNITS)
+    _G["coopUnitPick_" .. id .. "Button"] = function()
+        click()
+        lobby.unitPick = id
+    end
+end
+-- the side changed under an open screen
+function campaign.onSide()
+    lobby.savedFor, lobby.unitPick, lobby.startOver = nil, campaign.unit(), false
+    if menuPage == lobby.unitPage and campaign.warSide ~= "german" then menuPage = lobby.getHubPage() end
+    if menuPage == lobby.hubPage then openMap() end
+end
 
 -- ---------------------------------------------------------------- the command tree (1.9.0)
 -- coop_command.lua: this player's own tree, on his co-op save. Back returns where it was opened from.
@@ -1558,7 +1690,10 @@ local function drawAvatar(s, x, y, size)
     if s.avatar then
         love.graphics.draw(s.avatar, x, y, 0, size / s.avatar:getWidth(), size / s.avatar:getHeight())
     else
-        profile.drawFace(s.face, x + size * 0.04, y + size * 0.12, size * 0.92)
+        local g = campaign.wantedSide() == "german" and campaign.germans() -- (as the Germans: a German officer)
+        if not (g and g.drawCommander and g.drawCommander(s.face, x + size * 0.04, y + size * 0.12, size * 0.92)) then
+            profile.drawFace(s.face, x + size * 0.04, y + size * 0.12, size * 0.92)
+        end
     end
 end
 
@@ -1613,7 +1748,7 @@ end
 
 -- ---------------------------------------------------------------- drawing: header and footer
 local TITLE = { lobby = "LOBBY", campaign = "THE FRONT", room = "READY ROOM", career = "CAREER", squad = "YOUR SQUAD", classic = "CLASSIC",
-    command = "COMMAND" }
+    command = "COMMAND", unit = "YOUR UNIT" }
 
 -- The bar, with the tab `id` lit as 1.0 lights a panel's name. `over`: on a panel of the game, which has
 -- drawn the bar, the logo and its own name already.
@@ -1826,15 +1961,22 @@ end
 local function campaignLines()
     local p = campaign.active and campaign.profile or nil
     if not p then
-        if lobby.savedFor ~= campaign.store.stamp() then
-            lobby.savedFor, lobby.saved = campaign.store.stamp(), campaign.store.table("campaign")
-        end
+        local now = campaign.store.stamp() .. campaign.warPart() -- (the switch may be turned while it shows)
+        if lobby.savedFor ~= now then lobby.savedFor, lobby.saved = now, campaign.store.table(campaign.warPart()) end
         p = lobby.saved
     else
         lobby.savedFor = nil
     end
-    if type(p) ~= "table" then return { "A new war, from Omaha Beach", "Six rookies are waiting" } end
+    local g = campaign.wantedSide() == "german" and campaign.germans()
+    if type(p) ~= "table" then
+        return g and { "Cut off in Normandy: fight your way home", "Six rookies are waiting" } or { "A new war, from Omaha Beach", "Six rookies are waiting" }
+    end
     local n, total = ops.securedCount(p)
+    if g and not campaign.underWay(p) then
+        local day, with = g.tile(p)
+        return { day or "Hold them as long as you can", with or "With the " .. g.name(p.gsUnit) }
+    end
+    if g then return { "A battle is under way", (g.tile(p)) or "" } end
     if campaign.underWay(p) then
         local s = type(p.coopOp) == "table" and ops.sector(p.coopOp.sector)
         return { "A battle is under way" .. (s and ": " .. s.name or ""), n .. " of " .. total .. " sectors secured" }
@@ -1907,12 +2049,12 @@ local function drawLobby()
     local picked = lobby.side()
     local rows, pick = lobby.classicSettings()
     drawMode(MODE.classic, modePhoto("classic"),"CLASSIC", { rows and rows[1][pick.type][1] or "Defend the middle",
-        canStart() and "Waves until you break" or "The host starts it" }, canStart(), picked and SIDE.us[1] - MODE.classic - 8 or nil)
+        canStart() and "Waves until you break" or "The host starts it" }, canStart())
     if picked then
-        ui.line("Play as", SIDE.us[1], MODE.y + 34, SIDE.us[3], "left", "small", ui.SOFT)
+        ui.line("Play as", SIDE.us[1] - 80, SIDE.us[2] + 9, 70, "right", "small", ui.SOFT)
         for side, b in pairs(SIDE) do
             germanSide.drawSideButton(side, b[1], b[2], b[3], b[4], side == picked,
-                canStart() and ui.hovered(b[1], b[2], b[3], b[4]), 255, nil, ui.font("mid"), 10)
+                canStart() and ui.hovered(b[1], b[2], b[3], b[4]), 255, side == "german" and "Germans" or nil, ui.font("mid"), 10)
         end
     end
     drawFooter("Back", 80, "Co-op " .. net.VERSION)
@@ -2098,6 +2240,7 @@ local function drawInfo(p)
         if ops.encircled(p) then ui.line("ENCIRCLED", x + 142, y + 136, w - 156, "left", "mid", ui.HOT) end
     end
     for k, e in ipairs(ops.intel(i)) do
+        if campaign.warSide == "german" and e[1] == "Enemy" then e[2] = "U.S. infantry" end
         local yy = y + 168 + (k - 1) * 19
         ui.line(e[1], x + 16, yy, 100, "left", "small", ui.FAINT)
         ui.line(e[2], x + 112, yy, w - 128, "left", { "small", "tiny" }, ui.SOFT)
@@ -2149,9 +2292,65 @@ local function drawInfo(p)
     end
 end
 
+local function drawWar(p, war)
+    local g, B = ops.germanWar(), WAR.box
+    g.drawFront(p)
+    local under = lobby.battleUnderWay()
+    if under or war.over then
+        ui.panel(B.x, B.y, B.w, B.h)
+        ui.line(under and "A BATTLE IS UNDER WAY" or "THE WAR IS LOST", B.x, B.y + 26, B.w, "center", { "title", "big" })
+        local b = under and under.war and g.brief(under.war, under.war.players)
+        ui.line(b and b.name .. ", " .. b.place or under and "" or "The Americans are in Berlin. You held them for " .. (war.day - 1)
+            .. (war.day == 2 and " day." or " days."), B.x + 20, B.y + 86, B.w - 40, "center", { "mid", "small" }, ui.SOFT)
+        if under then
+            local armed = lobby.restartArmed("abandon")
+            ui.button(B.x + 40, B.y + 150, 250, 42, "CARRY ON", { primary = true, off = not leading(), size = { "big", "mid" } })
+            ui.button(B.x + 310, B.y + 150, 250, 42, armed and "SURE?" or "GIVE IT UP", { on = armed, size = { "big", "mid" } })
+        else
+            local armed = lobby.restartArmed("war")
+            ui.button(B.x + 175, B.y + 150, 250, 42, armed and "SURE?" or "START A NEW WAR", { primary = true, size = { "big", "mid" } })
+        end
+    else
+        g.drawWar(p, { players = net.role == "offline" and 1 or net.playerCount(), xp = ops.xpShort,
+            off = not leading() and seatName(net.leader):upper() .. " PICKS THE MISSIONS" or nil })
+    end
+    drawFooter("Back", 80)
+    ui.button(WAR.over.x, WAR.y, WAR.over.w, WAR.h, "START OVER", { on = lobby.startOver, size = { "small", "tiny" }, color = ui.SOFT })
+    if not under and not war.over then
+        ui.line("CONDITIONS", WAR.bc.x - 116, WAR.y + 7, 110, "left", "small", ui.FAINT)
+        for k, id in ipairs(ops.shown(war.bc)) do
+            local x = WAR.bc.x + (k - 1) * WAR.bc.step
+            ui.color(ui.RAISED)
+            love.graphics.rectangle("fill", x, WAR.y - 1, 32, 32)
+            ui.icon(rawget(_G, "cond" .. id), x + 1, WAR.y, 30, 30, ui.HOT)
+        end
+        local skill, left, why = ops.rerollState(p, lobby.diffPick)
+        if skill then
+            ui.button(WAR.reroll.x, WAR.y, WAR.reroll.w, WAR.h, "REROLL" .. (why and "" or " (" .. left .. " left)"), { off = why ~= nil, size = { "small", "tiny" } })
+        end
+        if leading() then
+            ui.button(WAR.ask.x, WAR.y, WAR.ask.w, WAR.h, "ASK FOR OTHERS", { size = { "mid", "small" } })
+        else
+            ui.line("Your own war: its front moves with every mission you fight in", 700, WAR.y + 8, 540, "right", "small", ui.SOFT)
+        end
+    end
+    if lobby.startOver then
+        local M = WAR.menu
+        ui.panel(M.x, M.y, M.w, M.h)
+        ui.line("START OVER", M.x + 12, M.y + 10, M.w - 24, "left", "small", ui.FAINT)
+        for i, r in ipairs(lobby.RESTARTS) do
+            local x, y, w, h = restartAt(i)
+            local armed = lobby.restartArmed(r.kind)
+            ui.button(x, y, w, h, armed and "Sure?" or r.label, { size = { "small", "tiny" }, on = armed, color = ui.SOFT })
+        end
+    end
+end
+
 local function drawCampaign()
     local p = campaign.profile
     if type(p) ~= "table" then return end
+    local war = ops.warOf(p)
+    if war then return drawWar(p, war) end
     drawAreas(p)
     drawMap(p)
     drawInfo(p)
@@ -2169,7 +2368,8 @@ local function drawSoldier(card, x, y, going, mine, picked)
     love.graphics.rectangle("fill", x, y, w, h)
     local f = card.face
     love.graphics.setColor(1, 1, 1, going and 1 or 0.45)
-    profile.drawFace({ eyes = f[1], nose = f[2], mouth = f[3], hair = f[4] }, x + (w - 66) / 2, y + 18, 66)
+    local g = card.unit and campaign.germans() -- (a German war: his unit's uniform)
+    if not (g and g.drawFace(card, x + (w - 66) / 2, y + 18, 66)) then profile.drawFace({ eyes = f[1], nose = f[2], mouth = f[3], hair = f[4] }, x + (w - 66) / 2, y + 18, 66) end
     ui.icon(card.spec ~= "" and rawget(_G, "spec_" .. card.spec) or nil, x + w - 27, y + 4, 24, 24, nil, going and 1 or 0.45)
     ui.line("LVL " .. card.level, x + 6, y + 4, 60, "left", "tiny", going and (card.level >= 5 and ui.GOLD or ui.SOFT) or ui.FAINT)
     ui.line(card.name, x + 4, y + 80, w - 8, "center", { "small", "tiny" }, going and ui.TEXT or ui.FAINT)
@@ -2215,6 +2415,21 @@ local function drawSettings()
     ui.para(s[pick[s.id]][2], BRIEF.x + 16, below + 8, BRIEF.w - 32, "left", "small")
 end
 
+-- the card's conditions, under `th` px of words (a German mission's are longer: they go down for them)
+local function drawConditions(op, th)
+    local x, y, w = BRIEF.x, BRIEF.y, BRIEF.w
+    local down = math.max(0, 230 + th + 8 - 292)
+    lobby.briefDown = down
+    if #op.bc > 0 then ui.heading("CONDITIONS", x + 16, y + 292 + down, w - 32) end
+    for k, id in ipairs(op.bc) do
+        local yy = y + 318 + down + (k - 1) * 44
+        ui.color(ui.RAISED)
+        love.graphics.rectangle("fill", x + 16, yy, 38, 38)
+        ui.icon(rawget(_G, "cond" .. id), x + 18, yy + 2, 34, 34, ui.HOT)
+        ui.line(tostring(rawget(_G, "conditionTitle_" .. id) or ""), x + 64, yy + 10, w - 80, "left", { "small", "tiny" }, ui.TEXT)
+    end
+end
+
 local function drawBrief(op, title)
     local x, y, w = BRIEF.x, BRIEF.y, BRIEF.w
     ui.panel(x, y, w, BRIEF.h)
@@ -2228,17 +2443,33 @@ local function drawBrief(op, title)
     end
     local s, D = ops.sector(op.sector), ops.diff(op.diff)
     ui.picture(ops.picture(op.sector), x + 16, y + 16, 96, 120, ui.HOT, 1, s.crop)
+    local war = op.war and ops.germanWar() and ops.germanWar().brief(op.war, net.role == "offline" and 1 or net.playerCount())
+    if war then
+        ui.line(war.name, x + 124, y + 14, w - 136, "left", { "big", "mid", "small" })
+        ui.line(war.place, x + 124, y + 46, w - 136, "left", { "small", "tiny" }, ui.SOFT)
+        ui.line(war.date, x + 124, y + 64, w - 136, "left", { "small", "tiny" }, ui.SOFT)
+        ui.line(war.rows[1][2], x + 124, y + 86, w - 136, "left", "big", op.diff >= 3 and ui.HOT or ui.GOLD)
+        ui.line(ops.xpText(op.diff), x + 124, y + 116, w - 136, "left", { "small", "tiny" }, ui.SOFT)
+        for k = 2, #war.rows do
+            local yy = y + 148 + (k - 2) * 22
+            ui.line(war.rows[k][1], x + 16, yy, 100, "left", "small", ui.FAINT)
+            ui.line(war.rows[k][2], x + 110, yy, w - 126, "right", { "small", "tiny" }, ui.TEXT)
+        end
+        return drawConditions(op, ui.para(op.resume and "Carrying on the battle where it was left." or war.words, x + 16, y + 222, w - 32, "left", "small"))
+    end
     ui.line(s.name, x + 124, y + 14, w - 136, "left", { "big", "mid", "small" })
     ui.line(s.when, x + 124, y + 46, w - 136, "left", "small", ui.SOFT)
     ui.line(D.name, x + 124, y + 78, w - 136, "left", "big", op.diff >= 3 and ui.HOT or ui.GOLD)
     ui.line(ops.xpText(op.diff), x + 124, y + 110, w - 136, "left", { "small", "tiny" }, ui.SOFT)
     for k, e in ipairs(ops.intel(op.sector)) do
+        if campaign.warSide == "german" and e[1] == "Enemy" then e[2] = "U.S. infantry" end
         local yy = y + 148 + (k - 1) * 19
         ui.line(e[1], x + 16, yy, 90, "left", "small", ui.FAINT)
         ui.line(e[2], x + 104, yy, w - 118, "left", { "small", "tiny" }, ui.SOFT)
     end
     local th = ui.para(op.resume and "Carrying on the battle where it was left." or op.hold and
-        "HOLD: dig in and beat three heavy waves. Everyone brings all six. A win breaks out of the pocket." or D.text, x + 16, y + 226, w - 32, "left", "small")
+        "HOLD: dig in and beat three heavy waves. Everyone brings all six. A win breaks out of the pocket."
+        or D.text, x + 16, y + 226, w - 32, "left", "small")
     if op.hold then
         ui.line("ENCIRCLED: the relief breaks through to you", x + 16, y + 230 + th, w - 32, "left", { "small", "tiny" }, ui.HOT)
     elseif op.encircled then
@@ -2246,14 +2477,7 @@ local function drawBrief(op, title)
     elseif (op.ahead or 0) > 0 then
         ui.line(op.ahead .. (op.ahead == 1 and " day" or " days") .. " ahead of schedule", x + 16, y + 230 + th, w - 32, "left", { "small", "tiny" }, ui.GOLD)
     end
-    if #op.bc > 0 then ui.heading("CONDITIONS", x + 16, y + 292, w - 32) end
-    for k, id in ipairs(op.bc) do
-        local yy = y + 318 + (k - 1) * 44
-        ui.color(ui.RAISED)
-        love.graphics.rectangle("fill", x + 16, yy, 38, 38)
-        ui.icon(rawget(_G, "cond" .. id), x + 18, yy + 2, 34, 34, ui.HOT)
-        ui.line(tostring(rawget(_G, "conditionTitle_" .. id) or ""), x + 64, yy + 10, w - 80, "left", { "small", "tiny" }, ui.TEXT)
-    end
+    drawConditions(op, th + ((op.hold or op.encircled or (op.ahead or 0) > 0) and 22 or 0))
 end
 
 local function drawRow(i, s, y, op)
@@ -2317,7 +2541,15 @@ local function drawRoom()
 end
 
 -- ---------------------------------------------------------------- drawing: all of it
-local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom, command = drawCommand }
+local function drawUnit()
+    local g, mine = campaign.germans(), campaign.unit()
+    if g then g.draw(lobby.unitPick or mine or "wehr", mine, campaign.profile and campaign.profile.coopUnits) end
+    drawFooter("Back", 80)
+    local same = lobby.unitPick == nil or lobby.unitPick == mine
+    ui.button(968, 668, 274, 46, same and "THIS IS YOUR UNIT" or "JOIN THIS UNIT", { primary = not same, off = same, size = { "mid", "small" } })
+end
+
+local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom, command = drawCommand, unit = drawUnit }
 
 function lobby.draw()
     if menuPage == 1 and newMainMenu() then
@@ -2353,12 +2585,16 @@ function lobby.draw()
         end
         ui.backdrop()
         drawHeader(at)
+        -- (a German war: "the Germans" of our mission texts are Americans there)
+        local op = at == "room" and (lobby.room and lobby.room.op or net.op)
+        ui.words = campaign.warSide == "german" and (at == "campaign" or op) and ops.words or nil
         SCREENS[at]()
         if type(mouseOverText) == "string" and mouseOverText ~= "" then
             ui.tooltip(mouseOverText)
             mouseOverText = "" -- (the game would draw it again, over ours)
         end
     end)
+    ui.words = nil
     while love.graphics.getStackDepth() > depth do love.graphics.pop() end -- (an error half way leaves some open)
     love.graphics.pop()
     if not ok then print("[mnb_coop] co-op screen: " .. tostring(err)) end

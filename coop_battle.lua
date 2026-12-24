@@ -57,7 +57,8 @@ local LOCAL = {
     brutalityWarn = true,
 }
 -- host-only simulation state, never sent (delayed actions run gameplay functions)
-local HOSTONLY = { delayedAction = true, troopBin = true }
+-- (coopUnits: the soldiers of the host's other German units, at home)
+local HOSTONLY = { delayedAction = true, troopBin = true, coopUnits = true }
 -- effect lists: new entries are sent once and each client runs them itself
 local SPAWN = {
     particles = true,
@@ -1697,6 +1698,9 @@ local function startView(msg)
         log("resynced: the whole battle again from the host")
     elseif type(msg.cam) == "table" then
         local x, y = tonumber(msg.cam[1]) or 0, tonumber(msg.cam[2]) or 0
+        -- (a special mission: everyone at his own men, German Side's script_coopWar.lua)
+        local look = type(player.gsSpecial) == "table" and player.gsSpecial.look
+        x = type(look) == "table" and tonumber(look[net.mySeat]) or x
         player.screenx, player.masterScreenx, player.screeny, player.masterScreeny = x, x, y, y
     end
     battle.viewing = true
@@ -1718,6 +1722,7 @@ function battle.stopView(why)
     player = C.real
     player.gameState = 1
     pcall(love.graphics.setBackgroundColor, 0, 0, 0) -- (the game's own, main.lua:4248)
+    local fought = C.fought -- seconds of campaign battle seen (campaign.coolDown)
     C = nil
     battle.viewing = false
     battle.menuOpen = false
@@ -1727,6 +1732,10 @@ function battle.stopView(why)
     specID, specDisplay, skillDisplay, abilityDisplay = -99, 0, 0, 0 -- nor a promotion panel
     mousePrompt, mousePrompter, mousePromptLock = 0, 0, 0             -- nor an armed skill
     mnb2MenuDisplay = 0                                               -- nor an open Classic menu
+    if fought and battle.onFought then
+        local ok, err = pcall(battle.onFought, fought)
+        if not ok then log("cooldowns: %s", tostring(err)) end
+    end
     if battle.onStopView then pcall(battle.onStopView, why) end
     log("stopped watching (%s)", tostring(why))
 end
@@ -2167,6 +2176,8 @@ function battle.clientUpdate(dt)
         -- titles) is drawn by missionTime + gameClock (landingSequence.lua), and only the host's battle
         -- update counts gameClock: a teammate saw it move once a second
         if C.clockAt ~= player.missionTime then
+            local passed = (tonumber(player.missionTime) or 0) - (tonumber(C.clockAt) or tonumber(player.missionTime) or 0)
+            if player.gameType == 0 and passed > 0 and passed < 60 then C.fought = (C.fought or 0) + passed end
             C.clockAt, gameClock = player.missionTime, 0
         else
             gameClock = math.min(1, (tonumber(gameClock) or 0) + dt)

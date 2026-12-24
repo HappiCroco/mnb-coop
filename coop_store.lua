@@ -11,6 +11,7 @@
 --   backup    its backUp.lua
 --   classic   the co-op Classic save (saveMNB2.lua), the US and the German career in it
 --   guest     a teammate's campaign battle kept on this PC (coop_campaign.lua, THE GAME HOST)
+--   german, germanBackup   the co-op campaign as the Germans (coop_campaign.lua, THE SIDE OF THE WAR)
 -- Your own saves are never read or written here.
 --
 --   store.get(part) -> text or nil      store.set(part, text or nil) -> ok, error
@@ -26,8 +27,8 @@ store.OLD = { campaign = "coop/campaign/saveMNB3.lua", backup = "coop/campaign/b
 store.MOVED = "coop/moved-into-save-slots.txt"
 -- if a later game version starts using FILE itself, its file is left alone and ours go here
 store.FALLBACK = { campaign = "coop/own-campaign.lua", backup = "coop/own-backup.lua", classic = "coop/own-classic.lua",
-    guest = "coop/own-guest.lua" }
-local PARTS = { "campaign", "backup", "classic", "guest" }
+    guest = "coop/own-guest.lua", german = "coop/own-german.lua", germanBackup = "coop/own-german-backup.lua" }
+local PARTS = { "campaign", "backup", "classic", "guest", "german", "germanBackup" }
 
 -- the file functions as they are now: coop_campaign and coop_battle wrap them later
 local fs = love.filesystem
@@ -177,7 +178,7 @@ end
 function store.keepCopy(part, suffix)
     local text = store.get(part)
     if not text then return false end
-    local path = store.OLD[part]
+    local path = store.OLD[part] or store.FALLBACK[part]
     pcall(real.createDirectory, path:match("^(.*)/"))
     return pcall(real.write, path .. suffix, text)
 end
