@@ -844,6 +844,20 @@ do
   local _, _, hk = ops.finish(r, true)
   check(hk == "hold" and not ops.encircled(r) and ops.progress(r).w[4] == w0 and ops.ahead(r) == 6, "a Hold won: out of the pocket, the map and days as they were")
   check(ops.brief(r, 4, 2, nil, true).hold and ops.cleanBrief(ops.brief(r, 4, 2, nil, true)).hold, "the ready room hears it is a Hold")
+  -- Hardcore D-Day: the landing's only, off unless asked for
+  local h = { gainz = 1 }
+  player = h
+  ops.prepare(h, 1, 2, nil, nil, true)
+  check(h.hardcoreDDay == 1 and h.coopOp.hardcore == true and h.gainz == 1, "a hardcore landing")
+  h.ui_mapReset = 0
+  local again = ops.brief(h, 1, 2)
+  check(again.hardcore and ops.cleanBrief(again).hardcore, "lost and tried again: still hardcore, teammates told")
+  check(ops.prepare(h, 1, 2, nil, nil, again.hardcore) == "again" and h.hardcoreDDay == 1, "the same field")
+  check(ops.prepare(h, 1, 2) == "new" and h.hardcoreDDay == 0 and not ops.brief(h, 1, 2).hardcore, "turned off: a new landing, not hardcore")
+  ops.prepare(h, 1, 2, nil, nil, true)
+  ops.prepare(h, 4, 2, nil, nil, true)
+  check(h.hardcoreDDay == 0 and not h.coopOp.hardcore and not ops.brief(h, 4, 2).hardcore, "no other sector can be")
+  check(not ops.cleanBrief({ sector = 4, diff = 2, hardcore = true }).hardcore, "nor said to be")
 end
 
 -- ---- progress of an older save: the sectors its war had passed are secured

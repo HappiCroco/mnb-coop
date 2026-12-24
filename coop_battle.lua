@@ -55,6 +55,8 @@ local LOCAL = {
     fullScreen = true,
     borderLess = true,
     brutalityWarn = true,
+    scrollSpeed = true,
+    fadeTimer = true,
 }
 -- host-only simulation state, never sent (delayed actions run gameplay functions)
 -- (coopUnits: the soldiers of the host's other German units, at home)

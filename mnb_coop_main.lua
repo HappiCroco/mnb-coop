@@ -402,15 +402,19 @@ end
 
 -- On the way to Omaha the game asks for the difficulty (training or war) and the map cycle (shuffle or
 -- in order), and the boats wait for the answers. In co-op both are settled: the difficulty in the
--- ready room, the map by the sector (shuffled, it would be somewhere else). War and in order, at
--- once. "Troops ready?", with the game's brief, stays the host's.
-local LANDING_ANSWERS = { [-3] = "diffSelect2Button", [-5] = "diffSelect4Button" }
+-- ready room, the map by the sector (shuffled, it would be somewhere else). War and in order. So from
+-- the title card straight to "Troops ready?", with the game's brief, the host's: answered in their turn
+-- they still took 16 seconds of waiting (steps -1 to -6; owner, 2026-12-24: "speed up the intro").
 local function answerLanding()
     if player.gainz ~= 1 or player.landed ~= 0 or player.gameType == 1 then return end
-    local answer = LANDING_ANSWERS[player.beachFade]
-    if not answer or type(_G[answer]) ~= "function" then return end
-    local ok, err = pcall(_G[answer])
-    if not ok then print("[mnb_coop] landing: " .. tostring(err)) end
+    local step = tonumber(player.beachFade)
+    if not step or step > -1 or step < -6 then return end
+    local due = player.delayedAction
+    for i = type(due) == "table" and #due or 0, 1, -1 do -- (the steps the game has on its clock)
+        if type(due[i]) == "table" and due[i].action == "introProgress" then table.remove(due, i) end
+    end
+    player.learning, player.learningDays, player.shuffleMaps = 0, 0, 0
+    player.beachFade = -7
 end
 
 local okFeedback, feedback = pcall(require, "includes/tacticalFeedback")

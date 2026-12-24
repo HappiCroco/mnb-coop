@@ -334,7 +334,7 @@ function lobby.launch(op)
     if not campaign.underWay() then
         campaign.settleMission() -- (a mission the game was closed on)
         if op.war then op.war.players = net.role == "host" and net.playerCount() or 1 end
-        ops.prepare(player, op.sector, op.diff, op.hold, op.war)
+        ops.prepare(player, op.sector, op.diff, op.hold, op.war, op.hardcore)
     end
     menu_goButton()
 end
@@ -404,16 +404,33 @@ local function openFor(seat, msg)
     mouseOverText = ""
 end
 
+-- Hardcore D-Day (ops.canHardcore): the game host's switch in the ready room, off for every new mission
+local function canHardcore(op) return op and not op.resume and ops.canHardcore(op.sector, op.hold, op.war) end
+local function flipHardcore()
+    local op = lobby.room and lobby.room.op
+    if not canHardcore(op) then return end
+    op.hardcore = not op.hardcore or nil
+    net.resetReady() -- a READY is for the battle it was given to
+end
+function coopHardcoreButton()
+    if not starting() or not canHardcore(roomOp()) then return end
+    click()
+    if net.role == "client" then return net.sendToHost({ t = "hardcore" }) end
+    flipHardcore()
+end
+
 -- Messages of the game host. True if it was one (also when it came too late to matter).
 function lobby.onClientMessage(seat, msg)
     local t = msg.t
-    if t ~= "deploy" and t ~= "start" and t ~= "cancel" and t ~= "abandon" then return false end
+    if t ~= "deploy" and t ~= "start" and t ~= "cancel" and t ~= "abandon" and t ~= "hardcore" then return false end
     if seat ~= net.leader then return true end
     local room, why = lobby.room, nil
     if t == "deploy" then
         why = openFor(seat, msg)
     elseif t == "start" and room and room.op then
         why = lobby.startRoom()
+    elseif t == "hardcore" then
+        flipHardcore()
     elseif t == "cancel" and room and room.op then
         lobby.cancelRoom()
     elseif t == "abandon" and not room and type(player) == "table" and player.gameState ~= 0 and not campaign.guest then
@@ -1076,6 +1093,10 @@ local function registerRoom()
     end
     for k, id in ipairs(op and op.bc or {}) do
         addButton(BRIEF.x + 16, BRIEF.y + 318 + (lobby.briefDown or 0) + (k - 1) * 44, BRIEF.w - 32, 40, "coopNothing", tostring(rawget(_G, "conditionText_" .. id) or ""))
+    end
+    if canHardcore(op) or op and op.hardcore then
+        addButton(BRIEF.x + 16, BRIEF.y + 474, BRIEF.w - 32, 34, starting() and canHardcore(op) and "coopHardcore" or "coopNothing",
+            "More Germans, real mortars, maybe tanks. No extra XP")
     end
     local _, mine = settingsShown()
     for k = 1, mine and 3 or 0 do
@@ -2500,6 +2521,10 @@ local function drawBrief(op, title)
         ui.line(op.ahead .. (op.ahead == 1 and " day" or " days") .. " ahead of schedule", x + 16, y + 230 + th, w - 32, "left", { "small", "tiny" }, ui.GOLD)
     end
     drawConditions(op, th + ((op.hold or op.encircled or (op.ahead or 0) > 0) and 22 or 0))
+    if canHardcore(op) or op.hardcore then
+        ui.button(x + 16, y + 474, w - 32, 34, "HARDCORE D-DAY: " .. (op.hardcore and "ON" or "OFF"),
+            { on = op.hardcore, off = not op.hardcore and not starting(), size = { "mid", "small" } })
+    end
 end
 
 local function drawRow(i, s, y, op)

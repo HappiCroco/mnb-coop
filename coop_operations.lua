@@ -471,11 +471,14 @@ end
 -- i on difficulty d, before the game's menu_goButton. Returns "again" when it is the one just
 -- lost: the same battlefield, the survivors reinforced, as in the game.
 -- war: a German war's mission (ops.offer), with how many players: German Side's script_coopWar.lua reads it here.
-function ops.prepare(p, i, d, hold, war)
+function ops.prepare(p, i, d, hold, war, hardcore)
     local op = p.coopOp
     hold = hold and true or nil
+    hardcore = hardcore and ops.canHardcore(i, hold, war) or nil
     p.shuffleMaps = 0 -- (the option for random maps: the sector picks it here)
-    if not war and type(op) == "table" and op.sector == i and op.diff == d and op.field == 1 and p.ui_mapReset == 0 and op.hold == hold then
+    p.hardcoreDDay = hardcore and 1 or 0
+    if not war and type(op) == "table" and op.sector == i and op.diff == d and op.field == 1 and p.ui_mapReset == 0 and op.hold == hold
+        and op.hardcore == hardcore then
         p.gainz, p.dayz, p.diff = op.gainz, op.dayz, ops.toughness(p, d)
         op.retry = true -- (a win now is a win after a retry: no day gained, topic 5)
         return "again"
@@ -495,7 +498,7 @@ function ops.prepare(p, i, d, hold, war)
     p.gainz, p.dayz, p.diff = day, math.max(1, day - ops.ahead(p)), ops.toughness(p, d)
     if day == 8 and p.dayz == 1 then p.dayz = 2 end -- (the game takes 8 and 1 for a broken save: drawFiles.lua:2329)
     p.coopOp = { sector = i, diff = d, gainz = p.gainz, dayz = p.dayz, field = 1, encircled = ops.encircled(p) or nil, hold = hold,
-        war = war or nil }
+        war = war or nil, hardcore = hardcore }
     p.ui_gameStarted, p.ui_mapReset, p.ui_tries = 0, 1, 0
     p.endLine, p.flanking, p.currentCasualty = 12600, 0, 0
     p.keyboardBypass = 0
@@ -562,11 +565,20 @@ end
 -- ---------------------------------------------------------------- over the network
 -- What teammates see of the mission in the ready room.
 -- war: a German war's mission (ops.offer)
+-- The game's Hardcore D-Day (a player asked; owner, 2026-12-24): about 25 more Germans, the
+-- beach's own aim like the rest (skill 6, not 1), mortars that hurt, sometimes tanks. Off unless the game host turns it on in the ready room; the landing only (the
+-- game reads player.hardcoreDDay nowhere else), and no XP for it.
+function ops.canHardcore(sector, hold, war) return sector == 1 and not hold and not war end
+
 function ops.brief(p, i, d, resume, hold, war)
+    -- (as it was in a battle carried on, or a landing just lost and tried again)
+    local last = type(p.coopOp) == "table" and p.coopOp or {}
+    local hardcore = last.hardcore == true and (resume or last.sector == i and last.diff == d and last.field == 1 and p.ui_mapReset == 0
+        and ops.canHardcore(i, hold, war)) and true or nil
     if resume and type(p.coopOp) == "table" then hold, war = p.coopOp.hold, p.coopOp.war end
     local bc = resume and idsOf(p.bc) or war and war.bc or ops.conditions(p, i, d)
     return { sector = i, diff = d, bc = ops.shown(bc), resume = resume or nil, ahead = ops.ahead(p), encircled = ops.encircled(p) or nil,
-        hold = hold and true or nil, war = war or nil }
+        hold = hold and true or nil, war = war or nil, hardcore = hardcore }
 end
 
 function ops.cleanBrief(b)
@@ -574,6 +586,7 @@ function ops.cleanBrief(b)
     local out = { sector = tonumber(b.sector), diff = tonumber(b.diff), bc = {}, resume = b.resume == true or nil,
         ahead = ops.ahead({ coopAhead = b.ahead }), encircled = b.encircled == true or nil, hold = b.hold == true or nil,
         war = ops.cleanOffer(b.war) }
+    out.hardcore = b.hardcore == true and ops.canHardcore(out.sector, out.hold, out.war) or nil
     for k = 1, 3 do
         local id = type(b.bc) == "table" and tonumber(b.bc[k])
         if id and id == math.floor(id) and rawget(_G, "cond" .. id) then out.bc[#out.bc + 1] = id end
