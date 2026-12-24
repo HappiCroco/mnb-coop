@@ -902,6 +902,19 @@ net.seats[2] = { name = "Ann", steamId = "222" }
 campaign.applyCampaign({ won = true, ribs = { 34, 34, 99999, "x" }, grades = { 50, 60, 70, 1e9 }, winStreak = 3, noCasWin = 0 / 0, diff = 2,
     bc = { [2] = { 20, 21, 23 } }, skill = {} })
 check(own.coopBc[2][1] == 20 and own.winStreak == 3 and own.noCasWin == 0 and own.tacticCareer[#own.tacticCareer] == 100, "a game host takes it over, junk left out")
+-- cooldowns: a battle on someone else's campaign counts them down too (Westpointer stood at 60:00)
+do
+    local seat, leader, was = net.mySeat, net.leader, own.skill[1].timer
+    net.mySeat, net.leader, own.skill[1].timer = 2, 1, 3600
+    campaign.coolDown(600)
+    check(own.skill[1].timer == 3000, "a teammate's ability recovers during the battle: " .. tostring(own.skill[1].timer))
+    campaign.coolDown(9999)
+    check(own.skill[1].timer == 0, "and is ready, never below 0")
+    net.leader, own.skill[1].timer = 2, 3600
+    campaign.coolDown(600)
+    check(own.skill[1].timer == 3600, "the game host's come with his campaign, not twice")
+    net.mySeat, net.leader, own.skill[1].timer = seat, leader, was
+end
 local dirty = campaign.cleanSheet({ rank = 99, ribs = { 28, 28, "print" }, skill = { { id = 3, rarity = 1e9, name = "os" } }, front = { w = { 50, -1 } }, deployedTroops = {}, delayedAction = { { action = "dofile" } } })
 check(dirty.rank == 13 and #dirty.ribs == 1 and dirty.skill[1].rarity == 10 and #dirty.skill == 12 and dirty.coopFront.w[1] == 1 and dirty.coopFront.w[2] == 0
     and dirty.delayedAction == nil and dirty.deployedTroops == nil, "a crafted sheet: only known values, in range")

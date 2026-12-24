@@ -351,7 +351,8 @@ assert(loadfile(MOD .. "/../german-side/script_side.lua"))()
 player = { name = "real", gameType = 0, gameState = 1, maxWave = 288, mnb2Rank = 6, ribs = { 1, 67 } }
 germanSide.menuSide = "us"
 check(lobbyButtons().coopSide_us and at.coopSide_german and lobby.side() == "us", "German Side: the switch, on the main menu's pick")
-check(at.coopClassic.X + at.coopClassic.width <= at.coopSide_us.X, "on the Classic tile, with a zone of its own")
+check(at.coopClassic.Y + at.coopClassic.height <= at.coopSide_us.Y and at.coopCampaign.Y + at.coopCampaign.height <= at.coopSide_us.Y,
+  "under the two tiles, with a zone of its own")
 sound("lobby with the switch")
 check(draws(), "the switch draws")
 coopSide_germanButton()

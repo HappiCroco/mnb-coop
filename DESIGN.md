@@ -1218,6 +1218,28 @@ keys, Enter for chat, the game's own icons. `coop_comms.lua`; headless `tests/co
   game's pause, handing it on as "space" (input_runtime.lua, action "pause", vanillaKey space). Space is a menu key on
   a teammate's window now (a teammate can't pause the host's battle anyway); Esc/Space also closes an open give menu.
 
+## The German campaign (1.14.0, 2026-12-23)
+Owner: "the US and German toggle, selecting the unit group ... it opens up like a tab". Needs German Side 0.23.0 (`G.coopWar`).
+- A second co-op career for the Germans (`campaign.warSide`; store parts `german`, `germanBackup`), with its own squad, map and
+  rank. The lobby's switch turns it for the host, and teammates follow with their own German career (`followSide`).
+- UNIT tab: every player belongs to a unit (`p.gsUnit`); the six of a unit he leaves wait in `p.coopUnits`.
+- No map of sectors (owner, 2026-12-24: "the campaign screen will kinda need to be different"; until then the Germans "secured"
+  Omaha and marched on Berlin): the same page as a German war alone, `registerWar` / `drawWar`, its cards drawn by German Side.
+  Every player has his own war (`p.gsWar`: day, front, three missions for his unit; `bc`, today's conditions for all three;
+  `ops.warOf`). The game host takes one (`ops.offer`), and its end moves the front of everyone who was there by the same
+  (`{ t = "front", war = kind, won }`, `campaign.warDay`). Won or lost the day is over: no second try. Giving a battle up is a
+  lost day. ASK FOR OTHERS: a day and +5. Changing the unit shows that unit's three, never a new roll (`war.kept`).
+- No EASY to BRUTAL there: the card's difficulty is what German Side makes the Americans (none of our `bump` or `men`), and it pays
+  like ours: 0.5x, 1x, 1.5x, 2x XP. No days ahead, pocket, Hold or parachutes for latecomers either.
+- German Side sets the field and runs the mission (`coopOp.war`, `player.gsSpecial`), and the co-op ends the battle once it says
+  won or lost (`campaign.winHold`, `loseField`); those with an end line are won by the game. 30% more Americans for each player
+  past the first. Every window starts at its own men (`gsSpecial.look`, read in startView).
+- A teammate as the game host: his offer comes with DEPLOY and is checked (`ops.cleanOffer`); his sheet says his unit and day.
+- The Paradrop: only the Fallschirmjäger jump; the others' squads come on foot behind the Americans on one side (owner: "kind of
+  like a link up").
+- Westpointer: teammates' commander abilities count down in battle too (`campaign.coolDown`); they stood at 60:00 before.
+- Tests: germantest, hubtest; two games: tests/screentest/pairGerman.lua, pairDrop.lua and pairSpecial.lua (UNIT=).
+
 ## Type, map and difficulty in the ready room (1.13.0, 2026-12-23)
 Owner: "a little panel to set changes on the game mode without needing to go to options much, so Type, Map and maybe even a
 difficulty". Mock-up agreed first (tools/roomPrototype). For the modes with the defense layout (0-6, 9).

@@ -7,7 +7,9 @@ Play Mud and Blood together: up to 3 players, one host running the battle, every
   falls is gone for good. Your single-player campaign is never touched.
 - **Co-op Classic (Defense)**: start in the middle around a radar, the Germans come from both sides. Ten Germans at the
   radar and it's over. The host picks the type, the map and the difficulty in the ready room. With the [German Side](https://github.com/HappiCroco/german-side) mod the host picks U.S. Army or
-  Wehrmacht on the lobby's CLASSIC tile.
+  Germans under the lobby's tiles, for Classic and Campaign both. In a German campaign everyone picks a unit on the UNIT
+  tab and has a front of his own; the host takes one of three missions, and its end moves everyone's front. Harder
+  missions give more XP.
 
 Your co-op career (the war, your soldiers, your Classic rank) is part of your QuarterMaster **save slot**: each slot has
 its own, and the slot's backup, restore, copy and reset include it. Your own campaign and Classic ranks are never

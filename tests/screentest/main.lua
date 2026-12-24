@@ -690,7 +690,7 @@ end
 if os.getenv("STEPS_FILE") then
     ORDER = {}
     assert(loadfile(os.getenv("STEPS_FILE")))()({ STEPS = STEPS, ORDER = ORDER, check = check, frames = frames, seconds = seconds,
-        rested = rested, shot = shot, move = move, clickOn = clickOn, find = find, untilTrue = untilTrue, toLobby = toLobby, coop = M,
+        rested = rested, shot = shot, move = move, click = click, clickOn = clickOn, find = find, untilTrue = untilTrue, toLobby = toLobby, coop = M,
         log = log, say = say })
 end
 
