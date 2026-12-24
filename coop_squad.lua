@@ -1591,8 +1591,8 @@ local GIVE_W, GIVE_ROW = 170, 24
 -- a Classic co-op battle with someone to give to, on this machine
 function squad.giveAvailable()
     if type(player) ~= "table" or player.gameType ~= 1 or player.gameState ~= 0 then return false end
+    if viewing() then return true end -- (his own co-op campaign may still be open behind the host's battle: not asked)
     if mnbCoop and mnbCoop.campaign and mnbCoop.campaign.active then return false end
-    if viewing() then return true end
     return net.role == "host" and net.playerCount() > 1
 end
 
