@@ -2,7 +2,7 @@
 -- settings, and their own are never lost, not even by a crash. With QuarterMaster's real menu code
 -- (menu_runtime.lua from its clone), which keeps and saves the settings.
 local MOD = os.getenv("COOP_DIR")
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
 local MENU = MOD .. "/../../external/QuarterMaster/crates/qm-core/src/patch/menu_runtime.lua"
 for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_settings" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end

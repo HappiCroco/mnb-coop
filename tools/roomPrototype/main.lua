@@ -5,7 +5,7 @@
 -- T: the teammate's view. Esc: close.
 local HERE = love.filesystem.getSource():gsub("[/\\]+$", "")
 local MOD = HERE .. "/../.."
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
 
 local function fileData(path)
     local f = assert(io.open(path, "rb"), path)

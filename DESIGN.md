@@ -1,6 +1,6 @@
 # Mud and Blood Co-op: design (2026-11-10)
 
-Rewrite of the old sketch (file IPC + Python helper, never worked). Based on a read of `vanilla-src/`.
+Rewrite of the old sketch (file IPC + Python helper, never worked). Based on a read of `game-versions/current/`.
 Game code facts are cited as `file:line` so they can be re-checked after game updates.
 
 ## What the game allows (findings)
@@ -984,7 +984,7 @@ from the ready room, where everyone picks who goes (it was a right-drag on the S
 map is drawn from coordinates traced by hand, no picture files. The game clicks every button under the mouse, so no two
 may overlap (hubtest checks it). `lovec tools/lobbyPreview` renders every screen.
 
-**Tests.** `gametest` plays the real game code headless (vanilla-src + the stand-ins of mnb-qm-mods/tools/vcBot): every
+**Tests.** `gametest` plays the real game code headless (game-versions/current + the stand-ins of mnb-tools/tools/vcBot): every
 sector won, deaths, a battle left and carried on, a lost mission, the front line. SEED=n for another run.
 
 **Squad size, grunts, joining and leaving a battle** (1.7.0, plans/front-line.md topics 10-12; coop_campaign.lua "host:

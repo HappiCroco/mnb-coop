@@ -2,10 +2,10 @@
 -- game:  lovec tools/lobbyPreview
 -- Writes one png per screen here (lobby_*, front_*, room_*, header_*). COOP_ZONES=1 outlines
 -- every button's hit zone.
--- Needs <workspace>/vanilla-src and, for the side switch, ../german-side.
+-- Needs <workspace>/game-versions/current and, for the side switch, ../german-side.
 local HERE = love.filesystem.getSource():gsub("[/\\]+$", "")
 local MOD = HERE .. "/../.."
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
 
 local function data(path)
     local f = assert(io.open(VANILLA .. "/" .. path, "rb"), path)

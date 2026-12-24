@@ -45,7 +45,14 @@ local CONN = { x = 860, y = ui.TOP, w = 380, h = 336 }
 -- OPEN GAMES lies over seats 2 and 3 while you aren't in a lobby
 local GAMES = { x = CARD.x + CARD.step, y = CARD.y, w = 2 * CARD.step - 12, h = CARD.h, rows = 6, rowY = 80, rowH = 40, step = 42 }
 local FIELD = { x = CONN.x + 20, y = CONN.y + 62, w = CONN.w - 40, h = 34 }
-local MODE = { y = 498, h = 170, camp = 40, classic = 650, w = 590 }
+local MODE = { y = 498, h = 170, camp = 40, classic = 650, w = 590, photo = 170 }
+-- cheeki's Recon is on: three modes (coop_recon.lua)
+local function withRecon()
+    local yes = mnbCoop and mnbCoop.recon and mnbCoop.recon.ready() == true
+    if yes then MODE.w, MODE.classic, MODE.recon, MODE.photo = 390, 445, 850, 110
+    else MODE.w, MODE.classic, MODE.recon, MODE.photo = 590, 650, nil, 170 end
+    return yes
+end
 -- (German Side) the lobby's one switch, for the campaign and Classic both, under their tiles
 local SIDE = { us = { 726, 678, 150, 34 }, german = { 884, 678, 150, 34 } }
 -- "a Classic battle is under way", over the lobby (lobby.ask)
@@ -1222,6 +1229,11 @@ local function registerLobby()
                 or "Campaign and Classic as the U.S. Army, with your American co-op career")
         end
     end
+    if withRecon() then
+        addButton(MODE.recon, MODE.y, MODE.w, MODE.h, "coopRecon", canStart()
+            and "Patrols in Vietnam: three Rangers and a Huey each"
+            or "Your Rangers: pick and equip three. " .. seatName(1) .. " picks the mission")
+    end
     addButton(MODE.classic, MODE.y, MODE.w, MODE.h, "coopClassic", canStart()
         and "Pick a Classic mode" or "The host starts the battle. You'll be pulled in when it begins.")
     addButton(MODE.camp, MODE.y, MODE.w, MODE.h, "coopCampaign", leading()
@@ -1531,6 +1543,12 @@ function coopClassicButton()
     lobby.ask = { wave = tonumber(save.currentWave) or 0 }
     menuPage = lobby.getPage()
     mouseOverText = ""
+end
+
+function coopReconButton()
+    click()
+    lobby.fieldFocus = false
+    mnbCoop.recon.open()
 end
 
 function coopAskCarryOnButton()
@@ -1950,10 +1968,11 @@ local function drawMode(x, img, title, lines, enabled, hotW)
     local y, w, h = MODE.y, MODE.w, MODE.h
     local hot = enabled and ui.hovered(x, y, hotW or w, h)
     ui.panel(x, y, w, h, hot and ui.RAISED or nil)
-    ui.picture(img, x + 12, y + 12, 170, h - 24, hot and ui.HOT or ui.RED, enabled and 1 or 0.5, 0.7)
-    ui.line(title, x + 202, y + 20, 200, "left", { "title", "big" }, hot and ui.HOT or (enabled and ui.TEXT or ui.FAINT))
+    local tx = MODE.photo + 32
+    ui.picture(img, x + 12, y + 12, MODE.photo, h - 24, hot and ui.HOT or ui.RED, enabled and 1 or 0.5, 0.7)
+    ui.line(title, x + tx, y + 20, 200, "left", { "title", "big" }, hot and ui.HOT or (enabled and ui.TEXT or ui.FAINT))
     for k, l in ipairs(lines) do
-        ui.line(l, x + 202, y + 68 + (k - 1) * 24, (hotW or w) - 216, "left", { "mid", "small", "tiny" }, k == 1 and ui.SOFT or ui.FAINT)
+        ui.line(l, x + tx, y + 68 + (k - 1) * 24, (hotW or w) - tx - 14, "left", { "mid", "small", "tiny" }, k == 1 and ui.SOFT or ui.FAINT)
     end
 end
 
@@ -2050,6 +2069,9 @@ local function drawLobby()
     local rows, pick = lobby.classicSettings()
     drawMode(MODE.classic, modePhoto("classic"),"CLASSIC", { rows and rows[1][pick.type][1] or "Defend the middle",
         canStart() and "Waves until you break" or "The host starts it" }, canStart())
+    if MODE.recon then
+        drawMode(MODE.recon, rawget(_G, "reconIntelPhoto2"), "RECON", { "Patrols in Vietnam", "A Huey and three Rangers each" }, true)
+    end
     if picked then
         ui.line("Play as", SIDE.us[1] - 80, SIDE.us[2] + 9, 70, "right", "small", ui.SOFT)
         for side, b in pairs(SIDE) do

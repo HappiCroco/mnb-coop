@@ -3,8 +3,8 @@
 -- unit each player belongs to, a mission with two units in it, the roles, the saves. Says so and passes
 -- without German Side or the headless game.
 local MOD = os.getenv("COOP_DIR")
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-local HEADLESS = MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua"
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
+local HEADLESS = MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua"
 local GERMAN = MOD .. "/../german-side/"
 local say = print
 local fails, passes = 0, 0

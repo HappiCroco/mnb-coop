@@ -47,13 +47,14 @@ do
     local ok, err = pcall(landing.install)
     if not ok then print("[mnb_coop] Omaha's side boats: " .. tostring(err)) end
 end
+local recon = require("includes/mods/mnb_coop/coop_recon") -- co-op in cheeki's Recon, when that mod is on
 local gate = require("includes/mods/mnb_coop/coop_gate") -- the start screen: single player or multiplayer
 gate.install()
 
 net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, version = net.VERSION }
+    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, recon = recon, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
 -- love.load (main.lua:29), which runs after this file: so ours starts on the first frame.
@@ -174,13 +175,14 @@ battle.onStopView = function(why)
     wallet.clientReset()
     menuPage = lobby.page
     net.status = "Back in the lobby: " .. tostring(why)
+    recon.onStopView() -- (a patrol that is over: its report, on Recon's table)
 end
 
 -- ---------------------------------------------------------------- network hooks
 -- host: teammates' orders (coop_squad) and rosters (coop_campaign)
 net.onClientMessage = function(seat, msg)
     return comms.onClientMessage(seat, msg) or battle.onClientMessage(seat, msg) or squad.onClientMessage(seat, msg) or wallet.onClientMessage(seat, msg)
-        or campaign.onClientMessage(seat, msg) or lobby.onClientMessage(seat, msg)
+        or campaign.onClientMessage(seat, msg) or lobby.onClientMessage(seat, msg) or recon.onClientMessage(seat, msg)
 end
 -- client: mission results go to the co-op save, the rest is the battle view
 local battleHostMessage = net.onHostMessage
@@ -196,6 +198,7 @@ net.onHostMessage = function(msg)
 end
 net.onWelcome = function() campaign.sendRoster() end -- my top soldiers to the host
 net.onSeatLeft = function(seat)
+    pcall(recon.onSeatLeft, seat)
     squad.forgetSeat(seat)
     modSettingsSync.forgetSeat(seat)
     wallet.forgetSeat(seat)
@@ -436,13 +439,19 @@ function love.update(dt, ...)
     pcall(lobby.updateJoin) -- the pre-join screen forgets a battle that is over
     local okw, errw = pcall(window.update)
     if not okw then print("[mnb_coop] window: " .. tostring(errw)) end
+    local okr, errr = pcall(recon.update)
+    if not okr then print("[mnb_coop] recon: " .. tostring(errr)) end
     if battle.viewing then
+        pcall(recon.beforeView)
         pcall(defense.aliasSprites) -- the defense radar's pictures
         -- watching: the host runs the battle, this machine only animates the mirror
         local held = comms.holdCamera() -- (typing in the chat: A and D don't scroll the field)
         local ok, err = pcall(battle.clientUpdate, dt)
         comms.releaseCamera(held)
         if not ok then print("[mnb_coop] watching: " .. tostring(err)) end
+        if not battle.viewing then return end -- (the battle ended in this very frame)
+        local oka, erra = pcall(recon.afterView, dt)
+        if not oka then print("[mnb_coop] recon: " .. tostring(erra)) end
         runWatchExtensions(dt) -- other mods' looks (their pictures, names)
         pcall(wallet.clientApply) -- my own TP in the mirror, not the host's
         if not battle.inDebrief() then
@@ -995,6 +1004,7 @@ local function inMenus() return type(player) == "table" and player.gameState ~= 
 
 local coopMousepressed
 local function onMousepressed(x, y, button, ...)
+    recon.reached = true -- (Recon's own handler, in front of ours, didn't want this click)
     restPress = inMenus() and love.timer.getTime() - pageChangedAt < PAGE_REST
         and math.abs(x - pageChangedX) < SAME_SPOT and math.abs(y - pageChangedY) < SAME_SPOT
     if restPress then return end
@@ -1025,6 +1035,7 @@ end
 
 local coopMousereleased
 local function onMousereleased(x, y, button, ...)
+    recon.reached = true
     if restPress then -- (that press was not taken: nor is its release)
         restPress = false
         return

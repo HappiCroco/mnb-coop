@@ -39,7 +39,7 @@ function squad.active()
     if viewing() then return true end
     if net.role ~= "host" or net.playerCount() <= 1 then return false end
     if mnbCoop and mnbCoop.campaign and mnbCoop.campaign.active then return true end
-    return type(player) == "table" and player.gameType == 1
+    return type(player) == "table" and (player.gameType == 1 or player.reconTest == true) -- (a patrol: coop_recon.lua)
 end
 
 local function isSquadSoldier(t)
@@ -1077,9 +1077,10 @@ local function startAtOnce(ids, x, y)
     local motion = mnbCoop and mnbCoop.battle and mnbCoop.battle.motion
     if not motion or not net.isOn("instantOrders", true) or altHeld() or (tonumber(player.landed) or 0) ~= 1 then return nil end
     local spots = {}
+    local bottom = QM_ReconYMax and QM_ReconYMax(710) or 710 -- (Recon's field goes on below the screen)
     for k = 1, #ids do
         spots[k] = { k == 1 and 0 or love.math.random(-SPREAD, SPREAD),
-            k == 1 and 0 or math.max(10 - y, math.min(710 - y, love.math.random(-SPREAD, SPREAD))) }
+            k == 1 and 0 or math.max(10 - y, math.min(bottom - y, love.math.random(-SPREAD, SPREAD))) }
     end
     for k, id in ipairs(ids) do
         local i = indexOfId(id)

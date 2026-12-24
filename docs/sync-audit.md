@@ -5,7 +5,7 @@ about 30 times a second. Some of the game's own animation runs locally (`battle.
 `coop_battle.lua`). Anything else that the game changes every frame, outside what we send, is frozen, stepped
 or wrong on their screen. This file records what was searched, what was found and what was done about it.
 
-Line numbers refer to the vanilla source (`vanilla-src/`, the game as shipped) unless a mod file is named.
+Line numbers refer to the vanilla source (`game-versions/current/`, the game as shipped) unless a mod file is named.
 
 ## 2026-11-13, first pass
 

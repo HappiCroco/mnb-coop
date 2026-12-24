@@ -2,7 +2,7 @@
 -- slot. QuarterMaster's own save guard (its real Lua, when the clone is here) sits in front, and
 -- slots are switched the way its launcher does it: the listed files copied out and in.
 local MOD = os.getenv("COOP_DIR")
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
 local GUARD = MOD .. "/../../external/QuarterMaster/crates/qm-core/src/patch/save_guard.lua"
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 print("FAIL: " .. w) end end

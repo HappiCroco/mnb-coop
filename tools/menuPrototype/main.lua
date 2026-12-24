@@ -8,9 +8,9 @@
 -- Esc goes back to the start screen.
 local HERE = love.filesystem.getSource():gsub("[/\\]+$", "")
 local MOD = HERE .. "/../.."
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
 
-local H = assert(loadfile(MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua"), "no headless.lua")()
+local H = assert(loadfile(MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua"), "no headless.lua")()
 H.VANILLA, H.MOD = VANILLA, "none"
 local real = { graphics = love.graphics, image = love.image, window = love.window, mouse = love.mouse, keyboard = love.keyboard }
 H.install()

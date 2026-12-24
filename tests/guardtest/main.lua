@@ -2,8 +2,8 @@
 -- co-op campaign battle with a pretend teammate (Ann), then blasts set off by hand next to the
 -- host's soldiers and hers. Moderation's chat commands are checked here too (coop_comms.lua).
 local MOD = os.getenv("COOP_DIR")
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-local HEADLESS = os.getenv("MNB_HEADLESS") or (MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
+local HEADLESS = os.getenv("MNB_HEADLESS") or (MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua")
 local say = print
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 say("FAIL: " .. w) end end

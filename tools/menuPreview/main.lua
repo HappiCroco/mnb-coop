@@ -1,15 +1,15 @@
 -- The game's own menus with the co-op on them, drawn by the game's real code and pictures, to
 -- look at without starting the game:  lovec tools/menuPreview
--- Boots the unpacked game like tests/gametest (MNB_VANILLA_DIR, default <workspace>/vanilla-src;
+-- Boots the unpacked game like tests/gametest (MNB_VANILLA_DIR, default <workspace>/game-versions/current;
 -- game 1.0's menus need a 1.0 one) with real drawing instead of the stand-ins, loads this mod, and
 -- writes one png per screen here (menu_*.png). Sound, Steam and saves stay stand-ins.
--- Needs ../mnb-qm-mods/tools/vcBot/headless.lua next to this repo.
+-- Needs ../../workspace/mnb-tools/tools/vcBot/headless.lua (from this repo's folder).
 local HERE = love.filesystem.getSource():gsub("[/\\]+$", "")
 local MOD = HERE .. "/../.."
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
 local say = print
 
-local H = assert(loadfile(MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua"), "no headless.lua")()
+local H = assert(loadfile(MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua"), "no headless.lua")()
 H.VANILLA, H.MOD = VANILLA, "none"
 
 -- the real drawing modules, put back after headless swaps in its stand-ins

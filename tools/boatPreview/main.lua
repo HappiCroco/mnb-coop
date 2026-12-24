@@ -1,11 +1,11 @@
 -- The D-Day boats (coop_campaign.lua "the D-Day boats") drawn by the real game: the unpacked game
--- (vanilla-src) and this mod run as in tests/gametest, but with real pictures, and the battle's
--- frames are saved here as png:  lovec tools/boatPreview
--- Needs <workspace>/vanilla-src (with its sprites) and ../mnb-qm-mods/tools/vcBot/headless.lua.
+-- (game-versions/current) and this mod run as in tests/gametest, but with real pictures, and the
+-- battle's frames are saved here as png:  lovec tools/boatPreview
+-- Needs <workspace>/game-versions/current (with its sprites) and ../../workspace/mnb-tools/tools/vcBot/headless.lua.
 local HERE = love.filesystem.getSource():gsub("\\", "/"):gsub("/+$", "")
 local MOD = HERE .. "/../.."
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-local H = assert(loadfile(MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua"))()
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
+local H = assert(loadfile(MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua"))()
 H.VANILLA, H.MOD = VANILLA, "none"
 
 -- the headless game, but with the real graphics: pictures and fonts read from the game's files

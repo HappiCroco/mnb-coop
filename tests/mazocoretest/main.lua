@@ -5,8 +5,8 @@
 -- Positions are compared in world x (x + the shift so far). Needs a 1.0 game in MNB_VANILLA_DIR.
 --   SEED, SECONDS (of run, default 240), RTT (ms, default 150), VERBOSE=1 names jumps and misplaced units
 local MOD = os.getenv("COOP_DIR")
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-local HEADLESS = os.getenv("MNB_HEADLESS") or (MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
+local HEADLESS = os.getenv("MNB_HEADLESS") or (MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua")
 local say = print
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 say("FAIL: " .. w) end end

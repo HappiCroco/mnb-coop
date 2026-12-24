@@ -5,6 +5,7 @@ tools/boatPreview/*.png
 tools/menuPreview/*.png
 tools/menuPrototype/*.png
 tools/roomPrototype/*.png
+tests/screentest/shots/
 dump/
 log/
 dist/

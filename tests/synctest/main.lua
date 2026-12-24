@@ -6,8 +6,8 @@
 --   COST=1 only times what the sync costs the host's game
 --   READS=1 lists the unit fields that are sent but never read by the teammate's window
 local MOD = os.getenv("COOP_DIR")
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-local HEADLESS = os.getenv("MNB_HEADLESS") or (MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
+local HEADLESS = os.getenv("MNB_HEADLESS") or (MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua")
 local say = print
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 say("FAIL: " .. w) end end

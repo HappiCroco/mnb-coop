@@ -86,7 +86,28 @@ return function(T)
         T.frames(6)
         local W = germanSide.war
         check(W.roleAllowed("commando") and W.roleAllowed("intel") and not W.roleAllowed("sniper"), "a Fallschirmjäger can be a commando, not a sniper")
+        -- the column has no holes, and what he clicks is what he sees (German Side W.fitTeammatePanel)
+        local tops, commando = {}, nil
+        for _, b in ipairs(M.squad.panelButtons()) do
+            tops[#tops + 1] = b[3]
+            check(W.roleAllowed(b[1]:match("_(%a+)$")), b[1] .. " is one of his")
+            if b[1] == "specking_commando" then commando = b end
+        end
+        table.sort(tops)
+        check(#tops == 7 and tops[7] == 617 and tops[1] == 617 - 6 * 50, "seven roles, no hole: " .. table.concat(tops, " "))
+        T.move(commando[2] + 15, commando[3] + 15)
+        T.frames(4)
         T.shot("roles-teammate")
+        for step = 0, 2 do -- his gun upgrades, on his own window
+            local t = player.deployedTroops[M.squad.indexOfId and M.squad.indexOfId(specID) or convertedId(specID)]
+            if t then
+                specDisplay, skillDisplay = 0, 1
+                t.promo, t.spec, t.weaponUpgrade = 1, "rifle", step
+                check(weaponTextSelector() == "weaponText_" .. ({ "svt40", "g43", "fg42" })[step + 1], "gun " .. step + 1 .. ": " .. weaponTextSelector())
+                T.frames(2)
+                T.shot("upgrade-teammate-" .. step + 1)
+            end
+        end
         untilTrue("the host leaves", 40, function() return net.role ~= "client" end)
     end
 end

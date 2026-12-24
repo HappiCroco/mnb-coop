@@ -2,18 +2,19 @@
 -- with a picture of every screen. What the headless tests can't see: a page nothing draws, a click
 -- that also lands on the screen it opened, a mod menu QuarterMaster no longer fits in.
 --
--- It needs a stage folder outside the repos (<workspace>/test-stage/coop-screens): links to the
--- folders of vanilla-src (fonts, includes, sprites, ...) and a main.lua and conf.lua that dofile the
+-- It needs a stage folder outside the repos (<workspace>/bin/test-stage/coop-screens): links to the
+-- folders of game-versions/current (fonts, includes, sprites, ...) and a main.lua and conf.lua that dofile the
 -- ones here. The patched game files are the ones QuarterMaster dumped at its last launch of a profile
 -- (QM_DUMP), or build.py's for any set of mods (after changing a qm.toml, say); the mods' own Lua is
--- read from the repos (MODS, folder names, the first one's globals are checked).
+-- read from the repos (MODS, folder names looked for in GitHub/published, then GitHub/workspace;
+-- the first one's globals are checked).
 --
---   COOP_DIR="$(pwd -W)" lovec "<workspace>/test-stage/coop-screens"
+--   COOP_DIR="$(pwd -W)" lovec "<workspace>/bin/test-stage/coop-screens"
 -- Pictures: %APPDATA%/LOVE/mnbCoopScreens/shots. STEPS=menu,options,... runs only those.
 -- Two games connected on this PC: start it twice, ROLE=host and ROLE=join, with PART=classic or
 -- campaign (pictures in mnbCoopScreenshostclassic, mnbCoopScreensjoinclassic, ...).
-local MOD = os.getenv("COOP_DIR") or "D:/URB Game Systems/GitHub/mnb-coop"
-local GITHUB = MOD .. "/.."
+local MOD = os.getenv("COOP_DIR") or "D:/URB Game Systems/Mud and Blood/GitHub/published/mnb-coop"
+local GITHUB = MOD .. "/../.."
 local DUMP = os.getenv("QM_DUMP") or "D:/Games/QuarterMaster/qm-data/workspace/profiles/mnb_co-op_pack/Mods/qm/dump"
 local say = print
 local fails, passes = 0, 0
@@ -34,9 +35,16 @@ end
 local STUB = setmetatable({}, { __call = function(s) return s end })
 getmetatable(STUB).__index = function() return STUB end
 package.preload["luasteam"] = function() return STUB end
+local function modDir(name)
+    for _, group in ipairs({ "published", "workspace" }) do
+        local dir = GITHUB .. "/" .. group .. "/" .. name
+        if readFile(dir .. "/qm.toml") then return dir end
+    end
+    error("MODS: no mod '" .. name .. "' (no qm.toml in " .. GITHUB .. "/published or /workspace)")
+end
 local MODS = {}
 for name in (os.getenv("MODS") or "mnb-coop,happi-fixes,nono-lens"):gmatch("[^,]+") do
-    MODS[#MODS + 1] = name == "mnb-coop" and MOD or GITHUB .. "/" .. name
+    MODS[#MODS + 1] = name == "mnb-coop" and MOD or modDir(name)
 end
 for _, m in ipairs(MODS) do
     for _, at in ipairs({ { "/qm.toml", "/" }, { "/qm/msEngine.toml", "/qm/" } }) do
@@ -55,6 +63,7 @@ table.insert(package.loaders, 2, function(name)
     if text then return assert(loadstring(text, "@" .. file .. ".lua")) end
 end)
 
+if os.getenv("BEFORE_FILE") then dofile(os.getenv("BEFORE_FILE")) end -- (something that must be there before the game loads)
 love.audio.setVolume(0)
 local setVolume = love.audio.setVolume
 love.audio.setVolume = function() setVolume(0) end

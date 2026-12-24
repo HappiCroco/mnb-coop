@@ -4,7 +4,7 @@
 
 QuarterMaster's own code (its menu, its input layer) comes out of the main.lua it dumped at the last
 launch of the co-op profile (QM_DUMP); every mod's patches are then put on the unpacked game
-(vanilla-src) with the patch code of mnb-qm-mods/tools/qm.py. OUT is a throwaway folder: QM_DUMP for
+(game-versions/current) with the patch code of mnb-tools/tools/qm.py. OUT is a throwaway folder: QM_DUMP for
 the screen test (main.lua here). A patch that matches nothing is said, and fails the build.
 """
 import os
@@ -14,11 +14,11 @@ import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
-GITHUB = HERE.parents[3]
-VANILLA = Path(os.environ.get("MNB_VANILLA_DIR", GITHUB.parent / "vanilla-src"))
+GITHUB = HERE.parents[4] # (this repo is in GitHub/published)
+VANILLA = Path(os.environ.get("MNB_VANILLA_DIR", GITHUB.parent / "game-versions" / "current"))
 DUMP = Path(os.environ.get("QM_DUMP",
     "D:/Games/QuarterMaster/qm-data/workspace/profiles/mnb_co-op_pack/Mods/qm/dump"))
-sys.path.insert(0, str(GITHUB / "mnb-qm-mods" / "tools"))
+sys.path.insert(0, str(GITHUB / "workspace" / "mnb-tools" / "tools"))
 import qm  # noqa: E402
 
 # QuarterMaster's own patch of the menu's buttons (qm-core/src/patch/menu.rs, urb_screens): it matches 1.0

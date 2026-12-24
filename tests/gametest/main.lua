@@ -1,11 +1,11 @@
--- The co-op campaign played on the REAL game code, headless: the unpacked game (vanilla-src) and
+-- The co-op campaign played on the REAL game code, headless: the unpacked game (game-versions/current) and
 -- every file of this mod, with a pretend teammate on seat 2. Missions are started from the ready
 -- room in every sector, won, lost, left and carried on; soldiers are killed and downed.
--- Uses the stand-ins for graphics and sound of ../mnb-qm-mods/tools/vcBot/headless.lua; without
--- that repo next to this one the test says so and passes.
+-- Uses the stand-ins for graphics and sound of ../../workspace/mnb-tools/tools/vcBot/headless.lua;
+-- without that folder there the test says so and passes.
 local MOD = os.getenv("COOP_DIR")
-local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../vanilla-src")
-local HEADLESS = MOD .. "/../mnb-qm-mods/tools/vcBot/headless.lua"
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
+local HEADLESS = MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua"
 local say = print
 local fails, passes = 0, 0
 local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 say("FAIL: " .. w) end end
