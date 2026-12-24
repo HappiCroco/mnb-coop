@@ -124,6 +124,8 @@ for _, f in ipairs({ "tacticScore", "stress", "spamTouched", "seeksCover", "temp
     "serviceRecord", "totalGround", "pionierCooldown" }) do
     ELEM_HOSTONLY[f] = true
 end
+-- another mod's fields that stay on the host (coop_recon.lua)
+function battle.hostOnly(names) for _, f in ipairs(names) do ELEM_HOSTONLY[f] = true end end
 
 local function log(fmt, ...)
     if net.isOn("debug", false) then print("[mnb_coop] " .. string.format(fmt, ...)) end
@@ -628,6 +630,7 @@ local function hostNoteSound(src)
         name = nameOf[src]
     end
     if not name or #H.snd >= 48 then return end
+    if player.reconTest and battle.ownSounds and battle.ownSounds[name] then return end -- (every window makes these itself)
     local okv, vol = pcall(src.getVolume, src)
     local okp, pitch = pcall(src.getPitch, src)
     local ev = { n = name, v = okv and q(vol) or 1, p = okp and q(pitch) or 1 }
@@ -1047,7 +1050,7 @@ local function playingSounds()
     local list = {}
     for src, name in pairs(nameOf) do
         local okp, playing = pcall(src.isPlaying, src)
-        if okp and playing and #list < 32 then
+        if okp and playing and #list < 32 and not (player.reconTest and battle.ownSounds and battle.ownSounds[name]) then
             local okl, looping = pcall(src.isLooping, src)
             looping = okl and looping
             local okd, dur = pcall(src.getDuration, src)
@@ -1775,8 +1778,14 @@ function battle.onHostMessage(msg)
         else
             battle.stopView("the host's battle ended")
         end
+    elseif battle.onOther then
+        battle.onOther(msg) -- (coop_recon.lua)
     end
 end
+
+-- Client: this machine's own `player`, while the host's battle stands in its place
+function battle.realPlayer() return C and C.real or player end
+battle.pack = pack
 
 -- ---- client: effects animated locally, looks only
 -- The game's particleUpdate/topParticleUpdate also land grenades, drop
