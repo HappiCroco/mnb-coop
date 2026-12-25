@@ -128,7 +128,7 @@ me = C
 toHost:disconnect_now()
 me = H
 ev = TH:service()
-check(ev and ev.type == "disconnect" and ev.peer == hp, "bye -> disconnect on the host")
+check(ev and ev.type == "disconnect" and ev.peer == hp and ev.data == 1, "bye -> disconnect on the host, as one who left")
 -- a peer that goes quiet is dropped after the timeout
 me = C
 local TC2 = steam.newTransport("client")
@@ -141,7 +141,7 @@ clock = clock + 25
 me = H
 local gone = nil
 for _ = 1, 3 do local e = TH:service() if e and e.type == "disconnect" then gone = e end end
-check(ev2 and ev2.type == "connect" and gone and gone.peer == ev2.peer, "quiet for longer than the timeout -> disconnect")
+check(ev2 and ev2.type == "connect" and gone and gone.peer == ev2.peer and gone.data ~= 1, "quiet for longer than the timeout -> disconnect")
 TH:destroy() TC:destroy() TC2:destroy()
 check(steam.acceptAll == false, "a closed host stops accepting")
 

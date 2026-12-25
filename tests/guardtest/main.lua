@@ -138,6 +138,68 @@ net.seats = { seats[1] }
 check(blastOn(mine, hers), "alone (no teammate connected): the game's own rules")
 net.seats = seats
 
+-- the team panel (coop_score.lua): whose kill it is, who is standing, who fell
+local score = M.score
+local function row(seat) for _, r in ipairs(score.rows) do if r[1] == seat then return r end end end
+local function enemy(x)
+    spawnAxisTroops(x, 300, "")
+    local t = player.deployedTroops[#player.deployedTroops]
+    standing(t, x, 300)
+    return t
+end
+standing(mine, 1500, 300) standing(hers, 3000, 300) standing(hers2, 4500, 300)
+score.count()
+local k1, k2, men2, lost2 = row(1)[2], row(2)[2], row(2)[3], row(2)[4]
+local foe = enemy(6000)
+blastOn(foe, hers)
+score.count()
+check(foe.dead == 1 and row(2)[2] == k2 + 1 and row(1)[2] == k1, "Ann's rocket: her kill")
+foe = enemy(6500)
+foe.health, foe.save, foe.called = 1, 0, 0
+for _ = 1, 60 do if foe.dead == 0 then mine.skill = 100 soldierHit(mine.id, foe.id, 100, "m1") if foe.health <= 0 then death(foe) end end end
+score.count()
+check(foe.dead == 1 and row(1)[2] == k1 + 1, "the host's bullet: his: " .. row(1)[2])
+foe = enemy(7000)
+score.hit(foe, 2, function() foe.health = 5 end) -- (down, not dead)
+score.count()
+check(row(2)[2] == k2 + 1, "a man down isn't a kill yet")
+foe.health = 0
+death(foe, nil, "bleed")
+score.count()
+check(row(2)[2] == k2 + 2, "bled out: whoever hurt him last")
+foe = enemy(7500)
+guard._within("allied", blastOn, foe, nil, "artyExplosion")
+score.count()
+check(row(1)[2] == k1 + 1 and row(2)[2] == k2 + 2, "artillery's kill is nobody's")
+hers2.dead, hers2.health = 1, 0
+score.count()
+score.count()
+check(row(2)[4] == lost2 + 1 and row(2)[3] == men2 - 1, "one of hers fell: counted once")
+check(row(1)[5] == false, "no TP in the campaign")
+-- the key, and the rows as a teammate takes them
+check(score.active() and not score.visible(), "closed at first")
+love.keypressed("l", "l", false)
+check(score.open and score.visible(), "L opens it")
+love.keypressed("l", "l", false)
+check(not score.open, "and closes it")
+pause = 1
+check(score.visible(), "there beside the pause menu")
+keyBoardShow = 1
+check(not score.visible(), "not over the keyboard map")
+pause, keyBoardShow = 0, 0
+local rows = score.rows
+score.onHostMessage({ t = "score", rows = { { 2, 1e12, 0 / 0, "x", false, 80 }, { 99, 1 }, "x", { 1, 2, 3, 4, 5, 6 } } })
+check(#score.rows == 1 and score.rows[1][2] == 99999 and score.rows[1][3] == 0 and score.rows[1][5] == false, "nonsense from the network is cleaned")
+score.onHostMessage({ t = "score", rows = 5 })
+check(#score.rows == 0, "or dropped")
+score.rows = rows
+-- a grenade in Classic: whose it was
+player.gameType = 1
+local noted = CampaignMemorial.grenade(hers, 10, 10)
+check(noted and guard._sourceOf(noted) == 2 and CampaignMemorial.grenade(german, 10, 10) == nil and CampaignMemorial.launch(hers) == nil,
+    "a grenade thrown in Classic is Ann's")
+player.gameType = 0
+
 -- moderation in the chat: /mute from the host, /kick refused to a non-moderator
 comms.command(1, "/mute ann")
 check(net.seats[2].muted == true, "the host's /mute ann mutes her")

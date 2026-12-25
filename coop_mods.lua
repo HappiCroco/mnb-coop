@@ -212,7 +212,7 @@ function mods.compare(hostList, friendList, friendName)
                 sev, text = 1, "only " .. friendName .. " has it" .. (code and " (runs on their screen only)" or " (pictures/sounds only)")
             end
         end
-        if sev then out[#out + 1] = { id = id, n = m.n or id, sev = sev, text = text } end
+        if sev then out[#out + 1] = { id = id, n = m.n or id, sev = sev, text = text, hv = h and h.v, fv = f and f.v } end
     end
     table.sort(out, function(a, b)
         if a.sev ~= b.sev then return a.sev > b.sev end
@@ -238,6 +238,36 @@ function mods.worst(diffs)
     local w = 0
     for _, d in ipairs(diffs or {}) do w = math.max(w, d.sev) end
     return w
+end
+
+-- The differences that matter (CHECK, SERIOUS) as chat lines naming the mods, for one side of the
+-- two: { { text, sev }, ... }, empty when nothing needs a look. who: the teammate's name on the
+-- host's screen, nil on the teammate's own.
+mods.NAMED = 8 -- mods named in one line
+function mods.messages(diffs, who)
+    local groups = { host = { sev = 0 }, friend = { sev = 0 }, versions = { sev = 0 } }
+    for _, d in ipairs(diffs or {}) do
+        if d.sev >= 2 then
+            local g = d.hv and d.fv and groups.versions or d.hv and groups.host or groups.friend
+            g.sev = math.max(g.sev, d.sev)
+            if g == groups.versions then
+                g[#g + 1] = who and ("%s (you %s, %s %s)"):format(d.n, d.hv, who, d.fv) or ("%s (host %s, you %s)"):format(d.n, d.hv, d.fv)
+            else
+                g[#g + 1] = d.n .. " " .. (d.hv or d.fv)
+            end
+        end
+    end
+    local out = {}
+    local function line(g, head)
+        if #g == 0 then return end
+        local names = table.concat(g, ", ", 1, math.min(#g, mods.NAMED))
+        if #g > mods.NAMED then names = names .. " and " .. (#g - mods.NAMED) .. " more" end
+        out[#out + 1] = { text = head .. names, sev = g.sev }
+    end
+    line(groups.host, who and (who .. " doesn't have these mods of yours: ") or "You don't have these mods of the host's: ")
+    line(groups.friend, who and ("You don't have these mods of " .. who .. "'s: ") or "The host doesn't have these mods of yours: ")
+    line(groups.versions, "Different mod versions: ")
+    return out
 end
 
 -- Tooltip lines: "SERIOUS  Name: text"

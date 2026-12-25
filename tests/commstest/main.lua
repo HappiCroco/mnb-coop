@@ -213,5 +213,35 @@ love.graphics.setCanvas()
 check(ok and #S().pings == 0 and #S().bubbles == 0, "later: the pings and bubbles are gone")
 love.keyboard.isDown = realIsDown
 
+-- ---- system messages
+comms.reset()
+comms.system("Ann joined\1 your game", 1)
+comms.system("Ann doesn't have these mods of yours: Zed 2.1", 2)
+comms.system("  ", 1)
+comms.system("odd kind", 9)
+local c = S().chat
+check(#c == 3 and c[1].text == "Ann joined  your game" or #c == 3 and c[1].text == "Ann joined your game", "kept in the chat, cleaned")
+check(c[1].sys == 1 and c[2].sys == 2 and c[3].sys == 1, "with their kinds")
+local function drawn(what)
+    local seen, was = false, love.graphics.print
+    love.graphics.print = function(t, ...) if tostring(t):find(what, 1, true) then seen = true end return was(t, ...) end
+    love.graphics.setCanvas(canvas)
+    local okd, errd = pcall(comms.draw)
+    love.graphics.setCanvas()
+    love.graphics.print = was
+    check(okd, "draws (" .. tostring(errd) .. ")")
+    return seen
+end
+check(drawn("Ann joined") and not drawn("Co-op:"), "shown without a name in front")
+clock = clock + 20
+comms.onClientMessage(2, { t = "comm", k = "chat", text = "hello" })
+clock = clock + 1
+check(not drawn("Ann joined") and drawn("Zed 2.1"), "a warning stays longer than the news")
+clock = clock + 11
+check(not drawn("hello") and not drawn("Zed 2.1"), "all gone later")
+comms.keypressed("return")
+check(drawn("Zed 2.1") and drawn("Ann joined"), "Enter shows them again")
+comms.keypressed("escape")
+
 print(("%d passed, %d failed"):format(passes, fails))
 love.event.quit(fails)

@@ -131,12 +131,26 @@ local function waitSec(s)
     while love.timer.getTime() - t0 < s do pump(1) end
 end
 
+-- system messages: each window's, by its net
+local told = {}
+local function listen(n)
+    told[n] = {}
+    n.onSystem = function(text) table.insert(told[n], text) end
+    return n
+end
+local function heard(n, what)
+    for _, l in ipairs(told[n]) do if l:find(what, 1, true) then return true end end
+    return false
+end
+listen(hostNet)
+
 -- ---- lobby with a join code (the default)
 check(hostNet.hostGame(PORT), "host opens port")
 local code = hostNet.joinCode
 check(type(code) == "string" and #code == 5, "join code made: " .. tostring(code))
 local c1, c2 = freshNet(), freshNet()
 clients = { c1, c2 }
+listen(c1) listen(c2)
 c1.join(ADDR .. "#" .. code:lower())
 pump(60)
 check(c1.role == "client" and c1.mySeat == 2, "client with code seated (" .. c1.status .. ")")
@@ -151,6 +165,7 @@ pump(60)
 check(c2.mySeat == 3 and hostNet.playerCount() == 3, "second client seated")
 waitSec(1.2)
 check(c1.playerCount() == 3 and c2.playerCount() == 3, "clients see 3 players")
+check(heard(hostNet, "joined your game") and heard(c1, "joined the game") and not heard(c2, "joined the game"), "who joined: told to the host and the others, not to himself")
 check(type(hostNet.modDiffs[2]) == "table" and type(c1.modDiffs[1]) == "table", "mod lists swapped at join (host per teammate, teammate against host)")
 -- READY (the host can't start until everyone is ready)
 check(not hostNet.readyToStart() and hostNet.status:find("to press READY") ~= nil, "host can't start before the teammates are ready")
@@ -333,10 +348,21 @@ hostNet.kick(3)
 pump(60)
 check(hostNet.seats[3] == nil and c2.role == "offline" and c2.status:find("removed") ~= nil, "kick: " .. c2.status)
 
+check(heard(hostNet, "was removed by the host") and heard(c1, "was removed by the host"), "everyone hears of it")
+
 -- leaving frees the seat
 hostNet.setLeader(2)
+local went = {}
+hostNet.onSeatWhere = function(seat, from, to) went = { seat, from, to } end
+c1.setWhere("battle")
+pump(30)
+c1.setWhere("lobby")
+pump(30)
+check(went[1] == 2 and went[2] == "battle" and went[3] == "lobby", "the host is told when a player goes from the battle to the lobby")
+hostNet.onSeatWhere = nil
 c1.leave()
 pump(60)
+check(heard(hostNet, "left the game") and not heard(hostNet, "lost connection"), "he left: " .. tostring(told[hostNet][#told[hostNet]]))
 check(hostNet.seats[2] == nil and hostNet.playerCount() == 1, "seat freed after leave")
 check(hostNet.leader == 1, "a game host who leaves: the host's campaign again")
 

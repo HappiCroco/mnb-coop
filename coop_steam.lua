@@ -419,7 +419,7 @@ function Transport:pump()
     for _, p in ipairs(byes) do
         if not p.closed then
             self:forget(p)
-            self.queue[#self.queue + 1] = { type = "disconnect", peer = p }
+            self.queue[#self.queue + 1] = { type = "disconnect", peer = p, data = 1 } -- (he left; no data: gone quiet)
         end
     end
     -- keep-alive, round trip, the joiner's repeated hi, and peers gone quiet

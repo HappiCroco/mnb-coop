@@ -86,13 +86,15 @@ In the host's battle, a teammate's **Esc** (or F10, or Space) opens their own me
 around or seem to ignore your orders, pick **Resync with the host**: your game gets the whole battle from the host
 again, and the battle waits for you meanwhile (a few seconds at most). Your game also does this by itself when its
 copy of the battle stops matching the host's (option **Automatic resync**, on by default).
+**L** opens and closes the team panel: every player's kills, men standing, men lost and ping, and TP in Classic. It is
+beside the pause menu too, for the host and for teammates.
 **Ctrl+F8** shows the connection (ping, how far behind you are).
 
 **Talking to your team.** **Middle mouse** puts a ping where you click; click twice quickly for **DANGER**. Hold **Z**
 (combat), **C** (supply) or **V** (talk) for a wheel of callouts and let go on one, or click it. Combat and supply
 callouts are pinned where the wheel opened, your nearest soldier shouts every callout, and talk ones go in the chat.
 Pings off the screen show as arrows at its edge. **Enter** opens the chat: Enter sends, Esc or Enter on an empty line
-closes it.
+closes it. The chat also says who joined, left, left the battle or lost connection; open it to read older lines again.
 
 In co-op Classic, **right-click one of your soldiers** to give him to another player: pick their name in the little
 menu, and he's theirs to command. **Ctrl and a number** (1 to 6) makes a group of your selected soldiers; the number
@@ -109,8 +111,9 @@ Not always. The host's game runs the battle; everyone else sees it and sends ord
   pictures or errors. Then everyone should install it.
 - **Different versions** of the same mod: update so everyone has the same one, to be safe.
 
-The lobby checks this for you when someone joins. A pop-up says if something needs a look, and a **!** appears on the
-player's card (orange: check it, red: serious). Hover the card to see which mod, on which side:
+The game checks this for you when someone joins. The chat names the mods that need a look, for the host and for the one
+who joined: missing ones, on whose side, and different versions. A **!** appears on the player's card too (orange: check
+it, red: serious). Hover the card to see every difference, the harmless ones too:
 
 | Says | Means |
 |---|---|

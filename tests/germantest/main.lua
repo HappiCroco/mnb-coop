@@ -318,6 +318,22 @@ check(special("jager", "ambush", function() -- nobody there to stop them
 end) == 5, "ambush: two lorries got through, lost")
 check(special("jager", "ambush", SOLVE.ambush) == 4, "ambush: won")
 
+-- a very hard one won counts as three patrols for everyone's men (German Side 0.23.5): the one from its start, two more
+if G.war.PATROLS then
+    local set, yours
+    check(special("ss", "bunker", function(m)
+        if not set then
+            set, yours = true, mine(1)
+            for _, t in ipairs(mine()) do t.patrols, t.awards = 8, {} end
+        end
+        SOLVE.bunker(m)
+    end, 4) == 4, "a very hard bunker line: won")
+    local hers
+    for _, s in ipairs(sent) do if s.seat == 2 and s.msg.t == "results" then hers = s.msg.soldiers[1].soldier end end
+    check(yours.patrols == 10 and hasAward(yours, "Combat Veteran"), "yours: 8 and 2 more, and the medal for ten: " .. yours.patrols)
+    check(hers and hers.patrols == 10 and hasAward(hers, "Combat Veteran"), "Ann's go home with them too: " .. tostring(hers and hers.patrols))
+end
+
 -- what a hard card pays, and how tough it is
 local pays = {}
 for level = 1, 4 do

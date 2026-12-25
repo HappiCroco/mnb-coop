@@ -43,6 +43,23 @@ d = mods.compare(host, friend, "Ann")
 check(mods.summary(d) == "Mods differ: 1 serious, 2 fine", "summary: " .. mods.summary(d))
 check(mods.worst(d) == 3 and #mods.lines(d) == 3 and mods.lines(d)[1]:find("^SERIOUS  Big Guns"), "tooltip lines")
 
+-- 2b. the chat lines: which mods, and on whose side
+local m = mods.messages(d, "Ann")
+check(#m == 1 and m[1].sev == 3 and m[1].text == "Different mod versions: Big Guns (you 1.2.0, Ann 1.1.0)", "host's line: " .. tostring(m[1] and m[1].text))
+m = mods.messages(mods.compare(host, friend, "you"))
+check(m[1].text == "Different mod versions: Big Guns (host 1.2.0, you 1.1.0)", "teammate's line: " .. m[1].text)
+local two = { unknown[1], { id = "zed", n = "Zed", v = "2.1", c = true, co = "both" } }
+m = mods.messages(mods.compare(two, {}, "Ann"), "Ann")
+check(#m == 1 and m[1].sev == 3 and m[1].text == "Ann doesn't have these mods of yours: Zed 2.1, New Units 1.0", "missing on the teammate, worst first: " .. m[1].text)
+m = mods.messages(mods.compare(two, {}, "you"))
+check(m[1].text == "You don't have these mods of the host's: Zed 2.1, New Units 1.0", "the same, told to the teammate")
+m = mods.messages(mods.compare({}, two, "Ann"), "Ann")
+check(#m == 1 and m[1].text == "You don't have these mods of Ann's: Zed 2.1", "only the ones that matter: " .. m[1].text)
+check(#mods.messages(mods.compare(host, host, "Ann"), "Ann") == 0 and #mods.messages(nil) == 0, "same mods: nothing said")
+local lots = {}
+for i = 1, 11 do lots[i] = { id = "m" .. i, n = "M" .. i, v = "1", c = true } end
+check(mods.messages(mods.compare(lots, {}, "Ann"), "Ann")[1].text:find(" and 3 more$"), "a long list is cut")
+
 -- 3. a list from the network is cleaned
 local dirty = mods.clean({ { id = ("x"):rep(500), v = 5, c = "yes", co = "everyone" }, "junk", { n = "no id" } })
 check(#dirty == 1 and #dirty[1].id == 40 and dirty[1].v == "?" and dirty[1].c == false and dirty[1].co == nil,

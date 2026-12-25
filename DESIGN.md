@@ -1114,6 +1114,30 @@ grunt". Ribbons stay as they are. `coop_command.lua` holds the tree, its rules a
 - FIREPOWER is raw stats, kept small (percent of the soldier's own aim, not points of it) so the HARD/BRUTAL work of
   1.8.2 isn't undone. Not yet: tuning the rate after real sessions.
 
+## The team panel (2026-12-25)
+Owner: a key for the leaderboards ("Maybe L"), and the same beside the pause menu for host and client. `coop_score.lua`.
+- One row a player in lobby order: kills, men standing, men lost, TP (Classic), ping. No ranking: a team list, so nobody
+  races for kills. Tab stays the game's (faces and minimap).
+- The host counts and sends the rows once a second. A kill goes to whoever's man hurt the enemy last (soldierHit, cqc, and
+  blasts through coop_guard's cause), found when the enemy is dead: bleeding out counts. Vehicles, planes and support calls
+  count for nobody. The game's own soldier.kills only knows bullets, and is a career number.
+- `death()` isn't wrapped: German Side wraps it five times, and burns and gibs go past it anyway.
+- For Classic, `CampaignMemorial.grenade` notes who threw a grenade there too, so protectTeammates now covers those. Rifle
+  grenades in Classic still count for nobody (their note goes through `launch`, which must stay empty there).
+- Happi Tweaks' message log had L: it is on K now. Tests: guardtest, screentest/pairScore.lua.
+
+## System messages (2026-12-25)
+Owner: "player X joined your game, player Y left your game", kept, and a warning that names the missing mods. They are chat
+lines without a name in front (`comms.system`, so no player can fake one): gold for news (12 s), orange and red for mods
+(25 s, CHECK and SERIOUS); Enter shows the last 12 lines again. In the menus the chat has a dark box behind it.
+- The host decides and tells everyone (`net.announce`, `{t = "sys", text}`): joined, left the game, lost connection, was
+  removed by X, was disconnected (bad messages), left the battle (his place goes from "battle" to elsewhere while the
+  battle runs, `net.onSeatWhere`; Recon has its own notice). Left or lost: a teammate who leaves says goodbye with
+  enet's disconnect data 1 (Steam: its "bye"); a crash or a dead line has none, and shows after `net.TIMEOUT`.
+- Mods (`modcheck.messages`): only CHECK and SERIOUS ones, each side told in its own words, nobody else. It replaced the
+  "hover the card" pop-up. The card's tooltip still lists the harmless ones.
+- Tests: `modtest`, `commstest`, `cooptest`, two windows with `screentest/pairSystem.lua`.
+
 ## Teammate communication: pings, callout wheels, chat (1.8.0, 2026-12-20)
 The owner's ask: "middle mouse for pinging... once for attention and twice for danger", wheels of specific messages on
 keys, Enter for chat, the game's own icons. `coop_comms.lua`; headless `tests/commstest`; drawn on the real game by
