@@ -34,7 +34,9 @@ comms.WHEELS = {
 
 comms.CHAT_MAX = 120       -- letters a chat line
 comms.CHAT_SHOWN = 10      -- seconds a line stays (then fades for one)
-comms.CHAT_LINES = 6       -- lines shown (8 while typing)
+comms.CHAT_LINES = 6       -- lines shown (12 while typing)
+comms.SYSTEM_SHOWN = { 12, 25, 25 }                                          -- seconds a system message stays, by kind:
+comms.SYSTEM_COLORS = { { 0.95, 0.8, 0.35 }, { 1, 0.6, 0.2 }, { 1, 0.35, 0.3 } } -- news, worth a look, serious
 comms.PING_LIFE = { look = 5, danger = 7, call = 6 }
 comms.PINGS_EACH = 3       -- a player's pings on the map at once (the oldest goes)
 comms.DOUBLE = 0.35        -- seconds between the two clicks of a DANGER ping
@@ -172,7 +174,17 @@ end
 
 local function addChat(seat, text, said)
     chat[#chat + 1] = { seat = seat, name = seatName(seat), text = text, at = now(), said = said }
-    while #chat > 30 do table.remove(chat, 1) end
+    while #chat > 60 do table.remove(chat, 1) end
+end
+
+-- A line nobody typed: who joined or left, which mods are missing (coop_net.lua). It has no name in
+-- front, so no player can write one. Read again like the rest of the chat: Enter.
+function comms.system(text, kind)
+    text = comms.cleanText(text, 400)
+    if text == "" then return end
+    addChat(0, text)
+    chat[#chat].sys = comms.SYSTEM_COLORS[kind] and kind or 1
+    sound("perkClick", 0.7)
 end
 
 local function addPing(seat, p)
@@ -661,24 +673,32 @@ local function drawChat(t, gw, gh)
         love.graphics.setFont(f)
     end
     local lines = {}
-    local most = typing and 8 or comms.CHAT_LINES
+    local most = typing and 12 or comms.CHAT_LINES
     for k = #chat, 1, -1 do
         local e = chat[k]
         local age = t - e.at
-        local a = typing and 1 or math.min(1, comms.CHAT_SHOWN + 1 - age)
+        local a = typing and 1 or math.min(1, (comms.SYSTEM_SHOWN[e.sys] or comms.CHAT_SHOWN) + 1 - age)
         if a > 0 then
-            local _, wrapped = f:getWrap(e.name .. ": " .. e.text, width)
+            local _, wrapped = f:getWrap(e.sys and e.text or e.name .. ": " .. e.text, width)
             for j = #wrapped, 1, -1 do
                 table.insert(lines, 1, { e = e, text = wrapped[j], first = j == 1, a = a })
             end
         end
-        if #lines >= most or (not typing and age > comms.CHAT_SHOWN + 1) then break end
+        if #lines >= most then break end
     end
     while #lines > most do table.remove(lines, 1) end
     local y = baseY - 6 - #lines * lh
+    if #lines > 0 and not comms.inBattle() then -- (the menus have text of their own under it)
+        local w, a = 0, 0
+        for _, l in ipairs(lines) do w, a = math.max(w, f:getWidth(l.text)), math.max(a, l.a) end
+        love.graphics.setColor(0.05, 0.05, 0.05, 0.94 * a)
+        love.graphics.rectangle("fill", 14, y - 4, w + 14, #lines * lh + 6, 3, 3)
+    end
     for _, l in ipairs(lines) do
         local c = seatColor(l.e.seat)
-        if l.first then
+        if l.e.sys then
+            outlined(l.text, 20, y, comms.SYSTEM_COLORS[l.e.sys], l.a)
+        elseif l.first then
             local name = l.e.name .. ": "
             outlined(name, 20, y, c, l.a)
             local rest = l.text:sub(#name + 1)

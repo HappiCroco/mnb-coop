@@ -8,6 +8,7 @@
 --   coop_net     enet connection + lobby session
 --   coop_profile Steam name/avatar, face, showcase, co-op settings file
 --   coop_lobby   the Multiplayer page on the main menu
+--   coop_score   the team panel (kills, men, TP, ping): L, and beside the pause menus
 --   coop_hud     network stats panel (ping, up/down rates), option or Ctrl+F8
 --   coop_campaign the co-op campaign: the game's campaign on its own save files
 --   coop_settings the host's mod settings on teammates' windows during its battle
@@ -30,6 +31,7 @@ local battle = require("includes/mods/mnb_coop/coop_battle")
 local squad = require("includes/mods/mnb_coop/coop_squad")
 local defense = require("includes/mods/mnb_coop/coop_defense")
 local wallet = require("includes/mods/mnb_coop/coop_wallet")
+local score = require("includes/mods/mnb_coop/coop_score") -- the team panel: L, and beside the pause menus
 local qmInput = require("includes/mods/mnb_coop/coop_qminput")
 require("includes/mods/mnb_coop/coop_qmmenu") -- QuarterMaster's mod settings pages on game 1.0
 local ribbons = require("includes/mods/mnb_coop/coop_ribbons")
@@ -54,7 +56,7 @@ gate.install()
 net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, recon = recon, version = net.VERSION }
+    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, score = score, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, recon = recon, version = net.VERSION }
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
 -- love.load (main.lua:29), which runs after this file: so ours starts on the first frame.
@@ -173,6 +175,7 @@ battle.onStopView = function(why)
     local oks, errs = pcall(modSettingsSync.restore) -- this player's own mod settings again
     if not oks then print("[mnb_coop] mod settings: " .. tostring(errs)) end
     wallet.clientReset()
+    score.reset()
     menuPage = lobby.page
     net.status = "Back in the lobby: " .. tostring(why)
     recon.onStopView() -- (a patrol that is over: its report, on Recon's table)
@@ -192,16 +195,25 @@ net.onHostMessage = function(msg)
     if msg.t == "prompt" then return squad.onPrompt(msg) end -- my armed skill/item (aiming cursor)
     if msg.t == "ui" then return squad.onUi(msg) end         -- my HUD menu page after a button
     if msg.t == "wallet" then return wallet.onHostMessage(msg) end -- my own TP (Classic wallets)
+    if msg.t == "score" then return score.onHostMessage(msg) end -- the team panel's rows
     if msg.t == "settings" then return modSettingsSync.onHostMessage(msg) end -- the host's mod settings
     if msg.t == "comm" then return comms.onHostMessage(msg) end -- a teammate's ping, callout or chat line
     return battleHostMessage(msg)
 end
 net.onWelcome = function() campaign.sendRoster() end -- my top soldiers to the host
+net.onSystem = comms.system -- who joined or left, which mods are missing: in the chat
+-- a teammate back in the lobby while the battle goes on (Recon says it itself, with whose men they are now)
+net.onSeatWhere = function(seat, from, to)
+    if from == "battle" and to ~= "battle" and battle.hostActive and player.gameState == 0 and not recon.on then
+        net.announce(net.seats[seat].name .. " left the battle")
+    end
+end
 net.onSeatLeft = function(seat)
     pcall(recon.onSeatLeft, seat)
     squad.forgetSeat(seat)
     modSettingsSync.forgetSeat(seat)
     wallet.forgetSeat(seat)
+    score.forgetSeat(seat)
     campaign.onSeatLeft(seat)
 end
 local battleReset = net.onReset
@@ -492,6 +504,8 @@ function love.update(dt, ...)
         if not okl then print("[mnb_coop] leavers: " .. tostring(errl)) end
     end
     if net.role == "host" then
+        local oks, errs = pcall(score.hostUpdate)
+        if not oks then print("[mnb_coop] team panel: " .. tostring(errs)) end
         local ok, err = pcall(battle.hostUpdate, dt)
         if not ok then print("[mnb_coop] battle sync: " .. tostring(err)) end
     end
@@ -703,6 +717,12 @@ soldierHit = campaign.wrapHit(soldierHit, function(id)
     local i = convertedId(id)
     return i and player.deployedTroops[i]
 end)
+-- ... and whose kill it is, for the team panel (coop_score.lua; blasts: coop_guard.lua)
+cqc = score.wrapHit(cqc)
+soldierHit = score.wrapHit(soldierHit, function(id)
+    local i = convertedId(id)
+    return i and player.deployedTroops[i]
+end)
 
 -- weaponFiring (urb_engine.lua:9607) measures the shot only when targetPointer > 0, then
 -- compares the distance anyway: a soldier aiming at a troop whose id is 0 or below crashed
@@ -824,6 +844,7 @@ local function onKeypressed(key, ...)
     if okk and usedk then return end
     if hud.keypressed(key) then return end
     if cheats.keypressed(key) then return end -- F6: the test cheat panel
+    if score.keypressed(key, ...) then return end -- L: the team panel
     -- G: give TP to the next player (Classic wallets, coop_wallet.lua)
     if key == wallet.GIVE_KEY and wallet.keypressed(key) then return end
     if battle.viewing then
@@ -989,6 +1010,8 @@ function love.draw(...)
         local okj, errj = pcall(lobby.drawJoin) -- the pre-join screen: no soldiers of mine in it yet
         if not okj then print("[mnb_coop] pre-join: " .. tostring(errj)) end
     end
+    local oks, errs = pcall(score.draw) -- the team panel
+    if not oks then print("[mnb_coop] team panel: " .. tostring(errs)) end
     local okm2, errm2 = pcall(comms.draw) -- pings, callouts, the wheel, chat
     if not okm2 then print("[mnb_coop] comms: " .. tostring(errm2)) end
     local ok, err = pcall(hud.draw)

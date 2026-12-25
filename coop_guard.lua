@@ -114,7 +114,24 @@ function guard.install(squadModule)
                 if type(current) == "number" then guard.blocked[current] = (guard.blocked[current] or 0) + 1 end
                 return
             end
+            local score = mnbCoop and mnbCoop.score
+            if score then return score.hit(dude, current, coopExploDamageCheck, dude, explo, ...) end -- (the team panel's kills)
             return coopExploDamageCheck(dude, explo, ...)
+        end
+    end
+    -- The game notes who threw a grenade in the campaign only, for its letters home. In Classic too, for your
+    -- side's men: without it their blasts were nobody's, so they hurt teammates' men and counted for nobody.
+    -- (Only a throw's note: Memorial.launch must stay empty in Classic, ai.lua ~692 passes the soldier instead.)
+    local memorial = rawget(_G, "CampaignMemorial")
+    if type(memorial) == "table" and type(memorial.grenade) == "function" then
+        local coopGrenade = memorial.grenade
+        function memorial.grenade(source, ...)
+            local noted = coopGrenade(source, ...)
+            if noted == nil and type(source) == "table" and source.faction == "allied" and source.id and type(player) == "table"
+                and player.gameType == 1 and net.role == "host" and net.playerCount() > 1 then
+                noted = { x = source.x, y = source.y, id = source.id, faction = source.faction }
+            end
+            return noted
         end
     end
     -- A strike only queues its blasts (player.delayedAction, run seconds later by delayUpdate): until

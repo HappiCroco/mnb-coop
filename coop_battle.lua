@@ -2266,6 +2266,9 @@ local function menuRects()
     return out
 end
 
+-- teammate: the host has paused the battle
+function battle.hostIsPaused() return C ~= nil and C.hostPaused == true end
+
 function battle.openMenu(on)
     battle.menuOpen = on and C ~= nil or false
 end

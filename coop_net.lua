@@ -21,14 +21,20 @@ local net = {}
 -- teammate: [1] = theirs against the host's. Swapped at hello / welcome.
 net.modDiffs = {}
 
-local function noteMods(diffs, who)
-    if #diffs == 0 or modcheck.worst(diffs) < 2 then return end
-    if mnbCoop and mnbCoop.notice then
-        mnbCoop.notice(who .. ": " .. modcheck.summary(diffs) .. " (hover the card)")
-    end
+-- System messages: lines in the chat that nobody typed ("Ann joined the game"). kind: 1 news,
+-- 2 worth a look, 3 serious. net.onSystem(text, kind) shows one (coop_comms.lua).
+local function system(text, kind)
+    if not net.onSystem then return end
+    local ok, err = pcall(net.onSystem, text, kind or 1)
+    if not ok then print("[mnb_coop] system message: " .. tostring(err)) end
 end
 
-net.VERSION = "1.15.2" -- co-op protocol; must match on both sides
+-- which mods are missing, and on whose side (who: see modcheck.messages)
+local function noteMods(diffs, who)
+    for _, m in ipairs(modcheck.messages(diffs, who)) do system(m.text, m.sev) end
+end
+
+net.VERSION = "1.16.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -420,6 +426,8 @@ end
 --   net.onReset()                     the session closed (left, kicked, disconnected, new lobby)
 --   net.onClientMessage(seat, msg)    host: an order from a seated player; returns true if understood
 --   net.onSeatLeft(seat)              host: a seated player left or was removed
+--   net.onSeatWhere(seat, from, to)   host: a player went somewhere else (net.WHERE)
+--   net.onSystem(text, kind)          a system message for this screen
 --   net.onWelcome()                   client: the host gave us a seat
 
 -- ---------------------------------------------------------------- GUARD
@@ -443,7 +451,7 @@ local CODE_CHARS = "ACDEFGHJKMNPQRTUVWXY34679" -- no look-alikes (0/O, 1/I, 5/S,
 local hostDisconnect                           -- defined below
 
 local function drop(peer, why)
-    if peerSeat[peer] then hostDisconnect(peer) end
+    if peerSeat[peer] then hostDisconnect(peer, "was disconnected (bad messages)") end
     guard[peer] = nil
     clearLanes(peer)
     pcall(peer.disconnect_now, peer)
@@ -613,7 +621,7 @@ function net.modAction(by, act, target)
     if by ~= 1 and s.mod then return false, "only the host can do that to a moderator" end
     local who = by == 1 and "the host" or ("moderator " .. tostring(net.seats[by] and net.seats[by].name))
     if act == "kick" then
-        net.kick(target, "Removed from the lobby by " .. who)
+        net.kick(target, "Removed from the lobby by " .. who, who)
     elseif act == "mute" or act == "unmute" then
         s.muted = act == "mute" or nil
         net.status = s.name .. (s.muted and " was muted by " or " was unmuted by ") .. who
@@ -703,8 +711,10 @@ local function hostReceive(peer, msg)
         -- the mod check: their list against ours (an older co-op sends none: no check)
         local mine, theirs = modcheck.mine(), modcheck.clean(msg.mods)
         net.modDiffs[free] = (mine and theirs) and modcheck.compare(mine, theirs, card.name) or nil
-        if net.modDiffs[free] then noteMods(net.modDiffs[free], card.name) end
         send(peer, { t = "welcome", seat = free, mods = mine or nil })
+        system(card.name .. " joined your game")
+        broadcast({ t = "sys", text = card.name .. " joined the game" }, peer)
+        if net.modDiffs[free] then noteMods(net.modDiffs[free], card.name) end
         -- everyone's avatar to the newcomer
         for s, bytes in pairs(avatarBytes) do send(peer, { t = "avatar", seat = s, data = bytes }) end
         net.status = card.name .. " joined"
@@ -721,9 +731,11 @@ local function hostReceive(peer, msg)
         lastLobbySent = 0
     elseif msg.t == "where" then
         -- where this player is (lobby, campaign, battle report...), shown on their card
-        if net.WHERE[msg.w] and net.seats[seat].where ~= msg.w then
+        local from = net.seats[seat].where
+        if net.WHERE[msg.w] and from ~= msg.w then
             net.seats[seat].where = msg.w
             lastLobbySent = 0
+            if net.onSeatWhere then pcall(net.onSeatWhere, seat, from, msg.w) end
         end
     elseif msg.t == "card" then
         local card = cleanCard(msg.card)
@@ -753,7 +765,15 @@ local function hostReceive(peer, msg)
     end
 end
 
-function hostDisconnect(peer)
+-- Host: a system message for everyone here.
+function net.announce(text, kind)
+    if net.role ~= "host" then return end
+    system(text, kind)
+    broadcast({ t = "sys", text = text })
+end
+
+-- how: what everyone reads after his name
+function hostDisconnect(peer, how)
     local seat = peerSeat[peer]
     if not seat then return end
     local name = net.seats[seat] and net.seats[seat].name or "A player"
@@ -762,6 +782,7 @@ function hostDisconnect(peer)
     if net.leader == seat then net.leader, net.resume = 1, nil end -- the game host left: the campaign is ours again
     broadcast({ t = "gone", seat = seat })
     net.status = name .. " left"
+    net.announce(name .. " " .. (how or "left the game"))
     lastLobbySent = 0
     if net.onSeatLeft then
         local ok, err = pcall(net.onSeatLeft, seat)
@@ -778,7 +799,7 @@ local function clientReceive(msg)
         net.status = "Connected"
         local mine, hostMods = modcheck.mine(), modcheck.clean(msg.mods)
         net.modDiffs = { [1] = (mine and hostMods) and modcheck.compare(hostMods, mine, "you") or nil }
-        if net.modDiffs[1] then noteMods(net.modDiffs[1], "The host") end
+        if net.modDiffs[1] then noteMods(net.modDiffs[1]) end
         local bytes = profile.avatarBytes()
         if bytes then
             send(server, { t = "avatar", data = bytes })
@@ -834,6 +855,8 @@ local function clientReceive(msg)
             avatarImages[seat] = profile.imageFromBytes(msg.data, "seat" .. seat)
             if net.seats[seat] then net.seats[seat].avatar = avatarImages[seat] end
         end
+    elseif msg.t == "sys" then
+        if type(msg.text) == "string" then system(msg.text, 1) end
     elseif msg.t == "gone" then
         local seat = tonumber(msg.seat)
         if seat and net.seats[seat] ~= nil then net.seats[seat], avatarImages[seat] = nil, nil end
@@ -847,7 +870,7 @@ end
 local function reset(status)
     if host or shost then
         for _, peer in pairs(seatPeer) do pcall(peer.disconnect_now, peer) end
-        if server then pcall(server.disconnect_now, server) end
+        if server then pcall(server.disconnect_now, server, 1) end -- (1: left; a lost line says 0)
         if host then
             pcall(host.flush, host)
             pcall(host.destroy, host)
@@ -930,15 +953,16 @@ function net.parseAddress(text)
     return text, net.DEFAULT_PORT, code and code:upper()
 end
 
--- Host: throw a player out; they can't come back into this lobby. `why`: what they are told.
-function net.kick(seat, why)
+-- Host: throw a player out; they can't come back into this lobby. `why`: what they are told;
+-- `by`: who did it, for the others.
+function net.kick(seat, why, by)
     if net.role ~= "host" or seat == 1 then return end
     local peer, s = seatPeer[seat], net.seats[seat]
     if not peer then return end
     if s and s.steamId then kickedIds[s.steamId] = true end
     send(peer, { t = "refuse", why = type(why) == "string" and why:sub(1, 200) or "The host removed you from this lobby" })
     pcall(host.flush, host)
-    hostDisconnect(peer)
+    hostDisconnect(peer, "was removed by " .. (by or "the host"))
     guard[peer] = nil
     peer:disconnect_later()
     net.status = (s and s.name or "Player") .. " was removed"
@@ -1322,7 +1346,7 @@ function serviceAll(h)
             clearLanes(ev.peer)
             if net.role == "host" then
                 guard[ev.peer] = nil
-                hostDisconnect(ev.peer)
+                hostDisconnect(ev.peer, ev.data == 1 and "left the game" or "lost connection")
             else
                 local why = net.status:find("^Refused") and net.status or
                     (net.role == "connecting" and "Could not reach the host" or "Disconnected from the host")
