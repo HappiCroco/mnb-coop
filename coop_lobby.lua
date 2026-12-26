@@ -440,11 +440,21 @@ function lobby.onClientMessage(seat, msg)
     return true
 end
 
+-- A lobby for more players than there is room for cards (a mod raised the seats, coop_net.lua): the host's card,
+-- and everybody else on a small tile beside it.
+local function crowd() return net.MAX_SEATS > 3 end
+local function seatBox(i)
+    if i == 1 or not crowd() then return CARD.x + (i - 1) * CARD.step, CARD.y, CARD.w, CARD.h end
+    local across = net.MAX_SEATS > 49 and 9 or 8
+    local w, h = GAMES.w / across, math.min(84, GAMES.h / math.ceil((net.MAX_SEATS - 1) / across))
+    return GAMES.x + (i - 2) % across * w, GAMES.y + math.floor((i - 2) / across) * h, w - 4, h - 4
+end
+
 -- The server host's pick, on the lobby's cards.
 function lobby.canLead(i)
-    return net.role == "host" and not net.stage and net.playerCount() > 1 and net.seats[i] ~= nil and net.leader ~= i
+    return not crowd() and net.role == "host" and not net.stage and net.playerCount() > 1 and net.seats[i] ~= nil and net.leader ~= i
 end
-for i = 1, 4 do
+for i = 1, net.SEATS_MOST do
     _G["coopLead" .. i .. "Button"] = function()
         if not lobby.canLead(i) then return end
         click()
@@ -951,6 +961,10 @@ end
 
 local function cardMenuRect(i)
     local n = #cardMenuItems(i)
+    if crowd() then
+        local x, y, _, h = seatBox(i)
+        return math.min(x, GAMES.x + GAMES.w - CARD.w + 24), y + h + 2, CARD.w - 24, n * 36 + 8
+    end
     return CARD.x + (i - 1) * CARD.step + 12, CARD.y + 40, CARD.w - 24, n * 36 + 8
 end
 
@@ -1006,7 +1020,7 @@ local function seatClick(i)
         coopInviteButton() -- an open seat
     end
 end
-for i = 1, 4 do
+for i = 1, net.SEATS_MOST do
     _G["coopSeat" .. i .. "Button"] = function() seatClick(i) end
     _G["coopChip" .. i .. "Button"] = function() end -- (the small ones in the header only tell)
 end
@@ -1080,7 +1094,7 @@ local function registerRoom()
                 if isMe(i) then break end
             end
         end
-        local y = ROW.y + (me - 1) * ROW.step
+        local y = ROW.y + (math.min(me, 3) - 1) * ROW.step -- (three rows are drawn)
         local share = campaign.share()
         for k = 1, 6 do
             local s = campaign.cardSoldier(campaign.profile, campaign.PRIORITY[k])
@@ -1220,8 +1234,9 @@ local function registerLobby()
         end
     end
     for i = 1, showGames() and 1 or net.MAX_SEATS do
-        local x, strip = CARD.x + (i - 1) * CARD.step, lobby.canLead(i)
-        addButton(x, CARD.y, CARD.w, strip and CARD.lead - 4 or CARD.h, "coopSeat" .. i, seatTip(i))
+        local strip = lobby.canLead(i)
+        local x, y, w, h = seatBox(i)
+        addButton(x, y, w, strip and CARD.lead - 4 or h, "coopSeat" .. i, seatTip(i))
         if strip then
             addButton(x + 12, CARD.y + CARD.lead, CARD.w - 24, CARD.leadH, "coopLead" .. i, i == 1
                 and "Play your own campaign again"
@@ -1315,7 +1330,7 @@ function lobby.registerButtons()
         for _, t in ipairs(tabRects()) do addButton(t.x, t.y, t.w, t.h, t.off and "coopNothing" or ("coopTab_" .. t.id), t.tip) end
     end
     if at ~= "lobby" then
-        for i = 1, net.MAX_SEATS do
+        for i = 1, math.min(3, net.MAX_SEATS) do -- (there is room for three)
             if seatCard(i) and net.role ~= "offline" and net.role ~= "connecting" then addButton(CHIP.x + (i - 1) * CHIP.step, CHIP.y, CHIP.w, CHIP.h, "coopChip" .. i, seatTip(i):gsub("\nClick[^\n]*$", "")) end
         end
     end
@@ -1766,7 +1781,7 @@ local function drawEditFlag(i, x, y)
 end
 
 local function drawChips()
-    for i = 1, net.MAX_SEATS do
+    for i = 1, math.min(3, net.MAX_SEATS) do
         local s = seatCard(i)
         local x, y = CHIP.x + (i - 1) * CHIP.step, CHIP.y
         if s and net.role ~= "offline" and net.role ~= "connecting" then
@@ -1835,7 +1850,7 @@ end
 local function barTip()
     for _, t in ipairs(tabRects()) do if ui.hovered(t.x, t.y, t.w, t.h) then return t.tip end end
     if net.role == "offline" or net.role == "connecting" then return end
-    for i = 1, net.MAX_SEATS do
+    for i = 1, math.min(3, net.MAX_SEATS) do
         if seatCard(i) and ui.hovered(CHIP.x + (i - 1) * CHIP.step, CHIP.y, CHIP.w, CHIP.h) then
             return (seatTip(i):gsub("\nClick[^\n]*$", ""))
         end
@@ -1856,6 +1871,31 @@ local function drawCommand()
 end
 
 -- ---------------------------------------------------------------- drawing: the lobby
+local function drawCardMenu(i)
+    local mx, my, mw, mh = cardMenuRect(i)
+    ui.panel(mx, my, mw, mh, ui.HEADER)
+    for k, item in ipairs(cardMenuItems(i)) do
+        ui.button(mx + 4, my + 4 + (k - 1) * 36, mw - 8, 32, item[2], { primary = item[3], size = { "small", "tiny" } })
+    end
+end
+
+local function drawTile(i)
+    local x, y, w, h = seatBox(i)
+    local s = seatCard(i)
+    local hot = ui.hovered(x, y, w, h)
+    ui.color(hot and ui.RAISED or ui.PANEL, s and 1 or 0.45)
+    love.graphics.rectangle("fill", x, y, w, h)
+    if not s then return end
+    local size = h - 20
+    drawAvatar(s, x + (w - size) / 2, y + 4, size)
+    ui.color(seatColor(i))
+    love.graphics.rectangle("fill", x, y, w, 3)
+    local _, color = seatState(i, s)
+    ui.line(s.name, x + 1, y + h - 15, w - 2, "center", "tiny", isMe(i) and ui.GOLD or s.ready and net.stage and color or ui.TEXT)
+    drawModFlag(i, x + w - 18, y + 3)
+    drawEditFlag(i, x, y + 3)
+end
+
 local function drawSeat(i)
     local x, y, w, h = CARD.x + (i - 1) * CARD.step, CARD.y, CARD.w, CARD.h
     local s = seatCard(i)
@@ -1906,13 +1946,7 @@ local function drawSeat(i)
         love.graphics.rectangle("fill", x + (w - tw) / 2, y + 120, tw, 16)
         ui.line(label, x + (w - tw) / 2, y + 120, tw, "center", "tiny", ui.BG)
     end
-    if lobby.cardMenu == i then
-        local mx, my, mw, mh = cardMenuRect(i)
-        ui.panel(mx, my, mw, mh, ui.HEADER)
-        for k, item in ipairs(cardMenuItems(i)) do
-            ui.button(mx + 4, my + 4 + (k - 1) * 36, mw - 8, 32, item[2], { primary = item[3], size = { "small", "tiny" } })
-        end
-    end
+    if lobby.cardMenu == i then drawCardMenu(i) end
 end
 
 local function drawConnection()
@@ -2080,7 +2114,13 @@ local function drawLobby()
         drawSeat(1)
         drawGames()
     else
-        for i = 1, net.MAX_SEATS do drawSeat(i) end
+        if crowd() then
+            drawSeat(1)
+            for i = 2, net.MAX_SEATS do drawTile(i) end
+            if lobby.cardMenu and seatCard(lobby.cardMenu) then drawCardMenu(lobby.cardMenu) end
+        else
+            for i = 1, net.MAX_SEATS do drawSeat(i) end
+        end
     end
     drawConnection()
     local lines = campaignLines()
@@ -2566,7 +2606,8 @@ local function drawRoom()
     local row = 0
     for i = 1, net.MAX_SEATS do
         local s = seatCard(i)
-        if s then
+        -- (three rows fit: mine first where there are more players)
+        if s and (not crowd() or isMe(i) or row < (seatCard(net.mySeat or 1) and i < (net.mySeat or 1) and 2 or 3)) then
             drawRow(i, s, ROW.y + row * ROW.step, op)
             row = row + 1
         end
@@ -2671,6 +2712,7 @@ function lobby.joinShown()
     if net.role ~= "client" or not (battle and battle.viewing) or battle.menuOpen then return false end
     if not campaign.active or type(campaign.profile) ~= "table" then return false end
     if type(player) ~= "table" or player.gameState ~= 0 or player.gameType ~= 0 then return false end
+    if type(player.coopMission) ~= "table" then return false end -- (another mod's battle, not one of the co-op campaign's)
     if battle.inDebrief and battle.inDebrief() then return false end
     return not inTheFight()
 end

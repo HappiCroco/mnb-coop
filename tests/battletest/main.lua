@@ -849,6 +849,262 @@ do
   T.setClient(savedC)
 end
 
+-- ---- each teammate's own update (1.18): what is far from their screen waits, merged, and nothing is lost
+do
+  local function both(target, a, b) T.applyDelta(target, a) T.applyDelta(target, b) return target end
+  local a, b = { w = T.DEL, hp = 3, n = { x = 1 } }, { w = { ammo = 5 }, n = { y = 2 } }
+  local x = both({ w = { ammo = 1, old = 1 }, n = {} }, a, b)
+  local y = { w = { ammo = 1, old = 1 }, n = {} }
+  T.applyDelta(y, codec.decode(codec.encode(T.mergeDelta(T.mergeDelta({}, a), b))))
+  check(x.w.ammo == 5 and x.w.old == nil and y.w.ammo == 5 and y.w.old == nil and y.n.x == 1 and y.n.y == 2 and y.hp == 3,
+    "two changes merged into one do what the two did, a table gone and back too")
+
+  local saved = { net.seats, net.sendRawTo, net.sendLooseTo, player, T.getClient(), rawget(_G, "addParticle"), love.timer.getTime }
+  local now = 5000
+  love.timer.getTime = function() return now end
+  local host = { gameState = 0, screenx = 0, screeny = 0, particles = {}, topParticles = {}, explosions = {}, deco = {},
+    deployedVehicles = {}, deployedTroops = { troop(1, 300, 300), troop(2, 9000, 300), troop(3, 9100, 300) } }
+  local thrown = {}
+  addParticle = function(p, kind, px, py, r) p.typez, p.x, p.y, p.rotationz, p.lifeSpan = kind, px, py, r, 200 thrown[#thrown + 1] = kind .. "@" .. px end
+  net.seats = { { name = "Host" }, { name = "Ann" } }
+  local out
+  net.sendRawTo = function(_, data) out = data end
+  local st = T.newCaptureState()
+  player = host
+  local h = { seq = 1, st = st, joiners = {}, lag = {}, snd = {}, pend = {} }
+  st.packets = true
+  T.setHost(h)
+  local real = { gameState = 1, screenx = 0 }
+  T.setClient(nil)
+  local first = codec.decode(T.pack(T.fullMessage(st), 6), codec.HOST_LIMITS)
+  player = real
+  battle.onHostMessage(first)
+  local mirror = player
+  -- one update to Ann: what she then has of soldier i
+  local function step(ps, snd)
+    now, h.seq = now + 0.03, h.seq + 1
+    player = host
+    local msg = T.capture(st)
+    msg.t, msg.n, msg.ht, msg.ps, msg.snd = "snap", h.seq, now, ps, snd
+    T.setHost(h)
+    T.sendUpdates(msg)
+    T.setHost(nil)
+    local m = codec.decode(out, codec.HOST_LIMITS)
+    if m.t == "z" then m = codec.decode(battle.unpackZ(m.z), codec.HOST_LIMITS) end
+    player = mirror
+    T.applySnap(m)
+    T.setHost(h)
+    return m
+  end
+  step()
+  T.setHost(h)
+  battle.noteView(2, { 0, 0, 1280, 720 })
+  host.deployedTroops[1].health, host.deployedTroops[2].health, host.deployedTroops[2].weapon.ammo = 50, 60, 3
+  step()
+  local men = mirror.deployedTroops
+  check(men[1].health == 50 and men[2].health == 100, "a man near her screen changes at once, one far away waits")
+  host.deployedTroops[2].health, host.deployedTroops[3].dead = 40, 1
+  step()
+  host.deployedTroops[4] = troop(4, 9200, 300)
+  local blood = { { "blood", 320, 300, 1 }, { "blood", 9000, 300, 1 }, { "blood", 9000, 300, 2, { scale = 3 } }, { "spark", 9000, 300, 2 } }
+  for i = 1, 3 do T.seedLife[blood[i]] = 200 end -- (the spark is over in no time)
+  local e = step({ particles = blood },
+    { { n = "testStep", v = 1, p = 1, k = "s", x = 9000, y = 300, f = 0.5 }, { n = "testLoop", v = 1, p = 1, i = 7, l = 1 } })
+  check(#mirror.deployedTroops == 4 and mirror.deployedTroops[4].id == 4, "somebody new is there at once, however far")
+  check(e.pb and #thrown == 1 and thrown[1] == "blood@320", "a look near her screen comes, one far away waits (" .. table.concat(thrown, " ") .. ")")
+  check(e.sb == nil and e.snd and #e.snd == 1 and e.snd[1].i == 7, "a sound out of earshot isn't sent, a loop always")
+  now = now + 1
+  local c = step()
+  check(c.ck ~= nil and c.ck == battle._fingerprint(mirror) and mirror.deployedTroops[2].health == 40 and mirror.deployedTroops[2].weapon.ammo == 3
+    and mirror.deployedTroops[3].dead == 1, "once a second all that waited comes, and the copy's fingerprint is the host's")
+  host.deployedTroops[2].health = 30
+  step()
+  check(mirror.deployedTroops[2].health == 40, "and waits again")
+  T.setHost(h)
+  battle.noteView(2, { 8700, 0, 1280, 720 })
+  local seen = step()
+  check(mirror.deployedTroops[2].health == 30, "at once when her camera goes there")
+  check(#thrown == 3 and thrown[2] == "blood@9000" and seen.pb and seen.ps, "with the blood that waited there")
+  T.setHost(nil)
+  T.setClient(saved[5])
+  net.seats, net.sendRawTo, net.sendLooseTo, player, addParticle, love.timer.getTime = saved[1], saved[2], saved[3], saved[4], saved[6], saved[7]
+end
+
+-- ---- another mod's fields (1.18): what only the host reads isn't sent, what may be late waits for its turn
+do
+  local savedP = player
+  mnbCoopExtensions = { sync = {
+    { battle = { theirMod = { plans = "host", score = "slow" } }, units = { theirMod = { path = "host" }, theirNote = "slow" } },
+    { units = { theirMod = { mood = "slow" } } } } }
+  local man = troop(1, 10, 10)
+  man.theirMod, man.theirNote = { path = { 1, 2, 3 }, mood = 1, armour = 4 }, "a"
+  player = { gameState = 0, deployedTroops = { man }, theirMod = { plans = { { x = 1 } }, score = 5, side = "a" } }
+  local st = T.newCaptureState()
+  st.tick = 0
+  local first = T.capture(st)
+  local _, he = next(first.l.deployedTroops.e)
+  check(first.s.theirMod.plans == nil and first.s.theirMod.score == 5 and first.s.theirMod.side == "a" and he.theirMod.path == nil
+    and he.theirMod.mood == 1 and he.theirMod.armour == 4 and he.theirNote == "a", "a mod's own fields: the host's are left out, the rest goes")
+  local t = player.theirMod
+  t.plans, t.score, t.side, man.theirMod.path, man.theirMod.mood, man.theirNote = {}, 6, "b", {}, 2, "b"
+  local now, later, laterMan = T.capture(st), nil, nil
+  check(now.s.theirMod.side == "b" and now.s.theirMod.score == nil and not (now.l and now.l.deployedTroops), "the slow ones wait")
+  for _ = 1, 200 do
+    local m = T.capture(st)
+    if m.s and m.s.theirMod then later = m.s.theirMod end
+    if m.l and m.l.deployedTroops then _, laterMan = next(m.l.deployedTroops.e) end
+  end
+  check(later and later.score == 6 and later.plans == nil and laterMan and laterMan.theirNote == "b" and laterMan.theirMod.mood == 2
+    and laterMan.theirMod.path == nil, "and come in their turn")
+  mnbCoopExtensions = { sync = { { units = { theirRope = { ["#"] = { to = "host" } } }, lists = { theirMarks = { left = "slow" } } } } }
+  man.theirRope = { { to = 5, on = 1 } }
+  local mark = { x = 1, y = 2, left = 30 }
+  player = { gameState = 0, deployedTroops = { man }, theirMarks = { mark } }
+  st = T.newCaptureState()
+  st.tick = 0
+  local all, waits = T.capture(st), 0
+  local _, him = next(all.l.deployedTroops.e)
+  local _, it = next(all.l.theirMarks.e)
+  for _ = 1, 400 do
+    mark.left = mark.left - 0.05
+    local m = T.capture(st)
+    if not (m.l and m.l.theirMarks) then waits = waits + 1 end
+  end
+  check(him.theirRope[1].on == 1 and him.theirRope[1].to == nil and it.left == 30 and waits > 380 and waits < 400,
+    "a rule for every number, and one for another list")
+  -- a shot drawn by QuarterMaster notes whose it is; the stars over a dazed man turn on their own
+  man.star1, man.confused = 1, 2
+  player = { gameState = 0, deployedTroops = { man }, qmTopParticles = { { x = 1, y = 2, round = { speed = 5, qmBy = man } } } }
+  st = T.newCaptureState()
+  st.tick = 0
+  all = T.capture(st)
+  _, him = next(all.l.deployedTroops.e)
+  _, it = next(all.l.qmTopParticles.e)
+  man.star1 = 2
+  local turned = T.capture(st)
+  check(it.round.speed == 5 and it.round.qmBy == nil and him.star1 == 1 and not (turned.l and turned.l.deployedTroops),
+    "no soldier inside a shot, and a dazed man's stars go once")
+  -- seconds that run by themselves, and a number that has to change by much
+  local realTime, now = love.timer.getTime, 500
+  love.timer.getTime = function() return now end
+  mnbCoopExtensions = { sync = { { units = { act = { t = "down", age = "up", at = 10, z = 4 } } } } }
+  man = troop(2, 10, 10)
+  man.act = { t = 3, age = 0, at = 100, z = 0 }
+  player = { gameState = 0, deployedTroops = { man } }
+  st = T.newCaptureState()
+  st.tick = 0
+  local _, shown = next(T.capture(st).l.deployedTroops.e)
+  local mate, sends, worst = { act = shown.act }, 0, 0
+  local view = {}
+  local function go(rate)
+    now = now + 1 / 30
+    man.act.t, man.act.age, man.act.at = math.max(0, man.act.t - rate / 30), man.act.age + rate / 30, man.act.at + 0.5
+    local m, host = T.capture(st), player
+    player = { deployedTroops = { mate } }
+    T.runCounts(view, 1 / 30)
+    player = host
+    if m.l and m.l.deployedTroops then
+      local _, d = next(m.l.deployedTroops.e)
+      if d.act then sends = sends + 1 T.applyDelta(mate.act, d.act) end
+    end
+    worst = math.max(worst, math.abs(mate.act.t - man.act.t), math.abs(mate.act.age - man.act.age), math.abs(mate.act.at - man.act.at) / 50)
+  end
+  for _ = 1, 60 do go(1) end
+  local running = sends
+  for _ = 1, 60 do go(0) end
+  check(running <= 4 and sends > running and worst < 0.21, "seconds are counted by the teammate, and put right when the host's stand still"
+    .. (" (%d, %d, %.2f)"):format(running, sends, worst))
+  love.timer.getTime = realTime
+  mnbCoopExtensions, player = nil, savedP
+end
+
+-- ---- a mod's own sounds (1.18): the host sends the name and the place, the teammate's window makes the sound
+do
+  local savedP, savedScale, got = player, stepScale, nil
+  player = { gameState = 0, deployedTroops = {}, deployedVehicles = {} }
+  mnbCoopExtensions = { cues = { ["their-mod"] = function(name, volume, pitch, spot) got = { name, volume, pitch, spot } end } }
+  local h = { snd = {}, pend = {} }
+  T.setHost(h)
+  battle.cue("their-mod", "boom", { x = 100, y = 50 }, 0.5, 1.5)
+  battle.cue("their-mod", "alarm", nil, 0.7)
+  battle.unheard = true
+  testBeep = testBeep or love.audio.newSource(love.sound.newSoundData(16))
+  testBeep:play()
+  battle.unheard = false
+  T.setHost(nil)
+  check(#h.snd == 2 and h.snd[1].x == 100 and h.snd[1].f == 0.5 and h.snd[2].k == nil, "a mod's sound goes once, by its name")
+  T.setClient({ inst = {} })
+  stepScale = function(at) return at.x == 100 and 0.8 or 0 end
+  T.playSounds({ h.snd[1] })
+  check(got and got[1] == "boom" and math.abs(got[2] - 0.4) < 0.01 and got[3] == 1.5 and got[4].y == 50, "and is as loud as it is from there")
+  T.playSounds({ h.snd[2] })
+  check(got[1] == "alarm" and got[2] == 0.7 and got[4] == nil, "one without a place as it was")
+  T.setClient(nil)
+  mnbCoopExtensions, player, stepScale = nil, savedP, savedScale
+end
+
+-- ---- places by prediction (1.18): a man who walks straight on is named once a second, and still shown right
+do
+  local motion, realTime = battle.motion, love.timer.getTime
+  local savedP = player
+  local now = 7000
+  love.timer.getTime = function() return now end
+  local walker, still = { x = 100, y = 200, rotation = 1 }, { x = 500, y = 500, rotation = 0 }
+  local keys = { [walker] = 1, [still] = 2 }
+  local host, mate = { deployedTroops = { walker, still } }, { deployedTroops = {} }
+  local shown = { { x = 100, y = 200, rotation = 1 }, { x = 500, y = 500, rotation = 0 } }
+  motion.clientReset()
+  motion.hostStart()
+  local named, worst, empty, was = 0, 0, 0, {}
+  for i = 1, 300 do
+    now = now + 1 / 30
+    local vx, vy = 40, 0
+    if i > 150 then vx, vy = 0, 40 end -- (round the corner)
+    if i > 250 then vx, vy = 0, 0 end  -- (and stands)
+    walker.x, walker.y = walker.x + vx / 30, walker.y + vy / 30
+    was[i] = { now, walker.x, walker.y }
+    motion.look(host, keys, now, 30)
+    local out = motion.packetsFor(2, nil)
+    for _, d in ipairs(out) do
+      named = named + #d / 12
+      if d == "" then empty = empty + 1 end
+      player = mate
+      motion.onPacket({ ht = now, d = d })
+    end
+    player = mate
+    motion.update(1 / 30, function(key) return shown[key] end)
+    local t = motion._test.client().clock
+    if t and i > 30 then
+      for k = i, 2, -1 do
+        if was[k - 1][1] <= t then
+          local a, b = was[k - 1], was[k]
+          local f = (t - a[1]) / (b[1] - a[1])
+          worst = math.max(worst, math.abs(a[2] + (b[2] - a[2]) * f - shown[1].x) + math.abs(a[3] + (b[3] - a[3]) * f - shown[1].y))
+          break
+        end
+      end
+    end
+  end
+  check(named < 45 and empty > 10, "ten seconds of a walk are a few dozen entries, not 300 (" .. named .. ", and " .. empty .. " signs of life)")
+  check(worst < 3, "and he is never shown 3 px off where the host has him (" .. ("%.2f"):format(worst) .. ")")
+  -- far from her screen: rarely; at once when he comes near
+  local function entries(near)
+    now = now + 1 / 30
+    walker.x = walker.x + 40 / 30
+    motion.look(host, keys, now, 30)
+    local n = 0
+    for _, d in ipairs(motion.packetsFor(3, near)) do n = n + #d / 12 end
+    return n
+  end
+  local away, far = { [1] = false, [2] = false }, 0
+  for _ = 1, 60 do far = far + entries(away) end
+  check(far == 2, "both men far away: each once in two seconds (" .. far .. ")")
+  check(entries({ [1] = true, [2] = false }) == 1, "one comes near: named at once")
+  motion.hostStop()
+  motion.clientReset()
+  player, love.timer.getTime = savedP, realTime
+end
+
 -- ---- packed battle messages: honest ones come back whole, a "zip bomb" is refused (2026-12-21)
 do
   local text = {}

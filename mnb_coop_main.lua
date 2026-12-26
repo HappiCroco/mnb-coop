@@ -165,7 +165,7 @@ end
 battle.beforeView = function(msg)
     if net.role ~= "client" or campaign.active or campaign.classic.active then return end
     local s = type(msg) == "table" and msg.s
-    if type(s) == "table" and s.gameType == 0 then
+    if type(s) == "table" and s.gameType == 0 and not s.qmMode then -- (not another mod's mode on QuarterMaster)
         local ok, why = campaign.enter()
         if not ok then print("[mnb_coop] joining the battle: your co-op save doesn't open (" .. tostring(why) .. ")") end
     end
@@ -534,7 +534,9 @@ function menu_goButton(...)
     -- the host waits for every teammate's READY (the ready room, replaying GO on START);
     -- a mission that starts uses it up
     local args = { n = select("#", ...), ... }
-    if not lobby.gate("CO-OP CAMPAIGN", function() menu_goButton(unpack(args, 1, args.n)) end) then return end
+    -- (a battle of another mod's mode sets itself up around this call, so it can't be started later from the ready room)
+    local mode = type(player) == "table" and type(player.qmMode) == "table"
+    if not mode and not lobby.gate("CO-OP CAMPAIGN", function() menu_goButton(unpack(args, 1, args.n)) end) then return end
     if campaign.active then
         -- a battle under way is carried on with the squad that is in it; a new one gets everyone's
         campaign.resuming = campaign.underWay() or nil

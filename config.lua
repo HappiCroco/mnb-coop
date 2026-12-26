@@ -13,6 +13,15 @@ return {
             description = "Port a hosted lobby listens on. Point your playit.gg UDP tunnel at this port. Joiners type host:port if it isn't 47913.",
         },
         {
+            id = "seats",
+            label = "Players in a lobby (host)",
+            type = "cycle",
+            default = 3,
+            options = { 3, 6, 12, 24, 48 },
+            labels = { "3", "6", "12", "24", "48" },
+            description = "How many players a lobby you host has room for. In the co-op's own battles the first three bring soldiers and the others watch. Each player more needs upload: about 130 kbit/s in a battle of 200 people.",
+        },
+        {
             id = "joinCode",
             label = "Require join code",
             type = "checkbox",

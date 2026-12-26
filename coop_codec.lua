@@ -8,6 +8,7 @@
 --   N nil   T true   F false
 --   n<number>;      number written with %.17g
 --   s<len>:<bytes>  string
+--   k<byte>         a string of the NAMES list below, by its number
 --   t<count>;<key><value>...  table (keys are strings or numbers)
 -- =============================================================================
 local codec = {}
@@ -17,6 +18,27 @@ local MAX_STRING = 256 * 1024
 local MAX_ITEMS = 20000
 
 local fmt, concat, byte, sub, find = string.format, table.concat, string.byte, string.sub, string.find
+
+-- The names a battle's updates say all the time, as two bytes each. Everybody in a lobby has the same version
+-- (coop_net.lua, hello), so the list can change with any version. At most 255.
+local NAMES = { "deployedTroops", "deployedVehicles", "neutrals", "planes", "particles", "topParticles", "explosions", "textCue",
+    "damageCue", "uiCue", "iconCue", "tipCue", "waterCircles", "mineCircles", "x", "y", "rotation", "health", "dead", "id", "weapon",
+    "bulletsLoaded", "bullets", "ammo", "clips", "flagged", "state", "status", "targetx", "targety", "targetPointer", "momentum", "moraleBar",
+    "morale", "pinned", "aim", "bipod", "retreating", "confused", "activeShooter", "reloadTimer", "shootTimer", "animTimer",
+    "animFrame", "frame", "currentFrame", "turretCurrentAngle", "turretRotation", "alpha", "scale", "promotionCircle", "highlightCircle",
+    "shotsRecieved", "shotsFired", "hits", "combatTime", "damageRecieved", "damageDealt", "suppression", "experience", "xp", "kills",
+    "moving", "speed", "faction", "typez", "sprite", "tag", "lifeSpan", "velocity", "drag", "fade", "expand", "shrink", "spin", "drift",
+    "lob", "trail", "bounce", "red", "green", "blue", "tension", "missionTime", "tp", "snap", "expl", "text", "timer", "radius",
+    "dust", "smoke", "fire", "spark", "blood", "debris", "casing", "muzzleFlash", "shortcut", "inTree", "onFire", "ground",
+    "suppressed", "cover", "crouch", "prone", "name", "stance", "firing", "reloading", "selected",
+    "t", "n", "l", "s", "e", "o", "add", "rm", "ht", "pb", "sb", "ps", "sp", "snd", "ck", "view", "deco", "size", "skill", "shots", "buff",
+    "longShot", "reloadStep", "promoAnim", "playerControlled", "allied", "axis", "k", "f", "v", "p", "i", "mv", "d" }
+local CODE = {}
+for i, name in ipairs(NAMES) do CODE[name] = "k" .. string.char(i) end
+
+-- A value encoded already, to be put as it is into a bigger one: written once for however many teammates.
+local Ready = {}
+function codec.ready(text) return setmetatable({ text = text }, Ready) end
 
 local function encodeInto(v, out, depth)
     local t = type(v)
@@ -35,8 +57,12 @@ local function encodeInto(v, out, depth)
             out[#out + 1] = "n" .. text .. ";"
         end
     elseif t == "string" then
-        out[#out + 1] = "s" .. #v .. ":" .. v
+        out[#out + 1] = CODE[v] or "s" .. #v .. ":" .. v
     elseif t == "table" then
+        if getmetatable(v) == Ready then
+            out[#out + 1] = v.text
+            return
+        end
         if depth >= MAX_DEPTH then error("coop codec: table too deep") end
         local n, parts = 0, {}
         for k, val in pairs(v) do
@@ -90,6 +116,10 @@ decodeAt = function(s, pos, depth, budget)
         local len = tonumber(lenText)
         if not len or len < 0 or len > MAX_STRING or pos + len - 1 > #s or len ~= math.floor(len) then error("coop codec: bad string") end
         return sub(s, pos, pos + len - 1), pos + len
+    elseif tag == "k" then
+        local name = NAMES[byte(s, pos) or 0]
+        if not name then error("coop codec: unknown name") end
+        return name, pos + 1
     elseif tag == "t" then
         if depth >= MAX_DEPTH then error("coop codec: table too deep") end
         local countText
