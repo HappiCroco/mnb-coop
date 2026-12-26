@@ -350,6 +350,38 @@ local annBack = {}
 for _, e in ipairs(res and res.soldiers or {}) do annBack[e.soldier.coopUid] = e.soldier.health end
 check(res and annBack[annUid] and annBack[annUid] <= 0, "Ann's results say who fell")
 check(res.cap == nil, "no level cap any more (1.7.0)")
+-- the letters home (coop_letters.lua): Ann's man's as he died, and again once the game has finished it
+do
+    local letters = require("includes/mods/mnb_coop/coop_letters")
+    local early, late = sentOf("kia")[1].letter, sentOf("letters")
+    check(type(early) == "table" and #early.home > 300, "his letter goes with him, whole: " .. tostring(early and #early.home))
+    check(#late == 1 and #late[1].list == 1 and late[1].list[1].uid == annUid, "one finished letter to Ann, her man's and not the host's")
+    local done = late[1] and late[1].list[1] or { home = "" }
+    check(not early.home:find("lost on that patrol", 1, true) and done.home:find("lost on that patrol", 1, true) ~= nil
+        and #done.home > #early.home, "with how many fell on the patrol")
+    -- on her side: a soldier from the network has none of his own; the letter goes on her headstone, on her war's number
+    local cut = campaign.sanitize({ name = "J. Doe", letterHome = done.home, letterMission = 7, letterService = "x" })
+    check(cut.letterHome == nil and cut.letterMission == nil, "none cut short at 64 characters")
+    local p = { missionCounter = 41, cimetery = { { coopUid = "x" }, { coopUid = annUid, name = "J. Doe" } } }
+    check(letters.put(p.cimetery[2], early, p) and p.cimetery[2].letterHome == early.home and p.cimetery[2].letterMission == 41, "on his cross")
+    check(letters.receive(p, late[1].list) == 1 and p.cimetery[2].letterHome == done.home and p.cimetery[1].letterHome == nil, "then the finished one")
+    check(letters.receive(p, { { uid = "nobody", home = done.home }, 5, { uid = annUid, home = ("a"):rep(9000) }, { uid = annUid, home = "bad \255 text" } }) == 0
+        and p.cimetery[2].letterHome == done.home, "a stranger's, a giant and broken text are refused")
+    letters.put(p.cimetery[2], { home = "Dear\n\nsir\27[0m\0" }, p)
+    check(p.cimetery[2].letterHome == "Dear\n\nsir[0m", "no control characters")
+    local old = { { letterHome = done.home:sub(1, 64), letterMission = 3, name = "Cut" }, { letterHome = done.home, name = "Whole" } }
+    letters.mend(old)
+    check(old[1].letterHome == nil and old[1].name == "Cut" and old[2].letterHome == done.home, "the ones cut by older versions are taken off")
+    -- the report on a teammate's window: click, turn, close
+    local mine2 = CampaignMemorial.missionCount()
+    check(mine2 == 2 and not letters.reading(), "two letters on this report: " .. mine2)
+    check(not letters.click(100, 300) and letters.click(600, 700) and letters.reading(), "a click on LETTERS HOME opens one")
+    local ok, err = pcall(love.draw)
+    check(ok, "it draws: " .. tostring(err))
+    check(letters.key("left") and letters.reading() and letters.key("l") and letters.reading(), "the arrows turn them")
+    check(letters.key("space") and not letters.reading() and not letters.key("space"), "Esc (Space with QuarterMaster) closes it")
+    check(letters.click(600, 700) and letters.click(10, 10) and not letters.reading(), "so does a click")
+end
 menu_backButton()
 mnbCoop.registerMenuButtons()
 local found, dead = false, 0

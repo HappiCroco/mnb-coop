@@ -2,7 +2,7 @@
 -- changes the right profile.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ui", "coop_command", "coop_integrity", "coop_landing", "coop_campaign", "coop_cheats" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ui", "coop_command", "coop_integrity", "coop_landing", "coop_letters", "coop_campaign", "coop_cheats" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end

@@ -8,6 +8,7 @@ pre("includes/mods/mnb_coop/coop_profile", "coop_profile.lua")
 pre("includes/mods/mnb_coop/coop_mods", "coop_mods.lua")
 pre("includes/mods/mnb_coop/coop_net", "coop_net.lua")
 pre("includes/mods/mnb_coop/coop_motion", "coop_motion.lua")
+pre("includes/mods/mnb_coop/coop_letters", "coop_letters.lua")
 pre("includes/mods/mnb_coop/coop_battle", "coop_battle.lua")
 
 local fails, passes = 0, 0

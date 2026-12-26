@@ -119,6 +119,10 @@ function wallet.with(seat, fn, ...)
     return ok, err
 end
 
+-- Whose wallet is in player.tp right now: the seat whose order is being run, else the host's. (German Side notes who pays for a
+-- plane, to give the TP back to him if it is turned away: its script_usHq.lua.)
+function wallet.seat() return swapped and swapped.seat or 1 end
+
 -- The game's giveTp, wrapped (mnb_coop_main.lua): `orig` credits whatever wallet sits in
 -- player.tp (its own cap and bookkeeping, once per event); everybody else's gets the same.
 function wallet.giveTp(orig, nbr, ...)

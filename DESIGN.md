@@ -1126,6 +1126,19 @@ Owner: a key for the leaderboards ("Maybe L"), and the same beside the pause men
   grenades in Classic still count for nobody (their note goes through `launch`, which must stay empty there).
 - Happi Tweaks' message log had L: it is on K now. Tests: guardtest, screentest/pairScore.lua.
 
+## Letters home (2026-12-25)
+Owner: "the death cards for campaign mode, it has 0 support, unsynchronized". `coop_letters.lua`. Game 1.0 writes a letter
+for every man lost (campaignMemorial.lua, condolence.lua), read on the mission report and on his cross in the memorial.
+- What was wrong for a teammate: his man's letter was cut to 64 characters (`sanitize` does that to a soldier's texts), sent
+  before the game had finished it (how many fell, whom a medic had saved), and the report's LETTERS HOME couldn't be clicked.
+- Now the letter goes beside the soldier in `kia`, and once more, finished, in `{t = "letters", list}` after the results
+  (`campaign.sendLetters`, each player his own men's). Whole UTF-8, 8000 bytes at most. On the report a click opens the
+  letters of all who fell, the arrows turn, Esc or a click closes.
+- Letters cut short by 1.16.0 and older can't be brought back: `letters.mend` takes them off, the cross keeps his record.
+- Our pop-ups wait while a letter is open: they lay over its date.
+- German Side draws them on its own paper (its script_warHonours.lua).
+- Tests: `gametest`, `squadtest`, two windows with `screentest/pairLetters.lua` (SIDE=german for the German war).
+
 ## System messages (2026-12-25)
 Owner: "player X joined your game, player Y left your game", kept, and a warning that names the missing mods. They are chat
 lines without a name in front (`comms.system`, so no player can fake one): gold for news (12 s), orange and red for mods

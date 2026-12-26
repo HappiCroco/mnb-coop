@@ -38,6 +38,7 @@ local ops = require("includes/mods/mnb_coop/coop_operations") -- sectors and dif
 local command = require("includes/mods/mnb_coop/coop_command") -- the player's own tree (1.9.0)
 local integrity = require("includes/mods/mnb_coop/coop_integrity") -- what a teammate's save claims, checked (1.8.4)
 local landing = require("includes/mods/mnb_coop/coop_landing") -- Omaha's side boats: their course on the way in
+local letters = require("includes/mods/mnb_coop/coop_letters") -- the letters home of the fallen
 campaign.integrity = integrity
 campaign.command = command
 -- the co-op ribbons (a test that loads only some files goes without them)
@@ -870,6 +871,7 @@ end
 -- would stop the game (urb_engine.lua:8625). Teammates' dead were buried without one before 1.6.
 function campaign.mendMemorial(p)
     if type(p.cimetery) ~= "table" then return end
+    letters.mend(p.cimetery)
     for _, s in ipairs(p.cimetery) do
         if type(s) == "table" then
             s.dateOfDeath = tonumber(s.dateOfDeath) or 1
@@ -1004,6 +1006,7 @@ local function sanitize(s)
     local g = germans() -- (German Side: the unit he belongs to)
     if not (g and g.isUnit(t.gsGroup)) then t.gsGroup = nil end
     for _, k in ipairs(BATTLE_TAGS) do t[k] = nil end
+    letters.strip(t) -- (a fallen man's letter comes beside him, whole: coop_letters.lua)
 
     -- Fields the game turns into sprite or text names (security pass 2026-11-12): a value
     -- it never makes would make its drawing code fail on every machine that shows him.
@@ -1143,6 +1146,8 @@ end
 function campaign.onHostMessage(msg)
     if msg.t == "results" then campaign.applyResults(msg) -- my soldiers, when the mission ends
     elseif msg.t == "kia" then campaign.onFallen(msg) -- one of them died in the battle
+    elseif msg.t == "letters" then -- the letters home of my fallen, finished
+        campaign.withProfile(function(p) letters.receive(p, msg.list) end)
     elseif msg.t == "front" then campaign.onFront(msg) -- a win: the sector on my map too
     elseif msg.t == "career" then campaign.queueCareer(msg) -- my career XP from the battle
     elseif msg.t == "campaign" then campaign.applyCampaign(msg) -- the battle was fought on my campaign
@@ -1453,7 +1458,23 @@ function campaign.tellFallen(seat, uid)
     -- can't come back alive in a later game here (coop_integrity.lua)
     local s = net.role == "host" and seat ~= 1 and net.seats[seat]
     if s and s.steamId then integrity.sawFall(campaign.own or p, s.steamId, uid, body and body.name) end
-    tell(seat, { t = "kia", uid = uid, soldier = body and plainSoldier(body) or nil, day = p.dayz })
+    -- (his letter home beside him: a soldier's own texts are cut short on the way; finished when the mission
+    -- is over, campaign.sendLetters)
+    local mission = type(p.coopMission) == "table" and p.coopMission
+    if mission and type(uid) == "string" then
+        mission.fellSeat = mission.fellSeat or {}
+        mission.fellSeat[uid] = seat
+    end
+    tell(seat, { t = "kia", uid = uid, soldier = body and plainSoldier(body) or nil, day = p.dayz, letter = letters.of(body) })
+end
+
+-- The letters home of this mission, now that the game has finished them (how many fell on the patrol, whom
+-- a medic had saved): to each player his own men's.
+function campaign.sendLetters(p)
+    local mission = type(p.coopMission) == "table" and p.coopMission or {}
+    for seat, list in pairs(letters.finished(p, mission.fellSeat or {})) do
+        tell(seat, { t = "letters", list = list })
+    end
 end
 
 -- Faces swapped in the face bar (the game's drag, main.lua:6908-6912; a teammate's, coop_squad.lua
@@ -1557,6 +1578,7 @@ function campaign.sendResults()
         end
     end
     for seat, list in pairs(results) do campaign.deliverResults(seat, list) end
+    campaign.sendLetters(p) -- (after them: his cross stands by then)
 end
 
 -- One teammate's soldiers as they came out of the battle: at its end, or when he pulled them out
@@ -3768,7 +3790,11 @@ function campaign.onFallen(msg)
     local name
     campaign.withProfile(function(p)
         local pos = cardWith(p, "coopUid", msg.uid)
-        if pos then name = cardFell(p, pos, type(msg.soldier) == "table" and sanitize(msg.soldier) or nil, msg.day) end
+        if pos then
+            local body = type(msg.soldier) == "table" and sanitize(msg.soldier) or nil
+            letters.put(body, msg.letter, p)
+            name = cardFell(p, pos, body, msg.day)
+        end
     end)
     if name then
         print("[mnb_coop] killed in action: " .. name)

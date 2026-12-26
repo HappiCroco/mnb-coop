@@ -1,7 +1,7 @@
 -- Own rosters: a whole co-op mission with three players, headless.
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
-for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ribbons", "coop_ui", "coop_command", "coop_integrity", "coop_landing", "coop_campaign" }) do
+for _, n in ipairs({ "coop_codec", "coop_profile", "coop_mods", "coop_net", "coop_store", "coop_operations", "coop_ribbons", "coop_ui", "coop_command", "coop_integrity", "coop_landing", "coop_letters", "coop_campaign" }) do
   package.preload["includes/mods/mnb_coop/" .. n] = function() return assert(loadfile(MOD .. "/" .. n .. ".lua"))() end
 end
 package.preload["includes/ser"] = function() return assert(loadfile(VANILLA .. "/includes/ser.lua"))() end
@@ -651,8 +651,13 @@ local r0, c0 = look()
 local body = campaign.copyData(r0[1], 0)
 body.dead, body.health, body.dateOfDeath, body.locationOfDeath = 1, -4, 108, "Aachen"
 toHost = {}
-campaign.onFallen({ t = "kia", uid = r0[1].coopUid, soldier = body, day = 108 })
+local letter = "Dear Doe family,\n\n" .. ("He was a good man. "):rep(40)
+campaign.onFallen({ t = "kia", uid = r0[1].coopUid, soldier = body, day = 108, letter = { home = letter, service = "3 patrols" } })
 local r1, c1 = look()
+check(c1[#c1].letterHome == letter and c1[#c1].letterService == "3 patrols", "his letter home is on his cross, whole")
+campaign.onHostMessage({ t = "letters", list = { { uid = r0[1].coopUid, home = letter .. "\n\nThe end." } } })
+c1 = select(2, look())
+check(c1[#c1].letterHome == letter .. "\n\nThe end.", "and the finished one, when the mission is over")
 check(r1[1].coopUid ~= r0[1].coopUid and campaign.isAlive(r1[1]), "kia: a recruit takes his card")
 check(#c1 == #c0 + 1 and c1[#c1].locationOfDeath == "Aachen" and c1[#c1].dateOfDeath == 108, "he is on the memorial with the place and day")
 check(#toHost == 1, "and the host gets the new roster")
