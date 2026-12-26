@@ -28,6 +28,7 @@
 local codec = require("includes/mods/mnb_coop/coop_codec")
 local net = require("includes/mods/mnb_coop/coop_net")
 local motion = require("includes/mods/mnb_coop/coop_motion") -- positions, in packets of their own
+local letters = require("includes/mods/mnb_coop/coop_letters")
 
 local battle = { motion = motion }
 
@@ -2526,6 +2527,7 @@ function battle.drawOverlay()
         love.graphics.printf(C.hostName .. " paused the game", 0, y + big:getHeight() + 6, sw, "center")
         love.graphics.pop()
     end
+    if battle.inDebrief() and letters.reading() then return end -- (a letter home: nothing over it)
     -- (a draw error shows as an error pop-up, battle.noteDrawError)
     local font = nonoFont or love.graphics.getFont()
     local text = "WATCHING " .. C.hostName:upper() .. "'S BATTLE"

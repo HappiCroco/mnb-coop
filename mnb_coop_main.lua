@@ -9,6 +9,7 @@
 --   coop_profile Steam name/avatar, face, showcase, co-op settings file
 --   coop_lobby   the Multiplayer page on the main menu
 --   coop_score   the team panel (kills, men, TP, ping): L, and beside the pause menus
+--   coop_letters the campaign's letters home, whole on a teammate's memorial and readable on the report
 --   coop_hud     network stats panel (ping, up/down rates), option or Ctrl+F8
 --   coop_campaign the co-op campaign: the game's campaign on its own save files
 --   coop_settings the host's mod settings on teammates' windows during its battle
@@ -32,6 +33,7 @@ local squad = require("includes/mods/mnb_coop/coop_squad")
 local defense = require("includes/mods/mnb_coop/coop_defense")
 local wallet = require("includes/mods/mnb_coop/coop_wallet")
 local score = require("includes/mods/mnb_coop/coop_score") -- the team panel: L, and beside the pause menus
+local letters = require("includes/mods/mnb_coop/coop_letters") -- the campaign's letters home
 local qmInput = require("includes/mods/mnb_coop/coop_qminput")
 require("includes/mods/mnb_coop/coop_qmmenu") -- QuarterMaster's mod settings pages on game 1.0
 local ribbons = require("includes/mods/mnb_coop/coop_ribbons")
@@ -263,8 +265,16 @@ do
     end
 end
 
+local heldAt -- since when they wait for a letter home to be read (they lay over its date)
 function mnbCoop.drawToasts()
     local now = love.timer.getTime()
+    if letters.reading() then
+        heldAt = heldAt or now
+        return
+    elseif heldAt then
+        for _, t in ipairs(toasts) do t.at = math.min(now, t.at + now - heldAt) end
+        heldAt = nil
+    end
     for i = #toasts, 1, -1 do
         if now - toasts[i].at > TOAST_TIME[toasts[i].kind] then table.remove(toasts, i) end
     end
@@ -849,6 +859,7 @@ local function onKeypressed(key, ...)
     if key == wallet.GIVE_KEY and wallet.keypressed(key) then return end
     if battle.viewing then
         -- teammate in the host's battle: own selection keys, own view keys, Esc for the menu
+        if letters.key(key) then return end -- (a letter home open on the report)
         if MENU_KEYS[key] then return battle.keypressed(key) end
         local ok, used = pcall(squad.clientKeypressed, key)
         if ok and used then return end

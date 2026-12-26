@@ -74,7 +74,8 @@ its own three random battle conditions, which change when you win a mission on i
 
 Soldiers who die are lost, the host's and everyone else's, from the moment they fall: leaving the battle doesn't bring
 them back. The wounded come home, as in the game. The ones who stayed home get half of what your own soldiers in the
-field earned on average.
+field earned on average. Everyone can read the letters home on the mission report, and your own men's stay in your
+memorial.
 
 When a soldier hits a German, the other players' soldiers fighting near him earn some XP too (a tenth of what the hit is
 worth), so newcomers level up next to a veteran. The veteran loses nothing.

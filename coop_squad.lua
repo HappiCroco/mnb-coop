@@ -14,6 +14,7 @@
 -- =============================================================================
 local net = require("includes/mods/mnb_coop/coop_net")
 local wallet = require("includes/mods/mnb_coop/coop_wallet")
+local letters = require("includes/mods/mnb_coop/coop_letters")
 
 local squad = {}
 
@@ -311,7 +312,8 @@ function squad.onClientMessage(seat, msg)
         for i, id in ipairs(type(msg.spots) == "table" and #ids == #msg.ids and ids or {}) do
             local s = msg.spots[i]
             local dx, dy = coord(type(s) == "table" and s[1] or nil), coord(type(s) == "table" and s[2] or nil)
-            if dx and dy and math.abs(dx) <= 100 and math.abs(dy) <= 100 then spots[id] = { dx, dy } end
+            -- (100 in the game's crowd; a group in cover, startAtOnce, stretches further along it)
+            if dx and dy and math.abs(dx) <= 500 and math.abs(dy) <= 500 then spots[id] = { dx, dy } end
         end
         local vehicles = {} -- ids of the vehicles they had selected (checked in runMove)
         if type(msg.veh) == "table" then
@@ -529,9 +531,10 @@ local function runMove(o)
     -- it finds the way to the new place.
     if ok and not o.alt and not armed and o.button == 1 and (tonumber(player.landed) or 0) == 1 then
         for t in pairs(mine) do
-            local s = o.spots and o.spots[t.id]
-            if s and type(t.targetx) == "number" and type(t.targety) == "number"
-                and math.abs(t.targetx - o.x) <= 100 and math.abs(t.targety - o.y) <= 100 then
+            local s, was = o.spots and o.spots[t.id], beforeTarget[t]
+            local off = type(t.targetx) == "number" and type(t.targety) == "number" and math.max(math.abs(t.targetx - o.x), math.abs(t.targety - o.y))
+            -- (further than the crowd: only a man this click has moved, into cover along the trench)
+            if s and off and (off <= 100 or off <= 500 and (t.targetx ~= was[1] or t.targety ~= was[2])) then
                 t.targetx, t.targety = o.x + s[1], o.y + s[2]
                 t._pfGoalX, t._pfGoalY, t.pathQueue = nil, nil, nil
                 if type(sanityCheck) == "function" then pcall(sanityCheck, t) end
@@ -1078,8 +1081,22 @@ local function startAtOnce(ids, x, y)
     if not motion or not net.isOn("instantOrders", true) or altHeld() or (tonumber(player.landed) or 0) ~= 1 then return nil end
     local spots = {}
     local bottom = QM_ReconYMax and QM_ReconYMax(710) or 710 -- (Recon's field goes on below the screen)
-    for k = 1, #ids do
-        spots[k] = { k == 1 and 0 or love.math.random(-SPREAD, SPREAD),
+    -- (a mod may line a group up in the cover it is sent into: German Side's script_positions.lua, asked for the places they will take)
+    local cover
+    local ext = rawget(_G, "mnbCoopExtensions")
+    if type(ext) == "table" and type(ext.groupPlaces) == "function" then
+        local men = {}
+        for _, id in ipairs(ids) do
+            local i = indexOfId(id)
+            men[#men + 1] = i and player.deployedTroops[i] or nil
+        end
+        local ok, places = pcall(ext.groupPlaces, men, x, y)
+        cover = ok and places or nil
+    end
+    for k, id in ipairs(ids) do
+        local i = cover and indexOfId(id)
+        local place = i and cover[player.deployedTroops[i]]
+        spots[k] = place and { place.x - x, place.y - y } or { k == 1 and 0 or love.math.random(-SPREAD, SPREAD),
             k == 1 and 0 or math.max(10 - y, math.min(bottom - y, love.math.random(-SPREAD, SPREAD))) }
     end
     for k, id in ipairs(ids) do
@@ -1113,6 +1130,7 @@ function squad.clientMousereleased(x, y, button)
         -- urb_engine.lua:8236) takes this teammate back to the lobby whenever they like
         -- (no waiting for the host to leave the report)
         press = nil
+        if letters.click(x, y) then return end -- LETTERS HOME (coop_letters.lua)
         -- (inline box test: inBox is defined further down this file)
         if x > 32 and x < 92 and y > 686 and y < 716 and mnbCoop and mnbCoop.battle and mnbCoop.battle.leaveReport then
             -- the game's menu click (weaponInspect1..5, like its own buttons), played on this
@@ -1293,7 +1311,7 @@ local REPORT_SLOTS = { { 667, 246, 710 }, { 667, 321, 710 }, { 667, 396, 710 },
     { 887, 246, 930 }, { 887, 321, 930 }, { 887, 396, 930 } }
 
 function squad.reportHoverText(mx, my)
-    if menuPage ~= 4 and menuPage ~= 5 then return nil end
+    if menuPage ~= 4 and menuPage ~= 5 or letters.reading() then return nil end
     if inBox(mx, my, 32, 686, 60, 30) then return type(mouseOverBack) == "string" and mouseOverBack or "" end
     local troops = type(player) == "table" and player.deployedTroops or {}
     for slot, pos in ipairs(REPORT_SLOTS) do
