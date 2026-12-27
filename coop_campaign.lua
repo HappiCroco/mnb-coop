@@ -946,6 +946,8 @@ local function untag(s)
     downFromDrop(s)
     for _, k in ipairs(BATTLE_TAGS) do s[k] = nil end
     command.strip(s) -- (the command tree's buff and radio bonus are for one battle)
+    local g = germans() -- (and so is what a doctrine gave him)
+    if g and type(g.homeward) == "function" then pcall(g.homeward, s) end
     s.coopSquad = 1
     return s
 end
@@ -1138,6 +1140,26 @@ function campaign.commandOf(seat)
     return fr and fr.command or {}
 end
 
+-- The doctrine of the player in `seat` (a German war: German Side's script_doctrineCoop.lua makes, checks and plays it): this player's
+-- own from his save, a teammate's as it came with his roster. nil without one.
+function campaign.doctrineOf(seat)
+    local g = germans()
+    if not g or type(g.doctrineSheet) ~= "function" then return nil end
+    if seat == 1 then return g.cleanDoctrine(g.doctrineSheet(campaign.own or campaign.profile)) end
+    local fr = campaign.friendRosters[seat]
+    return fr and fr.doctrine or nil
+end
+local function doctrineSheet(p)
+    local g = germans()
+    return g and type(g.doctrineSheet) == "function" and g.doctrineSheet(p) or nil
+end
+-- a soldier who goes home leaves behind what his player's doctrine gave him for the battle
+local function homeward(s)
+    local g = germans()
+    if g and type(g.homeward) == "function" then pcall(g.homeward, s) end
+    return s
+end
+
 -- The co-op ribbons on profile p (ids the registry knows), for the host: their bonuses go to the
 -- player's own soldiers. Also cleans a list that came over the network.
 function campaign.coopRibs(p)
@@ -1247,6 +1269,7 @@ function campaign.onClientMessage(seat, msg)
         landed = msg.landed ~= false, at = ops.sector(at) and math.floor(at) or nil, -- (an older teammate says nothing: landed)
         deploy = old and old.steamId == (net.seats[seat] and net.seats[seat].steamId) and old.deploy or nil,
         ribs = campaign.coopRibs({ ribs = msg.ribs }), -- (his co-op ribbons: their bonuses for his soldiers)
+        doctrine = germans() and type(germans().cleanDoctrine) == "function" and germans().cleanDoctrine(msg.doctrine) or nil,
         command = command.claimed(msg.command, msg.cmdEarned) } -- (his command tree: for his soldiers and grunts)
     log("seat %d sent %d soldiers", seat, #list)
     pcall(campaign.reseat) -- back in a battle that still has their soldiers: theirs to command again
@@ -1468,7 +1491,7 @@ local function plainSoldier(s)
     downFromDrop(c)
     for _, tag in ipairs(BATTLE_TAGS) do c[tag] = nil end
     command.strip(c)
-    return c
+    return homeward(c)
 end
 
 function campaign.tellFallen(seat, uid)
@@ -1751,11 +1774,15 @@ function campaign.missionOver(won)
     local sector, secured, kind, closed = ops.finish(p, won)
     if sector and op.war then
         -- a German war (German Side): the front of everyone who was there moves by the same
-        local msg = { t = "front", war = op.war.type, diff = op.diff, won = won and true or false }
+        -- (outcome: how far his own front moves and what he takes along, by his doctrine and what happened: German Side's Co.outcomes)
+        local g = germans()
+        local ok, all = pcall(function() return g and type(g.outcomes) == "function" and g.outcomes(op.war.type, won and true or false) or {} end)
+        if not ok then print("[mnb_coop] the doctrine's outcomes: " .. tostring(all)) all = {} end
+        local function msg(seat) return { t = "front", war = op.war.type, diff = op.diff, won = won and true or false, outcome = all[seat] } end
         for seat = 2, net.MAX_SEATS do
-            if net.role == "host" and net.seats[seat] then net.sendTo(seat, msg) end
+            if net.role == "host" and net.seats[seat] then net.sendTo(seat, msg(seat)) end
         end
-        if campaign.guest then tell(1, msg) else campaign.warDay(p, msg) end
+        if campaign.guest then tell(1, msg(1)) else campaign.warDay(p, msg(1)) end
     -- the battle's result, the same for everyone it counts for (plans/front-line.md topic 1): a win on
     -- the map, and the days ahead (first try +1, after a retry 0, lost -1). own: it is his war.
     elseif sector then
@@ -1794,7 +1821,7 @@ function campaign.warDay(p, msg)
     local g = ops.german(p) and ops.germanWar()
     if not g or not g.mission(msg.war) then return end
     if msg.won == true and ribbons then pcall(ribbons.missionWon, p, tonumber(msg.diff) or 1) end
-    local text = g.result(p, msg.war, msg.won == true)
+    local text = g.result(p, msg.war, msg.won == true, tonumber(msg.diff), type(msg.outcome) == "table" and msg.outcome or nil) -- (how hard: what his command abilities' numbers lose)
     ops.warOf(p) -- (tomorrow's conditions)
     if text and mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, text) end
 end
@@ -3894,6 +3921,13 @@ local function rosterStamp(p)
     out[8] = tostring(ops.landed(p)) .. "," .. ops.current(p)
     out[9] = table.concat(campaign.coopRibs(p), ",")
     out[10] = tostring(p.gsCampaign) .. tostring(p.gsUnit)
+    local d = doctrineSheet(p) -- (steps learned or given back, points, what his last mission left behind)
+    if d then
+        local left = {}
+        for k, v in pairs(d.flags) do left[#left + 1] = k .. tostring(v) end
+        table.sort(left)
+        out[11] = table.concat(d.has, ",") .. "/" .. tostring(d.earned) .. "/" .. tostring(d.day) .. "/" .. table.concat(left, ",")
+    end
     return table.concat(out, ";")
 end
 
@@ -3922,6 +3956,7 @@ function campaign.sendRoster()
         local w = warOf(p)
         net.sendToHost({ t = "roster", soldiers = list, finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(p),
             command = command.ranks(p), cmdEarned = type(p.coopCommand) == "table" and tonumber(p.coopCommand.earned) or 0,
+            doctrine = doctrineSheet(p),
             stats = { diffPoints = type(p.coopStats) == "table" and tonumber(p.coopStats.diffPoints) or 0 } })
         log("sent my top %d soldiers to the host", #list)
     end)

@@ -448,7 +448,8 @@ function ops.rerollState(p, d)
             local left, op = (tonumber(skill.rarity) or 1) - (tonumber(skill.use) or 0), p.coopOp
             local why
             if (tonumber(skill.timer) or 0) > 0 then
-                why = ("Ready again after %d min of battle"):format(math.ceil(skill.timer / 60))
+                why = skill.gsWait and "Back in " .. skill.gsWait .. ": every mission takes some off" -- (a German war has no clocks: script_warWaits.lua)
+                    or ("Ready again after %d min of battle"):format(math.ceil(skill.timer / 60))
             elseif type(op) == "table" and op.field == 1 and op.diff == d and p.ui_mapReset == 0 then
                 why = "Only before the first try: you lost a battle under these"
             end

@@ -150,8 +150,12 @@ local SEAT = {
     R = { mainLZ = 1, mapOpen = 1, totalOvert = 1, wasOvert = 1, qrf = 1 },
     MED = { armed = 1 },
     SES = { formation = 1, scatter = 1, c4Aim = 1, camera = 1, cameraBox = 1, confirmLeave = 1, leavePress = 1 },
+    -- the search under way: Recon has one for the whole patrol, so a second player couldn't search meanwhile, and a teammate's
+    -- window, where Recon's clocks stand still, held its first one for good and refused the next (a player, 2026-12-27)
+    SPOT = { job = 1 },
 }
 local function seatTable(name)
+    if name == "SPOT" then return D.squad.SPOT end
     if name == "ROE" then return D.squad.ROE end
     if name == "MED" then return D.squad.MED end
     if name == "SES" then return get("session") or {} end
@@ -794,6 +798,38 @@ local function replay(seat, o)
 end
 local queue = {}
 
+-- A teammate's order (coop_squad.lua): their own window asks Recon first about every click, but on a copy that lacks what only
+-- the host has (an enemy's head, squad.VC, stays here: a takedown was never seen as one and became a walk, players,
+-- 2026-12-27). So the host asks its Recon again, with their men; true: it was Recon's, and nobody walks.
+function recon.tryClick(o)
+    local p, session = player, state and get("session")
+    if not recon.on or not session or not session.started or rawget(_G, "pause") == 1 or not bags[o.seat] then return false end
+    local ZOOM = D.ZOOM
+    local cam = { p.screenx, p.screeny, p.masterScreenx, p.masterScreeny, ZOOM.z }
+    local chosen, ids = {}, {}
+    for _, id in ipairs(o.ids) do ids[id] = true end
+    for _, t in ipairs(p.deployedTroops) do
+        chosen[t] = t.selected
+        t.selected = ids[t.id] == true and orders.ownerOf(t) == o.seat
+    end
+    use(o.seat)
+    local mx, my = 100, 100 -- (a corner of the screen no panel of Recon's lies on)
+    local cx, cy = o.x - mx, o.y - my
+    p.screenx, p.screeny, p.masterScreenx, p.masterScreeny, ZOOM.z = cx, cy, cx, cy, 1
+    ZOOM.gen = num(ZOOM.gen, 0) + 1
+    local mouse = get("getPosition")
+    set("getPosition", function() return mx, my end)
+    local ok, took = pcall(get("onPress"), mx, my, o.button)
+    if ok and took == true then pcall(get("onRelease"), mx, my, o.button) end
+    set("getPosition", mouse)
+    use(1)
+    p.screenx, p.screeny, p.masterScreenx, p.masterScreeny, ZOOM.z = cam[1], cam[2], cam[3], cam[4], cam[5]
+    ZOOM.gen = ZOOM.gen + 1
+    for t, was in pairs(chosen) do t.selected = was end
+    if not ok then log("teammate's click: " .. tostring(took)) end
+    return ok and took == true
+end
+
 local REMOTE = { r = 1, ["5"] = 1, ["6"] = 1, p = 1, x = 1, v = 1, escape = 1, backspace = 1 }
 local function remoteKey(key) return REMOTE[key] or D.squad.ITEM_KEYS[key] or D.squad.MED.KEYS[key] end
 
@@ -1418,6 +1454,25 @@ function install()
     wrap(JUNGLE, "wreck", function(f) return function(o, ...)
         if recon.on and meta and treeAt[o] then meta.dead[#meta.dead + 1] = treeAt[o] end
         return f(o, ...)
+    end end)
+    -- the other players' searches go on too (with nobody on the field, so nothing is looked at twice)
+    wrap(squad.SPOT, "update", function(f) return function(p, dt)
+        if not recon.on then return f(p, dt) end
+        f(p, dt)
+        local home, nobody = cur, setmetatable({ deployedTroops = {} }, { __index = p })
+        for _, k in ipairs(seats) do
+            local job = k ~= home and bags[k] and bags[k].SPOT and bags[k].SPOT.job
+            if job then
+                use(k)
+                if squad.SPOT.entries and not squad.SPOT.entries[job.o] then
+                    squad.SPOT.job = nil -- (what was being searched is gone)
+                else
+                    local ok, err = pcall(f, nobody, dt)
+                    if not ok then log("search of seat " .. k .. ": " .. tostring(err)) squad.SPOT.job = nil end
+                end
+                use(home)
+            end
+        end
     end end)
     -- a teammate's window shows the battle: none of Recon's own may run there
     for _, e in ipairs({ { HELI, "update" }, { HELI, "updateGuns" }, { HELI, "protect" }, { RADIO, "update" }, { CLOCK, "update" }, { squad.SPOT, "update" },

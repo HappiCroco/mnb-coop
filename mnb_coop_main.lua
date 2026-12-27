@@ -196,6 +196,7 @@ net.onHostMessage = function(msg)
     if msg.t == "note" then return mnbCoop.notice((tostring(msg.text):gsub("%c", " "):sub(1, 200))) end -- why my pick can't start
     if msg.t == "prompt" then return squad.onPrompt(msg) end -- my armed skill/item (aiming cursor)
     if msg.t == "ui" then return squad.onUi(msg) end         -- my HUD menu page after a button
+    if msg.t == "say" then return mnbCoop.onSay(msg) end     -- words of the battle for me alone, or where my window should look
     if msg.t == "wallet" then return wallet.onHostMessage(msg) end -- my own TP (Classic wallets)
     if msg.t == "score" then return score.onHostMessage(msg) end -- the team panel's rows
     if msg.t == "settings" then return modSettingsSync.onHostMessage(msg) end -- the host's mod settings
@@ -308,6 +309,16 @@ function mnbCoop.notice(text)
     mnbCoop.noticeText, mnbCoop.noticeAt = text, love.timer.getTime()
     pcall(mnbCoop.toast, "notice", text)
     pcall(function() poop:clone():play() end)
+end
+
+-- Host, for other mods (German Side's doctrine): the battle's own words on one teammate's window, and where it should look.
+function mnbCoop.sayTo(seat, text) pcall(net.sendTo, seat, { t = "say", text = tostring(text):sub(1, 200) }) end
+function mnbCoop.lookSeat(seat, x) pcall(net.sendTo, seat, { t = "say", look = x }) end
+function mnbCoop.onSay(msg)
+    if type(player) ~= "table" or player.gameState ~= 0 then return end
+    if type(msg.text) == "string" then pcall(anounceStuff, (msg.text:gsub("%c", " "):sub(1, 200))) end
+    local x = squad.coord(msg.look)
+    if x then player.screenx, player.masterScreenx = math.max(0, x), math.max(0, x) end
 end
 
 -- called from the patched buttonUpdateMenu / drawState1 (see qm.toml)

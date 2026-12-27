@@ -996,6 +996,19 @@ local function markSpawnsSeen()
     end
 end
 
+-- Host: runs fn, and whatever words and effects it makes show on this window only (German Side: what it tells the host's
+-- player alone, "Click where the grenades should land").
+function battle.keepHere(fn, ...)
+    local before = {}
+    for name in pairs(SPAWN) do for _, el in ipairs(type(player[name]) == "table" and player[name] or {}) do before[el] = true end end
+    local results = { pcall(fn, ...) }
+    for name in pairs(SPAWN) do
+        for _, el in ipairs(type(player[name]) == "table" and player[name] or {}) do if type(el) == "table" and not before[el] then seen[el] = true end end
+    end
+    if not results[1] then error(results[2], 0) end
+    return unpack(results, 2)
+end
+
 local function hostScanSpawns()
     for name in pairs(SPAWN) do
         local list = player[name]
