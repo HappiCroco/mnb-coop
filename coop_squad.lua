@@ -840,9 +840,15 @@ local function runSwap(o)
     log("seat %d swapped faces %d and %d", o.seat, i, j)
 end
 
+-- What a teammate has armed (0: nothing), for a mod whose own order waits for his click (German Side's doctrine).
+function squad.promptOf(seat) return seatPrompt[seat] and seatPrompt[seat].p or 0 end
+
 -- one teammate's order, run with their wallet (an error is printed, the rest of the queue goes on)
+-- squad.acting: whose it is, while it runs (German Side: in whose turn his button works)
 local function runAs(seat, fn, o)
+    squad.acting = seat
     local ok, err = wallet.with(seat, fn, o)
+    squad.acting = nil
     if not ok then print("[mnb_coop] teammate's order: " .. tostring(err)) end
 end
 
@@ -870,7 +876,10 @@ function squad.hostRunOrders()
         elseif o.kind then
             runKey(o)
         else
-            runAs(o.seat, runMove, o)
+            -- (in a Recon patrol the click may be Recon's own, a takedown or a search: it is asked first, unless an armed
+            -- skill or item of theirs waits for this click)
+            local recon = mnbCoop and mnbCoop.recon
+            if not (recon and recon.tryClick and not seatPrompt[o.seat] and recon.tryClick(o)) then runAs(o.seat, runMove, o) end
         end
     end
 end
@@ -1118,6 +1127,16 @@ function squad.clientMousereleased(x, y, button)
         press = nil
         squad.giveClick(x, y)
         return
+    end
+    -- (a mod's own click on the map, nothing of the host's: mnbCoopExtensions.clientRelease(x, y, button), true when it was
+    -- one; German Side's right click on an HQ tent opens its list of calls)
+    local ext = rawget(_G, "mnbCoopExtensions")
+    if type(ext) == "table" and type(ext.clientRelease) == "function" and type(player) == "table" and player.gameState == 0 then
+        local ok, took = pcall(ext.clientRelease, x, y, button)
+        if ok and took == true then
+            press = nil
+            return
+        end
     end
     if button == 2 and type(player) == "table" and player.gameState == 0 then
         if drag then
