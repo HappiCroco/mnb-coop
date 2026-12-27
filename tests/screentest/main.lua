@@ -187,7 +187,7 @@ end
 
 -- ---------------------------------------------------------------- what is clicked
 local STEPS = {}
-local ORDER = { "gate", "menu", "options", "classic", "carryon", "campaign", "career", "squad", "tabs", "listing", "keybinds", "globals" }
+local ORDER = { "gate", "menu", "options", "classic", "carryon", "reset", "campaign", "career", "squad", "tabs", "listing", "keybinds", "globals" }
 local ROLE = os.getenv("ROLE")
 
 -- the start screen: asked at every start until the answer is remembered
@@ -386,6 +386,32 @@ function STEPS.carryon()
     clickOn("coopTab_lobby")
     rested()
     check(menuPage == lobby.getPage(), "Back from the mode select returns to the lobby")
+end
+
+-- RESET CO-OP DATA: a career to lose, the box, one click asks, the second one does it
+function STEPS.reset()
+    toLobby()
+    campaign.enter()
+    player.mnb2Rank, player.maxWave, player.mnb2Experience = 9, 77, 5000
+    player.ribs = { 9, 61, 62, 106 }
+    campaign.exit()
+    rested()
+    shot("lobby-with-reset")
+    clickOn("coopWipeOpen")
+    rested()
+    check(lobby.wipe and find("coopWipe_classic") and not find("coopHost"), "the box is open and covers the lobby's buttons")
+    shot("reset-box")
+    clickOn("coopWipe_classic")
+    frames(3)
+    check(campaign.wipeInfo().classic, "one click resets nothing")
+    shot("reset-sure")
+    clickOn("coopWipe_classic")
+    rested()
+    check(not campaign.wipeInfo().classic and campaign.wipeInfo().campaign, "the second one the Classic career, and only that")
+    shot("reset-done")
+    clickOn("coopWipeBack")
+    rested()
+    check(not lobby.wipe and find("coopHost"), "BACK closes it")
 end
 
 function STEPS.campaign()
@@ -699,7 +725,7 @@ end
 if os.getenv("STEPS_FILE") then
     ORDER = {}
     assert(loadfile(os.getenv("STEPS_FILE")))()({ STEPS = STEPS, ORDER = ORDER, check = check, frames = frames, seconds = seconds,
-        rested = rested, shot = shot, move = move, click = click, clickOn = clickOn, find = find, untilTrue = untilTrue, toLobby = toLobby, coop = M,
+        rested = rested, shot = shot, move = move, press = press, release = release, click = click, clickOn = clickOn, find = find, untilTrue = untilTrue, toLobby = toLobby, coop = M,
         log = log, say = say })
 end
 

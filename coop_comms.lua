@@ -372,24 +372,29 @@ function comms.gameWantsEnter()
     return type(letters) == "table" and type(letters.reading) == "function" and letters.reading() and true or false
 end
 
+-- What a key does in the chat line. A table, not one comparison each: QuarterMaster (3.2) reads those as "both act when it is
+-- pressed" with its own menu's text row, which takes every key while it is open and passes none on (the owner saw five such notices).
+local CHAT_KEYS = { ["return"] = "send", kpenter = "send", escape = "close", backspace = "rub", v = "paste" }
+
 function comms.keypressed(key)
+    local act = CHAT_KEYS[key]
     if typing then
-        if key == "return" or key == "kpenter" then
+        if act == "send" then
             local text = typing
             comms.closeChat()
             if comms.cleanText(text, comms.CHAT_MAX) ~= "" then say({ k = "chat", text = text }) end
-        elseif key == "escape" then
+        elseif act == "close" then
             comms.closeChat()
-        elseif key == "backspace" then
+        elseif act == "rub" then
             typing = dropLast(typing)
-        elseif key == "v" and ctrlHeld() and love.system and love.system.getClipboardText then
+        elseif act == "paste" and ctrlHeld() and love.system and love.system.getClipboardText then
             local ok, clip = pcall(love.system.getClipboardText)
             if ok and type(clip) == "string" then typing = comms.cleanText(typing .. clip, comms.CHAT_MAX) end
         end
         return true -- (every key is the chat's while it is open)
     end
     if not comms.active() then return false end
-    if key == "return" or key == "kpenter" then
+    if act == "send" then
         if comms.gameWantsEnter() then return false end
         comms.openChat()
         return true

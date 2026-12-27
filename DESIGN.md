@@ -1196,6 +1196,16 @@ keys, Enter for chat, the game's own icons. `coop_comms.lua`; headless `tests/co
   of its own). 1.4's files go into the first slot co-op is opened in, once, and stay as a copy
   (`coop/moved-into-save-slots.txt`). A restart's safety copies stay plain files in `coop/`. `coop/settings.txt` (lobby
   settings) is still one for all slots.
+- **Starting over (after 1.17.0, 2026-12-26).** A player: "the classic career always shows i have ribbons unlocked and deleting all save data
+  or making new save slots ... still doesnt let me start a new game". Three causes:
+  - The game's ProfileStore loads whichever copy of a save has the highest number: the save, `.pending`, `.bak`, `.bak2`. Co-op keeps those copies in
+    memory (`SIDE_FILES`), and a restart left them: the old Classic career was back the next time Classic opened in that session, and went from there to
+    the campaign's page. A reset clears them now (`forgetSideFiles`).
+  - The same on the player's own saves: QuarterMaster 3.1.0 and older clear a slot without the `.bak` files. 3.2.0 (2026-12-23) clears them. Not ours.
+  - The game's global list of the last Classic's ribbons (`tempRibs`) went from your own career to co-op's and back (pause, Options). Each has its own.
+  And only somebody on the campaign map ever saw the restarts. So **Reset co-op data** is in the lobby, beside Back: Classic, campaign or everything, both
+  sides' with German Side (`campaign.wipe`). Classic numbers are sorted from the campaign's by name (`classicKey`), because both campaign profiles carry a copy.
+  Test: `tests/resettest` (GERMAN=1 with German Side), screentest's `reset`.
 - German Side's two careers in co-op ("so classic germans can also work with the saves of the german classic"):
   - a teammate's career XP says which side the battle was (`career.side`) and goes to that career, on the profile
     (`showingSide`) and in the Classic save. It went to whichever side the teammate had played last;
