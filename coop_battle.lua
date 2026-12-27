@@ -37,8 +37,9 @@ battle.hostActive = false -- host: sending a battle
 battle.stats = { snapBytes = 0, snapRaw = 0, fullBytes = 0, snaps = 0, sounds = 0 }
 
 local DEL = "\1del" -- "this field is gone" in a delta
+local NEW = "\1new" -- "this table starts from nothing" in a delta that says two at once (a field gone and back)
 local MAXD = 6      -- nested table depth that is synced
-local floor, abs, pi = math.floor, math.abs, math.pi
+local floor, abs, pi, min, max = math.floor, math.abs, math.pi, math.min, math.max
 
 -- keys of `player` each machine keeps for itself (camera, settings, local weather)
 local LOCAL = {
@@ -104,6 +105,10 @@ local ELEM_LOCAL = { selected = true }
 -- element fields sent once when the element first arrives, then each machine's
 -- own: roof fading follows each player's own mouse (fadeClosestRoof/buildingsUpdate)
 local ELEM_INIT = { fading = true, targetRoofAlpha = true, roofAlpha = true }
+-- the stars that go round a dazed man's head (ai.lua:14): six angles on every such man in every update. A teammate's
+-- window turns them itself, by the game's own degrees a second
+local STARS = { star1 = 100, star2 = 300, star3 = -200, star4 = 400, star5 = -300, star6 = 200 }
+for f in pairs(STARS) do ELEM_INIT[f] = true end
 -- element fields only the host's simulation reads, never sent: Wayfinder's (Gamiseus's
 -- pathfinding mod) path on each unit; its timer changes every frame and the path is a list of
 -- waypoint tables, which would swell every snapshot for nothing a teammate draws
@@ -192,17 +197,42 @@ end
 -- to date and returns the changes, or nil if nothing changed. `skip(k)` leaves
 -- keys out (first level only). `hold(k, v, sent)`: true = this number's change can wait
 -- (first level only): `base` keeps what was sent, so it goes out as soon as it can't.
-local function diffTable(base, cur, depth, skip, hold)
+-- `later`: keys not looked at this time once something was sent (first level only).
+-- `cut`: what other mods said about their own fields (modCuts), at any depth: "host" never goes, "slow" waits
+-- while `wait` is set.
+-- A number that runs by itself ("down", "up", in seconds) goes only when it isn't where the teammate's own count has it by
+-- now (runCounts), and one with a number for a rule only when it is off by that much, or 0.
+local countedFrom = setmetatable({}, { __mode = "k" }) -- base -> { [field] = when it was sent }
+local function ruleHolds(base, k, v, sent, rule)
+    if type(rule) == "number" then return v == sent or v ~= 0 and abs(v - sent) < rule end
+    local at = countedFrom[base] and countedFrom[base][k]
+    if not at then return v == sent end
+    local passed = love.timer.getTime() - at
+    local there = rule == "up" and sent + passed or sent > 0 and max(0, sent - passed) or sent
+    return abs(v - there) < 0.15
+end
+local function diffTable(base, cur, depth, skip, hold, later, cut, wait)
     local d
     for k, v in pairs(cur) do
         local tk = type(k)
-        if (tk == "string" or tk == "number") and not (skip and skip(k)) then
+        local c = cut and (cut[k] or tk == "number" and cut["#"])
+        -- (qmBy: QuarterMaster's note on a shot of whose it is, the whole soldier with all he has)
+        if (tk == "string" or tk == "number") and k ~= "qmBy" and not (skip and skip(k)) and not (later and later[k] and base[k] ~= nil)
+            and c ~= "host" and not (c == "slow" and wait and base[k] ~= nil) then
+            if c == "slow" then c = nil end
             local tv = type(v)
             if tv == "number" then
                 v = q(v)
                 local sent = base[k]
-                if sent ~= v and not (hold and type(sent) == "number" and hold(k, v, sent)) then
+                local held
+                if c and type(sent) == "number" then held = ruleHolds(base, k, v, sent, c)
+                else held = sent == v or hold and type(sent) == "number" and hold(k, v, sent) end
+                if not held then
                     base[k] = v
+                    if c == "down" or c == "up" then
+                        countedFrom[base] = countedFrom[base] or {}
+                        countedFrom[base][k] = love.timer.getTime()
+                    end
                     d = d or {}
                     d[k] = v
                 end
@@ -218,9 +248,9 @@ local function diffTable(base, cur, depth, skip, hold)
                     b = {}
                     base[k] = b
                     d = d or {}
-                    d[k] = diffTable(b, v, depth + 1) or {}
+                    d[k] = diffTable(b, v, depth + 1, nil, nil, nil, c, wait) or {}
                 else
-                    local sub = diffTable(b, v, depth + 1)
+                    local sub = diffTable(b, v, depth + 1, nil, nil, nil, c, wait)
                     if sub then
                         d = d or {}
                         d[k] = sub
@@ -246,15 +276,34 @@ local function applyDelta(target, d)
             target[k] = nil
         elseif type(v) == "table" then
             local t = target[k]
-            if type(t) ~= "table" then
+            if type(t) ~= "table" or v[NEW] then
                 t = {}
                 target[k] = t
             end
             applyDelta(t, v)
-        else
+        elseif k ~= NEW then
             target[k] = v
         end
     end
+end
+
+-- Puts a later delta on top of an earlier one: the two in one. `d` is left as it is, `into` is the caller's own.
+local function mergeDelta(into, d)
+    for k, v in pairs(d) do
+        if type(v) == "table" then
+            local t = into[k]
+            if type(t) ~= "table" or v[NEW] then
+                local gone = t == DEL
+                t = {}
+                if gone then t[NEW] = true end
+                into[k] = t
+            end
+            mergeDelta(t, v)
+        else
+            into[k] = v
+        end
+    end
+    return into
 end
 
 -- Timers: the game counts a dozen of them down on every unit, every frame (ai.lua:9-12), and
@@ -271,6 +320,15 @@ end })
 -- and dazed marks; main.lua:7923-8518: who a number key picks; Modular Soldiers: a firing
 -- soldier's look). They go out only when that answer changes (2026-12-19: 0.3 KB/s each).
 local SIGN_ONLY = { confused = true, retreating = true, activeShooter = true }
+-- Counters that change with every shot and that only a panel shows, or nothing but the host's own rules
+-- reads. They keep coming, a couple of seconds late: a unit's all at once, each unit in its turn.
+local SLOW = { momentum = true, shotsRecieved = true, combatTime = true, damageRecieved = true, damageDealt = true,
+    shots = true, hits = true, longShot = true }
+local SLOW_TOP = { classicRibbons = true, battleRecords = true, mnb2TotalShots = true, mnb2EnemyShots = true, mnb2Shots = true,
+    mnb2Hits = true, mnb2EnemyHits = true, mnb2TotalShotsRecieved = true, fightIntensity = true, highGroundAngle = true }
+local SLOW_TURN = 48 -- updates; three times as many for the men no player commands
+-- the same for how many rounds are in the gun of a man no player commands (no panel shows it), while it is the same gun
+local SLOW_GUN = { weapon = true }
 local function holdTimer(k, v, sent)
     if SIGN_ONLY[k] then return (v > 0) == (sent > 0) end
     if not isTimer[k] then return false end
@@ -357,16 +415,63 @@ end
 
 -- units: one of the lists of moving things. packets: their places go in packets of their own
 -- (coop_motion.lua) while they move.
-local function captureList(lb, cur, fresh, units, packets)
+-- What other mods say about the fields they keep in a battle, so that a battle with them isn't heavier than it has to be:
+--   mnbCoopExtensions.sync = { { battle = { myMod = { plans = "host", score = "slow" } }, units = { myMod = { path = "host" } },
+--       lists = { myMarks = { left = "slow" } } }, ... }
+-- `battle` is about `player`, `units` about each soldier, vehicle and neutral, `lists` about what is in any other list of
+-- `player`, by the list's name. "host": only the host's rules read it, so it is never sent. "slow": it may arrive some
+-- seconds late (SLOW_TURN). "down" and "up": seconds that run by themselves, so the teammate's window counts them. A number:
+-- it goes when it has changed by that much. A table goes one level deeper, and "#" stands for every number. Each mod appends its own.
+-- (first QuarterMaster's own: every particle a mod makes with it has seconds left)
+local OWN_RULES = { lists = { qmParticles = { lifeSpan = "down" }, qmTopParticles = { lifeSpan = "down" } } }
+local function modCuts(what)
+    local ext = rawget(_G, "mnbCoopExtensions")
+    local list = type(ext) == "table" and ext.sync
+    local all
+    local function add(into, from)
+        for k, v in pairs(from) do
+            if type(v) == "table" then
+                if into[k] ~= "host" then
+                    if type(into[k]) ~= "table" then into[k] = {} end
+                    add(into[k], v)
+                end
+            elseif v == "host" or into[k] == nil and (v == "slow" or v == "down" or v == "up" or type(v) == "number") then
+                into[k] = v
+            end
+        end
+    end
+    list = { OWN_RULES, unpack(type(list) == "table" and list or {}) }
+    for _, one in ipairs(list) do
+        if type(one) == "table" and type(one[what]) == "table" then
+            all = all or {}
+            add(all, one[what])
+        end
+    end
+    return all
+end
+
+local function captureList(lb, cur, fresh, units, packets, tick, cut)
     local keys, n = {}, 0
     local d = nil
     local elems = lb.elems
     local now = packets and love.timer.getTime()
-    local key -- the unit being compared
+    local key, slow -- the unit being compared, and whether its slow counters wait this time
+    -- how long an enemy stays seen: a teammate's side counts a man's down by itself (battle.clientUpdate) and
+    -- only fades him below 2.5, so it hears of it when its own count would come out wrong there
+    lb.seenAt = lb.seenAt or {}
+    local function holdSeen(v, sent)
+        local theirs = max(0.01, sent - (now - (lb.seenAt[key] or 0)))
+        if (v > 0) == (sent > 0) and (v <= 0 or abs(min(v, 3.2) - min(theirs, 3.2)) < 0.6) then return true end
+        lb.seenAt[key] = now
+        return false
+    end
     local function hold(f, v, sent)
         if packets and motion.FIELDS[f] then return motion.isMoving(key, now) end
+        if slow and SLOW[f] then return true end
+        if f == "flagged" and packets and units == "men" then return holdSeen(v, sent) end
         return holdTimer(f, v, sent)
     end
+    lb.born = nil -- the ones new in this update
     for i = 1, #cur do
         local el = cur[i]
         if type(el) == "table" then
@@ -383,11 +488,18 @@ local function captureList(lb, cur, fresh, units, packets)
             if not be then
                 be = {}
                 elems[k] = be
-                ed = diffTable(be, el, 1, skipNewElem) or {}
+                ed = diffTable(be, el, 1, skipNewElem, nil, nil, cut) or {}
                 for f in pairs(ELEM_INIT) do be[f] = nil end -- sent once, never diffed again
+                lb.born = lb.born or {}
+                lb.born[k] = true
             else
                 key = k
-                ed = diffTable(be, el, 1, skipElem, units and hold or nil)
+                local commanded = el.playerControlled == 1
+                slow = tick ~= nil and (k + tick) % (commanded and SLOW_TURN or SLOW_TURN * 3) ~= 0
+                local gun, sent = el.weapon, be.weapon
+                local same = slow and units and not commanded and type(gun) == "table" and type(sent) == "table" and gun.name == sent.name
+                    and gun.tag == sent.tag
+                ed = diffTable(be, el, 1, skipElem, units and hold or nil, same and SLOW_GUN or nil, cut, slow)
             end
             if ed then
                 d = d or {}
@@ -463,7 +575,12 @@ local function capture(st)
         end
     end
     msg.lr = lr
-    msg.s = diffTable(st.top, p, 0, function(k) return skipTop(k) or st.mode[k] == "list" end)
+    -- (st.tick: the host's own running copy; its slow counters wait for their turn)
+    st.tick = st.tick and st.tick + 1
+    if not st.cut then st.cut = { battle = modCuts("battle"), units = modCuts("units"), lists = modCuts("lists") or {} } end
+    local wait = st.tick ~= nil and st.tick % SLOW_TURN ~= 0
+    msg.s = diffTable(st.top, p, 0, function(k) return skipTop(k) or st.mode[k] == "list" end, nil, wait and SLOW_TOP or nil,
+        st.cut.battle, wait)
     local l
     for k in pairs(st.mode) do
         local lb = st.lists[k]
@@ -473,7 +590,7 @@ local function capture(st)
             st.lists[k] = lb
             fresh = true
         end
-        local ld = captureList(lb, p[k], fresh, INTERP[k], INTERP[k] and st.packets)
+        local ld = captureList(lb, p[k], fresh, INTERP[k] and (k == "deployedTroops" and "men" or "units"), INTERP[k] and st.packets, st.tick, INTERP[k] and st.cut.units or st.cut.lists[k])
         if ld then
             l = l or {}
             l[k] = ld
@@ -481,6 +598,46 @@ local function capture(st)
     end
     msg.l = l
     return msg
+end
+
+-- client: the seconds other mods let run ("down" and "up" in modCuts)
+local function onlyCounts(cut)
+    local out
+    for k, c in pairs(cut or {}) do
+        if type(c) == "table" then c = onlyCounts(c) elseif c ~= "down" and c ~= "up" then c = nil end
+        if c then
+            out = out or {}
+            out[k] = c
+        end
+    end
+    return out
+end
+local function count(t, rules, dt)
+    for k, c in pairs(rules) do
+        if k == "#" then
+            for _, v in ipairs(t) do if type(v) == "table" and type(c) == "table" then count(v, c, dt) end end
+        else
+            local v = t[k]
+            if type(c) == "table" then
+                if type(v) == "table" then count(v, c, dt) end
+            elseif type(v) == "number" then
+                if c == "up" then t[k] = v + dt elseif v > 0 then t[k] = max(0, v - dt) end
+            end
+        end
+    end
+end
+local function runCounts(view, dt)
+    if not view.counts then
+        view.counts = { battle = onlyCounts(modCuts("battle")), units = onlyCounts(modCuts("units")), lists = onlyCounts(modCuts("lists")) }
+    end
+    local r = view.counts
+    if r.battle then count(player, r.battle, dt) end
+    for name in pairs(r.units and INTERP or {}) do
+        for _, u in ipairs(type(player[name]) == "table" and player[name] or {}) do count(u, r.units, dt) end
+    end
+    for name, rules in pairs(r.lists or {}) do
+        for _, e in ipairs(type(player[name]) == "table" and player[name] or {}) do if type(e) == "table" then count(e, rules, dt) end end
+    end
 end
 
 -- current contents of every effect list, for a full state
@@ -524,6 +681,43 @@ local function scanSourceNames()
         if type(k) == "string" and type(v) == "userdata" and not nameOf[v] then
             local ok, isSource = pcall(function() return v:typeOf("Source") end)
             if ok and isSource then nameOf[v] = k end
+        end
+    end
+    -- QuarterMaster's sound lines ([sound_lines], QM.Sounds.line) that a mod plays by their id are in no global:
+    -- "@id@number", see qmSource
+    local qm = rawget(_G, "QM")
+    local sounds = type(qm) == "table" and rawget(qm, "Sounds")
+    for id, list in pairs(type(sounds) == "table" and type(sounds.sources) == "table" and sounds.sources or {}) do
+        for i, src in ipairs(type(list) == "table" and list or {}) do nameOf[src] = nameOf[src] or "@" .. id .. "@" .. i end
+    end
+end
+
+-- client: the source behind such a name, loaded as QuarterMaster does at a line's first use
+local function qmSource(name)
+    local id, i = name:match("^@(.+)@(%d+)$")
+    local qm = rawget(_G, "QM")
+    local sounds = id and type(qm) == "table" and rawget(qm, "Sounds")
+    local line = type(sounds) == "table" and type(sounds.lines) == "table" and sounds.lines[id]
+    if not line or type(sounds.sources) ~= "table" then return nil end
+    if sounds.sources[id] == nil then
+        local load = rawget(_G, "__qm_sound_sources")
+        local ok, list = pcall(function() return load(line.files, "static", 1, false) end)
+        sounds.sources[id] = ok and list or false
+    end
+    return sounds.sources[id] and sounds.sources[id][tonumber(i)] or nil
+end
+
+-- host: the vehicle a loop belongs to. The game keeps each one's engine and tracks in globals of its own,
+-- _G["opelIdle" .. id] (urb_engine.lua:29923-36959), which a teammate's machine doesn't have.
+local VEHICLE_LOOPS = { "jeepIdle", "opelIdle", "opelWheel", "deuceIdle", "clownIdle", "goliathIdle", "bikeIdle",
+    "horseCartIdle", "horseCartTrack", "tankTurretMove", "medTankIdle", "lightTankIdle", "hvyTankIdle", "hvyTankIdle2",
+    "pantherIdle", "panzerTrackSound", "stugTrackSound", "tigerTrackSound", "pantherTrackSound" }
+local function vehicleOf(src)
+    for _, v in ipairs(type(player) == "table" and type(player.deployedVehicles) == "table" and player.deployedVehicles or {}) do
+        if type(v) == "table" and v.id ~= nil then
+            for _, loop in ipairs(VEHICLE_LOOPS) do
+                if rawget(_G, loop .. v.id) == src then return v.id, loop end
+            end
         end
     end
 end
@@ -594,20 +788,36 @@ for name, code in pairs(SCALE_CODE) do
     end
 end
 
--- host: the setVolume right after a scale call belongs to that place
-local function noteVolume(src, vol)
+-- host: the setVolume right after a scale call belongs to that place. Gives { k, x, y, f }, or nil
+local function takePlace(vol)
     local s = lastScale
     lastScale = nil
-    if not s or type(vol) ~= "number" then
-        soundPlace[src] = nil
-        return
-    end
+    if not s or type(vol) ~= "number" then return nil end
     local factor = s.v > 0 and vol / s.v or DEFAULT_FACTOR
-    if factor < 0 or factor > 2 then
-        soundPlace[src] = nil
-        return
+    if factor < 0 or factor > 2 then return nil end
+    return { k = s.k, x = s.x, y = s.y, f = factor }
+end
+local function noteVolume(src, vol) soundPlace[src] = takePlace(vol) end
+
+-- A mod with sounds of its own that aren't in the game's globals (made of several sources, picked by chance, few at a
+-- time) can have a teammate's window play them itself:
+--   mnbCoopExtensions.cues[mod] = function(name, volume, pitch, spot) ... end   on every machine. volume is for this
+--       window's camera, spot = { x, y } or nil
+--   mnbCoop.battle.cue(mod, name, place, volume, pitch)   the host, for each sound. place: { x, y } with volume as it is
+--       up close, one from takePlace, or nil for a sound that comes from nowhere
+--   mnbCoop.battle.takePlace(volume)   where the game's last call of stepScale, gunScale or one of the others was for
+--   mnbCoop.battle.unheard = true      while it plays its own sources, so that they aren't sent as well
+battle.takePlace = function(vol) if H then return takePlace(vol) end end
+function battle.cue(mod, name, place, volume, pitch)
+    lastScale = nil
+    if not H or #H.snd >= 48 then return end
+    volume, pitch = tonumber(volume) or 1, tonumber(pitch) or 1
+    local ev = { n = mod .. "@" .. name, v = q(volume), p = q(pitch) }
+    if type(place) == "table" and tonumber(place.x) and tonumber(place.y) then
+        ev.k, ev.x, ev.y = place.k or "s", floor(place.x + 0.5), floor(place.y + 0.5)
+        ev.f = q(place.f and place.f * volume or volume)
     end
-    soundPlace[src] = { k = s.k, x = s.x, y = s.y, f = factor }
+    H.snd[#H.snd + 1] = ev
 end
 
 -- client: this machine's loudness for a placed sound, or nil
@@ -627,6 +837,7 @@ local LONG_SOUNDS = { introTune = true }
 local lastSentVol = setmetatable({}, { __mode = "k" })
 
 local function hostNoteSound(src)
+    if battle.unheard then return end
     local name = extName(src) or nameOf[src]
     if not name and love.timer.getTime() - lastNameScan > 2 then
         scanSourceNames()
@@ -651,7 +862,14 @@ local function hostNoteSound(src)
         instId[src] = nextInst
         lastSentVol[src] = ev.v
         ev.i = nextInst
-        if looping then ev.l = 1 end
+        if looping then
+            ev.l = 1
+            local id, loop = vehicleOf(src)
+            if id then
+                ev.d = id
+                if name == loop .. id then ev.n = loop end
+            end
+        end
     end
     H.snd[#H.snd + 1] = ev
 end
@@ -746,7 +964,19 @@ local function clientPlaySounds(list)
             end
         elseif type(ev.n) == "string" and not (ev.i and C.inst[ev.i]) then -- (already playing here)
             local base = rawget(_G, ev.n)
-            if type(base) == "userdata" then
+            local mod, cue = ev.n:match("^([^@]+)@(.+)$")
+            if base == nil and not mod then base = qmSource(ev.n) end
+            if mod then
+                local ext = rawget(_G, "mnbCoopExtensions")
+                local fn = type(ext) == "table" and type(ext.cues) == "table" and ext.cues[mod]
+                if type(fn) == "function" then
+                    battle.localSound = true
+                    local ok, err = pcall(fn, cue, placedVolume(ev) or tonumber(ev.v) or 1, max(0.01, tonumber(ev.p) or 1),
+                        ev.k and { x = tonumber(ev.x), y = tonumber(ev.y) } or nil)
+                    battle.localSound = false
+                    if not ok then log("a mod's sound: %s", tostring(err)) end
+                end
+            elseif type(base) == "userdata" then
                 local ok, c = pcall(rawClone, base)
                 if ok and c then
                     -- a placed sound: as loud as it is from this player's own camera
@@ -756,7 +986,7 @@ local function clientPlaySounds(list)
                         if ev.l then pcall(c.setLooping, c, true) end
                         C.inst[ev.i] = c
                         C.instName = C.instName or setmetatable({}, { __mode = "k" })
-                        C.instName[c] = ev.n
+                        C.instName[c] = ev.d and ev.n .. ev.d or ev.n
                     end
                     pcall(rawPlay, c)
                 end
@@ -953,13 +1183,13 @@ end
 local Z_PIECE, Z_PIECE_MAX, Z_TOTAL_MAX = 65536, 65536 + 1024, 24 * 1024 * 1024
 battle.Z_PIECE, battle.Z_TOTAL_MAX = Z_PIECE, Z_TOTAL_MAX
 
-local function pack(msg)
+local function pack(msg, level)
     local raw = codec.encode(msg)
     battle.stats.lastRaw = #raw
     if #raw < 400 then return raw end
     local pieces, size = {}, 0
     for i = 1, #raw, Z_PIECE do
-        local ok, z = pcall(love.data.compress, "string", "zlib", raw:sub(i, i + Z_PIECE - 1), 3)
+        local ok, z = pcall(love.data.compress, "string", "zlib", raw:sub(i, i + Z_PIECE - 1), level or 3)
         if not ok or type(z) ~= "string" or #z > Z_PIECE_MAX then return raw end
         pieces[#pieces + 1] = z
         size = size + #z
@@ -986,6 +1216,7 @@ end
 
 -- ---------------------------------------------------------------- host side
 local seen = setmetatable({}, { __mode = "k" }) -- effect entries already sent
+local seedLife = setmetatable({}, { __mode = "k" }) -- seed -> how many seconds its look lasts
 
 local function markSpawnsSeen()
     for name in pairs(SPAWN) do
@@ -1028,6 +1259,7 @@ local function hostScanSpawns()
                             end
                             seed[5] = changed
                             s[#s + 1] = seed
+                            seedLife[seed] = tonumber(mk.start.lifeSpan) or 0
                         end
                     else
                         local pend = H.pend[name]
@@ -1090,21 +1322,22 @@ local function fullMessage(st)
     msg.view = viewState()
     msg.g = debriefGlobals({}, true)
     msg.host = net.seats[1] and net.seats[1].name or "Host"
+    if H and H.words then msg.w = H.words.all end
     return msg
 end
 
 local function hostStart()
     H = { st = newCaptureState(), pend = {}, snd = {}, acc = 0, seq = 0, joiners = {}, imgSent = {}, gSent = {},
         sentAt = {}, lag = {}, startAt = love.timer.getTime(), motionAcc = 0 }
-    H.st.packets = true
+    H.st.packets, H.st.tick = true, 0
     motion.hostStart()
-    battle.hostActive = true
+    battle.hostActive, net.battleFlushes = true, true
     if battle.soundHooked then scanSourceNames() end
     markSpawnsSeen()
     local full = fullMessage(H.st)
     imageGlobals(H.imgSent, true)
     debriefGlobals(H.gSent, true)
-    local data = pack(full)
+    local data = pack(full, 6) -- (a whole battle: a sixth smaller than at 3, for 15 ms once)
     battle.stats.fullBytes = #data
     net.broadcastRaw(data, 1)
     log("battle sync started, full state %d bytes", #data)
@@ -1114,7 +1347,7 @@ local function hostStop()
     if not H then return end
     H = nil
     motion.hostStop()
-    battle.hostActive = false
+    battle.hostActive, net.battleFlushes = false, nil
     net.broadcastRaw(codec.encode({ t = "bend" }), 1)
     log("battle sync stopped")
 end
@@ -1126,6 +1359,11 @@ end
 -- builds, the host sends fewer updates per second (one shared stream, so it follows the
 -- slowest teammate); once everyone has been current for a while it climbs back, never above
 -- the rate chosen in the options. Option autoRate (on by default) turns it off.
+-- With more teammates than FEW, one slow line would slow everybody: there the rate stays, and the one who is
+-- behind gets each unit's changes in every second update, or every fourth (box.pace, "each teammate's own update").
+battle.FEW = 4             -- players
+battle.MANY_RATE = 20      -- updates per second at most with more than MANY players
+battle.MANY = 8
 local RATES = { 10, 20, 30, 45, 60 }
 local LAG_HIGH, LAG_LOW = 0.5, 0.15        -- seconds behind: step down above, may step up below
 local STEP_DOWN_GAP, STEP_UP_CALM = 2, 10  -- seconds between steps down; calm needed before a step up
@@ -1135,6 +1373,7 @@ battle.LAG_REPORT = 0.25                   -- teammate: seconds between reports
 
 local function chosenRate()
     local r = tonumber(net.option("syncRate", 30)) or 30
+    if net.playerCount() > battle.MANY then r = math.min(r, battle.MANY_RATE) end
     return math.max(1, math.min(60, r))
 end
 
@@ -1163,6 +1402,25 @@ local function updateRate(now)
         return
     end
     H.rate = math.min(H.rate or cap, cap)
+    if net.playerCount() > battle.FEW then
+        H.rate = cap
+        battle.stats.lag, battle.stats.lagSeat = 0, nil
+        for seat, l in pairs(H.lag) do
+            local box = net.seats[seat] and H.boxes and H.boxes[seat]
+            if box and now - l.at < LAG_FRESH then
+                if l.v > (battle.stats.lag or 0) then battle.stats.lag, battle.stats.lagSeat = l.v, seat end
+                if l.v >= LAG_LOW then box.calmSince = nil else box.calmSince = box.calmSince or now end
+                if l.v > LAG_HIGH and box.pace < 4 and now - (box.paceAt or -STEP_DOWN_GAP) >= STEP_DOWN_GAP then
+                    box.pace, box.paceAt = box.pace * 2, now
+                    if net.restCopies then net.restCopies(seat) end
+                    log("%s is %.1f s behind: units in every %d. update", net.seats[seat].name or "?", l.v, box.pace)
+                elseif box.pace > 1 and box.calmSince and now - box.calmSince >= STEP_UP_CALM then
+                    box.pace, box.calmSince = box.pace / 2, now
+                end
+            end
+        end
+        return
+    end
     local worst, who = 0, nil
     for seat, l in pairs(H.lag) do
         if net.seats[seat] and now - l.at < LAG_FRESH and l.v > worst then worst, who = l.v, seat end
@@ -1248,9 +1506,12 @@ function battle.onClientMessage(seat, msg)
             if now - (H.resyncAt[seat] or -1e9) >= battle.RESYNC_GAP_HOST then
                 H.resyncAt[seat] = now
                 H.joiners[seat] = true
-                H.hold = H.hold or {}
-                H.hold[seat] = now + battle.RESYNC_HOLD_MAX
-                log("seat %d asked for the whole battle again: holding the battle for them", seat)
+                -- (with many players somebody is always resyncing: the battle goes on)
+                if net.playerCount() <= battle.FEW then
+                    H.hold = H.hold or {}
+                    H.hold[seat] = now + battle.RESYNC_HOLD_MAX
+                end
+                log("seat %d asked for the whole battle again", seat)
             end
         end
         return true
@@ -1267,6 +1528,7 @@ function battle.onClientMessage(seat, msg)
     if not H then return true end
     H.deaf = H.deaf or {} -- whose connection lets no loose packets through
     H.deaf[seat] = msg.m == 0 and love.timer.getTime() - (H.startAt or 0) > 5 or nil
+    if battle.noteView then battle.noteView(seat, msg.v) end
     local n = tonumber(msg.n)
     if not n or n ~= math.floor(n) or n > H.seq or n <= H.seq - SENT_KEEP then return true end
     local e = H.sentAt[n % SENT_KEEP]
@@ -1329,6 +1591,396 @@ local function applyFx(f)
 end
 battle._applyFx = applyFx
 
+-- ---------------------------------------------------------------- looks and sounds, short
+-- Most of an update was blood, sparks and shots: a name, a place and a number each, in words. Every name is
+-- said once now and has a number from then on (msg.w; the whole of them with a full state), and what is only a
+-- name, a place and an angle or a loudness goes as a few bytes:
+--   looks (msg.pb, by list): a place, how many, then each one's name and angle
+--   sounds (msg.sb): name, distance rule, place, factor, pitch
+-- A look the game changed, a loop and a sound without a place go as before.
+local Short = { PLACE = "<i3i3I1", LOOK = "<I2I2", SOUND = "<I2I1i3i3I1I1", MOST = 65000 }
+
+function Short.word(text)
+    local w = H.words
+    if not w then
+        w = { n = 0, of = {}, all = {} }
+        H.words = w
+    end
+    local id = w.of[text]
+    if not id and w.n < Short.MOST and #text < 100 then
+        id = w.n + 1
+        w.n, w.of[text], w.all[id] = id, id, text
+        w.new = w.new or {}
+        w.new[id] = text
+    end
+    return id
+end
+
+local function mapped(v) return v == v and abs(v) < 8e6 end
+
+-- { list = { seed, ... } } -> the short ones as bytes by list, the rest by list; nil for none
+function Short.looks(ps)
+    local short, rest
+    for name, seeds in pairs(ps) do
+        local parts, group, n, gx, gy = {}, {}, 0, nil, nil
+        local function close()
+            if n > 0 then parts[#parts + 1] = love.data.pack("string", Short.PLACE, gx, gy, n) .. table.concat(group) end
+            group, n = {}, 0
+        end
+        for _, s in ipairs(seeds) do
+            local id = not s[5] and mapped(s[2]) and mapped(s[3]) and abs(s[4]) < 50 and Short.word(s[1])
+            if id then
+                if s[2] ~= gx or s[3] ~= gy or n == 255 then
+                    close()
+                    gx, gy = s[2], s[3]
+                end
+                n = n + 1
+                group[n] = love.data.pack("string", Short.LOOK, id, floor(s[4] / (2 * pi) * 65536 + 0.5) % 65536)
+            else
+                rest = rest or {}
+                rest[name] = rest[name] or {}
+                table.insert(rest[name], s)
+            end
+        end
+        close()
+        if #parts > 0 then
+            short = short or {}
+            short[name] = table.concat(parts)
+        end
+    end
+    return short, rest
+end
+
+function Short.readLooks(pb)
+    local ps = {}
+    for name, d in pairs(pb) do
+        local at, seeds = 1, {}
+        while type(d) == "string" and at + 6 <= #d do
+            local x, y, n = love.data.unpack(Short.PLACE, d, at)
+            at = at + 7
+            for _ = 1, n do
+                if at + 3 > #d then break end
+                local id, r = love.data.unpack(Short.LOOK, d, at)
+                at = at + 4
+                seeds[#seeds + 1] = { C.words[id], x, y, r / 65536 * 2 * pi }
+            end
+        end
+        ps[name] = seeds
+    end
+    return ps
+end
+
+function Short.sounds(snd)
+    local parts, rest = {}, nil
+    for _, ev in ipairs(snd) do
+        local id = ev.n and ev.k and not ev.i and mapped(ev.x) and mapped(ev.y) and ev.f <= 2 and ev.p < 2.55 and Short.word(ev.n)
+        if id then
+            parts[#parts + 1] = love.data.pack("string", Short.SOUND, id, ev.k:byte(), ev.x, ev.y, floor(ev.f * 100 + 0.5),
+                max(1, floor(ev.p * 100 + 0.5)))
+        else
+            rest = rest or {}
+            rest[#rest + 1] = ev
+        end
+    end
+    return #parts > 0 and table.concat(parts) or nil, rest
+end
+
+function Short.readSounds(d)
+    local list = {}
+    for at = 1, #d - 10, 11 do
+        local id, k, x, y, f, p = love.data.unpack(Short.SOUND, d, at)
+        list[#list + 1] = { n = C.words[id], k = string.char(k), x = x, y = y, f = f / 100, v = 0, p = p / 100 }
+    end
+    return list
+end
+
+-- puts looks and sounds into message `m`
+function Short.into(m, ps, snd)
+    if ps and next(ps) then m.pb, m.ps = Short.looks(ps) else m.ps = nil end
+    if snd and #snd > 0 then m.sb, m.snd = Short.sounds(snd) else m.snd = nil end
+end
+
+-- ---------------------------------------------------------------- each teammate's own update
+-- The whole battle went to everybody, thirty times a second, though a screen shows a part of it. Now each
+-- teammate's window says what it shows ("lag", v), and the host sends that part as it happens. A unit further
+-- than NEAR from it, and nobody of theirs, is "far": what changes on it waits in the teammate's box and goes
+-- once a second, merged into one, or at once when it comes near. Nothing is left out, so every copy is still
+-- the whole battle: with the once-a-second fingerprint everything that waited goes along.
+-- Effects and sounds: one far away is over before anybody could look. A look that stays (blood, debris) waits
+-- in the box until its place comes near; a sound out of earshot isn't sent; loops and the explosions heard
+-- across the map always are.
+-- What everybody gets alike is written once, and a teammate for whom nothing is far gets that very message.
+local NEAR, NEAR_OUT = 450, 650    -- px round the screen: comes near within, far again beyond
+local LOOK_EVERY = 0.2             -- seconds between two looks at who is near a teammate
+local VIEW_FRESH = 5               -- a teammate whose window said nothing for so long gets everything
+local SEEDS_KEPT, SEED_STAYS = 300, 8 -- looks that wait for one teammate; seconds one lasts to be worth it
+local EARSHOT = { s = 1600, a = 1600, g = 2100, v = 2100, e = 5200 } -- px, by the game's distance rule (SCALE_CODE)
+
+local function boxOf(seat)
+    H.boxes = H.boxes or {}
+    local box = H.boxes[seat]
+    if not box then
+        box = { mail = {}, seeds = {}, pace = 1 }
+        H.boxes[seat] = box
+    end
+    return box
+end
+
+-- a teammate's window shows this part of the map: { x, y, w, h }
+function battle.noteView(seat, v)
+    if not H or type(v) ~= "table" then return end
+    local x, y, w, h = tonumber(v[1]), tonumber(v[2]), tonumber(v[3]), tonumber(v[4])
+    if not (x and y and w and h) or abs(x) > 1e6 or abs(y) > 1e6 or not (w > 0 and w < 1e5 and h > 0 and h < 1e5) then return end
+    local box = boxOf(seat)
+    box.view, box.viewAt = { x, y, x + w, y + h }, love.timer.getTime()
+    box.lookAt = nil
+end
+
+local function inside(view, x, y, by)
+    return x > view[1] - by and x < view[3] + by and y > view[2] - by and y < view[4] + by
+end
+
+-- who is near this teammate's screen: box.near[key] is false for the far ones; nil when nobody is far
+local function lookAround(seat, box, now)
+    if not box.view or now - box.viewAt > VIEW_FRESH or not H.st.packets or player.gameState ~= 0 then
+        box.near = nil
+        return
+    end
+    if box.lookAt and now - box.lookAt < LOOK_EVERY then return end
+    box.lookAt = now
+    local squad = package.loaded["includes/mods/mnb_coop/coop_squad"]
+    local ownerOf = type(squad) == "table" and squad.ownerOf
+    local was, near, far = box.near, {}, 0
+    for name in pairs(INTERP) do
+        for _, el in ipairs(type(player[name]) == "table" and player[name] or {}) do
+            local key = type(el) == "table" and keyOf[el]
+            local x, y = key and tonumber(el.x), key and tonumber(el.y)
+            if x and y then
+                local is = name == "planes" or inside(box.view, x, y, was and was[key] == false and NEAR or NEAR_OUT)
+                    or (el.playerControlled == 1 and ownerOf and ownerOf(el) == seat) or false
+                near[key] = is
+                if not is then far = far + 1 end
+            end
+        end
+    end
+    box.near = far > 0 and near or nil
+end
+
+-- One teammate's update out of the shared one. `pieces`: the parts written already, for everybody. Returns the
+-- lists, looks and sounds for them (nil, nil, nil, true: the same as everybody's).
+local function ownParts(seat, box, msg, pieces, all)
+    local lists, same = {}, true
+    local near, pace = box.near, box.pace
+    local gone = msg.lr or {}
+    for _, name in ipairs(gone) do box.mail[name] = nil end
+    for name, ld in pairs(msg.l or {}) do if not INTERP[name] then lists[name] = pieces.list(name, ld) end end
+    for name in pairs(INTERP) do
+        local ld = msg.l and msg.l[name]
+        local mail = box.mail[name]
+        local e = ld and ld.e
+        if e or (mail and next(mail)) then
+            local lb = H.st.lists[name]
+            local born = lb and lb.born or {}
+            local n, parts = 0, {}
+            local function now(key)
+                return all or born[key] or ((not near or near[key] ~= false) and (pace == 1 or (key + H.seq) % pace == 0))
+            end
+            local function add(key, text)
+                n = n + 1
+                parts[#parts + 1] = "n" .. key .. ";"
+                parts[#parts + 1] = text
+            end
+            for key, ed in pairs(e or {}) do
+                local waiting = mail and mail[key]
+                if now(key) and not waiting then
+                    add(key, pieces.unit(ed))
+                else
+                    same = false
+                    if not mail then
+                        mail = {}
+                        box.mail[name] = mail
+                    end
+                    mail[key] = mergeDelta(waiting or {}, ed)
+                end
+            end
+            for key, waiting in pairs(mail or {}) do
+                if not (lb and lb.elems[key]) then
+                    mail[key] = nil
+                elseif now(key) then
+                    -- (where he came to rest a while ago, and he walks again: his place is the packets')
+                    if motion.isMoving(key, msg.ht) then waiting.x, waiting.y, waiting.rotation = nil, nil, nil end
+                    if next(waiting) then add(key, codec.encode(waiting)) end
+                    mail[key] = nil
+                    same = false
+                end
+            end
+            if n > 0 or (ld and (ld.rm or ld.add or ld.o)) then
+                lists[name] = { e = n > 0 and codec.ready("t" .. n .. ";" .. table.concat(parts)) or nil,
+                    rm = ld and ld.rm, add = ld and ld.add, o = ld and ld.o }
+            end
+        elseif ld then
+            lists[name] = ld
+        end
+    end
+    local ps, snd = nil, nil
+    local view = box.near and box.view
+    if view then
+        local function throw(name, seed)
+            ps = ps or {}
+            ps[name] = ps[name] or {}
+            ps[name][#ps[name] + 1] = seed
+        end
+        for name, seeds in pairs(msg.ps or {}) do
+            for _, seed in ipairs(seeds) do
+                if inside(view, seed[2], seed[3], NEAR) then
+                    throw(name, seed)
+                else
+                    same = false
+                    local life = seedLife[seed] or 0
+                    if life >= SEED_STAYS then
+                        if #box.seeds >= SEEDS_KEPT then table.remove(box.seeds, 1) end
+                        box.seeds[#box.seeds + 1] = { name = name, seed = seed, till = msg.ht + life }
+                    end
+                end
+            end
+        end
+        local cx, cy = (view[1] + view[3]) / 2, (view[2] + view[4]) / 2
+        for _, ev in ipairs(msg.snd or {}) do
+            local ear = ev.k and not ev.i and EARSHOT[ev.k]
+            if ear and (ev.x - cx) ^ 2 + (ev.y - cy) ^ 2 > ear * ear then same = false else
+                snd = snd or {}
+                snd[#snd + 1] = ev
+            end
+        end
+        if #box.seeds > 0 and box.seedsAt ~= box.lookAt then
+            box.seedsAt = box.lookAt
+            local kept = {}
+            for _, s in ipairs(box.seeds) do
+                if s.till > msg.ht then
+                    if inside(view, s.seed[2], s.seed[3], NEAR) then
+                        throw(s.name, s.seed)
+                        same = false
+                    else
+                        kept[#kept + 1] = s
+                    end
+                end
+            end
+            box.seeds = kept
+        end
+    else
+        ps, snd = msg.ps, msg.snd
+        for _, s in ipairs(box.seeds) do
+            same = false
+            if s.till > msg.ht then
+                if ps == msg.ps then
+                    ps = {}
+                    for name, seeds in pairs(msg.ps or {}) do ps[name] = { unpack(seeds) } end
+                end
+                ps[s.name] = ps[s.name] or {}
+                table.insert(ps[s.name], s.seed)
+            end
+        end
+        box.seeds = {}
+    end
+    if same then return nil, nil, nil, true end
+    return lists, ps, snd, false
+end
+
+-- The parts of an update, each written when the first teammate needs it.
+local function writer()
+    local units, lists = {}, {}
+    return {
+        unit = function(t)
+            local r = units[t]
+            if not r then
+                r = codec.encode(t)
+                units[t] = r
+            end
+            return r
+        end,
+        list = function(name, ld)
+            local r = lists[name]
+            if not r then
+                r = codec.ready(codec.encode(ld))
+                lists[name] = r
+            end
+            return r
+        end,
+    }
+end
+
+
+
+local function sendUpdates(msg)
+    local now = love.timer.getTime()
+    local pieces, everybody, both = writer(), nil, nil
+    local few = net.playerCount() <= battle.FEW
+    local every = net.playerCount() > battle.MANY and battle.CHECK_EVERY * 2 or battle.CHECK_EVERY
+    local ck = nil
+    local looks, sounds = msg.ps, msg.snd
+    if looks then for name, seeds in pairs(looks) do for _, s in ipairs(seeds) do if not s[5] then Short.word(s[1]) end end end end
+    if sounds then for _, ev in ipairs(sounds) do if ev.n and ev.k and not ev.i then Short.word(ev.n) end end end
+    if H.words then msg.w, H.words.new = H.words.new, nil end -- (new names go to everybody, whoever needs them now)
+    local shared = {}
+    for k, v in pairs(msg) do shared[k] = v end
+    Short.into(shared, looks, sounds)
+    for seat = 2, net.MAX_SEATS do
+        if net.seats[seat] and not H.joiners[seat] then
+            local box = boxOf(seat)
+            lookAround(seat, box, now)
+            -- once a second the battle's fingerprint as of this update: a teammate whose copy doesn't
+            -- match it resyncs by itself (battle.checkFingerprint). All that waited goes with it.
+            -- (not everybody in the same update; every other second with many players)
+            box.ckAt = box.ckAt or (few and -1e9 or now - every * (seat % 16) / 16)
+            local check = now - box.ckAt >= every
+            if check then
+                box.ckAt = now
+                ck = ck or fingerprint(player)
+            end
+            local lists, ps, snd, same = ownParts(seat, box, msg, pieces, check)
+            local data
+            if same then
+                if check then
+                    if not both then
+                        shared.ck = ck
+                        both = pack(shared)
+                        shared.ck = nil
+                    end
+                    data = both
+                else
+                    everybody = everybody or pack(shared)
+                    data = everybody
+                end
+            else
+                local own = {}
+                for k, v in pairs(msg) do if k ~= "l" and k ~= "ps" and k ~= "snd" then own[k] = type(v) == "table" and pieces.list("\1" .. k, v) or v end end
+                own.ck = check and ck or nil
+                own.l = next(lists) and lists or nil
+                Short.into(own, ps, snd)
+                data = pack(own)
+            end
+            battle.stats.snapBytes = #data
+            net.sendRawTo(seat, data, 1)
+        end
+    end
+end
+
+-- everyone's places, in packets of their own (coop_motion.lua)
+local function sendPlaces(rate)
+    local now = love.timer.getTime()
+    local o = motion.worldOffset(player) -- (Mazocore's shift of the world: the places' frame)
+    motion.look(player, keyOf, now, rate)
+    for seat = 2, net.MAX_SEATS do
+        if net.seats[seat] then
+            local box = boxOf(seat)
+            lookAround(seat, box, now)
+            for _, d in ipairs(motion.packetsFor(seat, box.near)) do
+                net.sendLooseTo(seat, codec.encode({ t = "mv", ht = now, d = d, o = o ~= 0 and o or nil }))
+            end
+        end
+    end
+end
+
 local function hostTick()
     H.seq = H.seq + 1
     H.sentAt[H.seq % SENT_KEEP] = { n = H.seq, t = love.timer.getTime() }
@@ -1341,12 +1993,6 @@ local function hostTick()
     local known = view.gs .. "," .. view.page .. "," .. view.pz .. "," .. tostring(view.rs)
     if known ~= H.viewSent or msg.ht - (H.viewAt or 0) > 0.5 then msg.view, H.viewSent, H.viewAt = view, known, msg.ht end
     msg.fx = hostFxMessage()
-    -- once a second, the battle's fingerprint as of this update: a teammate whose copy doesn't
-    -- match it resyncs by itself (battle.checkFingerprint)
-    if msg.ht - (H.ckAt or -1e9) >= battle.CHECK_EVERY then
-        H.ckAt = msg.ht
-        msg.ck = fingerprint(player)
-    end
     if player.gameState ~= 0 then msg.g = debriefGlobals(H.gSent, false) end -- only the mission-end pages need them
     if next(H.pend) then
         msg.sp = H.pend
@@ -1361,16 +2007,17 @@ local function hostTick()
         battle.stats.sounds = battle.stats.sounds + #H.snd
         H.snd = {}
     end
-    local data = pack(msg)
-    battle.stats.snapBytes = #data
     battle.stats.snaps = battle.stats.snaps + 1
-    net.broadcastRaw(data, 1, H.joiners)
+    sendUpdates(msg)
     -- players who joined mid-battle get the whole state right after a tick, when
     -- the shared baseline matches what everyone else has
     if next(H.joiners) then
-        local full = pack(fullMessage(newCaptureState()))
+        local full = pack(fullMessage(newCaptureState()), 6)
         battle.stats.fullBytes = #full
-        for seat in pairs(H.joiners) do net.sendRawTo(seat, full, 1) end
+        for seat in pairs(H.joiners) do
+            net.sendRawTo(seat, full, 1)
+            if H.boxes then H.boxes[seat] = nil end -- (nothing waits for them any more)
+        end
         H.joiners = {}
     end
 end
@@ -1397,25 +2044,20 @@ function battle.hostUpdate(dt)
     hostScanSpawns()
     hostLatchFx()
     H.acc = H.acc + dt
-    -- everyone's places, in packets of their own: 30 a second, 20 while the updates are slowed
-    -- down for somebody whose line is full
-    H.motionAcc = (H.motionAcc or 0) + dt
-    local every = 1 / (battle.currentRate() < 30 and 20 or 30)
-    if H.motionAcc >= every then
-        H.motionAcc = math.min(H.motionAcc - every, every)
-        for seat in pairs(H.deaf or {}) do if not net.seats[seat] then H.deaf[seat] = nil end end
-        H.st.packets = next(H.deaf or {}) == nil
-        if inBattle then
-            local now = love.timer.getTime()
-            local o = motion.worldOffset(player) -- (Mazocore's shift of the world: the places' frame)
-            for _, d in ipairs(motion.pack(player, keyOf, now, 1 / every)) do
-                net.broadcastLoose(codec.encode({ t = "mv", ht = now, d = d, o = o ~= 0 and o or nil }))
-            end
-            net.flush()
-        end
-    end
     updateRate(love.timer.getTime())
     local interval = 1 / battle.currentRate() -- (config.lua, maybe lowered; at most one per frame)
+    -- everyone's places, in packets of their own: 30 a second, 20 while the updates are slowed
+    -- down for somebody whose line is full. In the same frame as an update where the two are due together: they
+    -- share a packet on the line then.
+    H.motionAcc = (H.motionAcc or 0) + dt
+    local every = 1 / (battle.currentRate() < 30 and 20 or 30)
+    local together = H.acc >= interval and H.motionAcc >= every * 0.5
+    if H.motionAcc >= every or together then
+        H.motionAcc = math.max(0, math.min(H.motionAcc - every, every))
+        for seat in pairs(H.deaf or {}) do if not net.seats[seat] then H.deaf[seat] = nil end end
+        H.st.packets = next(H.deaf or {}) == nil
+        if inBattle then sendPlaces(1 / every) end
+    end
     if H.acc >= interval then
         H.acc = math.min(H.acc - interval, interval)
         local t0 = love.timer.getTime()
@@ -1426,10 +2068,10 @@ function battle.hostUpdate(dt)
         s.tickMs = (s.tickMs or 0) * 0.9 + (now - t0) * 1000 * 0.1
         if s.lastTickAt then s.rate = (s.rate or 0) * 0.9 + (1 / math.max(0.001, now - s.lastTickAt)) * 0.1 end
         s.lastTickAt = now
-        -- out now: enet would otherwise send it at the next frame's service call, one
-        -- frame later (the update is made after this frame's service, in hostUpdate)
-        net.flush()
     end
+    -- out now: enet would otherwise send it at the next frame's service call, one
+    -- frame later (the update is made after this frame's service, in hostUpdate)
+    net.flush()
 end
 
 -- ---------------------------------------------------------------- client side
@@ -1656,13 +2298,27 @@ local function applySnap(msg)
             end
         end
     end
+    if type(msg.w) == "table" then
+        for id, text in pairs(msg.w) do if type(id) == "number" and type(text) == "string" then C.words[id] = text end end
+    end
+    if type(msg.pb) == "table" then throwSeeds(Short.readLooks(msg.pb)) end
     if type(msg.ps) == "table" then throwSeeds(msg.ps) end
     if type(msg.snd) == "table" then clientPlaySounds(msg.snd) end
+    if type(msg.sb) == "string" then clientPlaySounds(Short.readSounds(msg.sb)) end
     if type(msg.img) == "table" then applyImageGlobals(msg.img) end
     if type(msg.g) == "table" then applyDebriefGlobals(msg.g) end
     if msg.view then applyView(msg.view) end
     if msg.fx then applyFx(msg.fx) end
     if msg.ck ~= nil then battle.checkFingerprint(msg.ck) end
+end
+
+-- The host's battle may be on a map type of QuarterMaster's (another mod's map): its ground, houses and trees have
+-- pictures of their own, which QuarterMaster puts in place on the machine that builds the map.
+local function holdMapPictures(id)
+    local maps = type(QM) == "table" and QM.Maps
+    if type(maps) ~= "table" or type(maps.hold) ~= "function" or type(maps.types) ~= "table" then return end
+    local ok, err = pcall(maps.hold, id and maps.types[id] or nil)
+    if not ok then log("the map's pictures: %s", tostring(err)) end
 end
 
 local function startView(msg)
@@ -1685,7 +2341,7 @@ local function startView(msg)
     m.rainParticles, m.fluffBalls, m.clouds = {}, {}, {}
     m.gameState = 0
     player = m
-    C.lists, C.interp = {}, setmetatable({}, { __mode = "k" })
+    C.lists, C.interp, C.words = {}, setmetatable({}, { __mode = "k" }), {}
     motion.clientReset()
     C.lastAt, C.interval = love.timer.getTime(), 0.05
     C.queue, C.offset, C.spread, C.sendGap, C.lastHt, C.creptAt = {}, nil, nil, nil, nil, nil -- (playout buffer)
@@ -1694,6 +2350,10 @@ local function startView(msg)
     C.viewStartAt = love.timer.getTime() -- the "WATCHING" banner fades from here (option watchBanner)
     C.hostName = type(msg.host) == "string" and msg.host:gsub("%c", " "):sub(1, 32) or "Host"
     applySnap(msg)
+    if player.qmMapType ~= C.mapType then
+        C.mapType = player.qmMapType
+        holdMapPictures(C.mapType)
+    end
     local again = C.resync -- (a resync this window asked for: it keeps its own camera)
     C.resync, C.ckMisses = nil, 0
     if again then
@@ -1725,6 +2385,13 @@ function battle.stopView(why)
     for _, c in pairs(C.inst) do pcall(rawStop, c) end
     pcall(love.audio.stop)
     for name, saved in pairs(C.savedGlobals) do _G[name] = saved.v end
+    if C.mapType then holdMapPictures(nil) end
+    -- (what other mods set up for the time of watching: mnbCoopExtensions.watchOver = { function() ... end })
+    local ext = rawget(_G, "mnbCoopExtensions")
+    for _, fn in ipairs(type(ext) == "table" and type(ext.watchOver) == "table" and ext.watchOver or {}) do
+        local ok, err = pcall(fn)
+        if not ok then print("[mnb_coop] a mod's end of watching: " .. tostring(err)) end
+    end
     player = C.real
     player.gameState = 1
     pcall(love.graphics.setBackgroundColor, 0, 0, 0) -- (the game's own, main.lua:4248)
@@ -2147,6 +2814,18 @@ function battle.startBackground()
     pcall(rawPlay, src)
 end
 
+-- Client: the part of the map this window shows: x, y, width, height (QuarterMaster's camera can zoom).
+function battle.screenPart()
+    local cam = type(QM) == "table" and QM.Camera
+    if type(cam) == "table" and type(cam.view) == "function" then
+        local ok, x0, y0, x1, y1 = pcall(cam.view)
+        if ok and tonumber(x0) and tonumber(y0) and tonumber(x1) and tonumber(y1) and x1 > x0 and y1 > y0 then
+            return { floor(x0), floor(y0), floor(x1 - x0), floor(y1 - y0) }
+        end
+    end
+    return { floor(tonumber(player.screenx) or 0), floor(tonumber(player.screeny) or 0), 1280, 720 }
+end
+
 function battle.clientUpdate(dt)
     if not C then return end
     battle.playSnaps() -- the updates whose time has come (playout buffer)
@@ -2164,10 +2843,15 @@ function battle.clientUpdate(dt)
         pcall(anounceStuff, "The host didn't send the battle: try Resync again")
         log("resync: no answer from the host in %d s", battle.RESYNC_WAIT)
     end
-    -- which update I'm on, a few times a second: the host lowers its rate if I fall behind
-    if C.lastN and now - (C.lagSentAt or 0) >= battle.LAG_REPORT then
-        C.lagSentAt = now
-        pcall(net.sendToHost, { t = "lag", n = C.lastN, m = motion.alive() and 1 or 0,
+    -- which update I'm on and what my screen shows, a few times a second: the host lowers its rate if I
+    -- fall behind, and sends what is near my screen first. At once when the camera jumped.
+    local view = battle.screenPart()
+    local told = C.viewTold
+    local since = now - (C.lagSentAt or 0)
+    local jumped = not told or abs(view[1] - told[1]) + abs(view[2] - told[2]) + abs(view[3] - told[3]) > 200
+    if C.lastN and (since >= battle.LAG_REPORT or (jumped and since >= 0.1)) then
+        C.lagSentAt, C.viewTold = now, view
+        pcall(net.sendToHost, { t = "lag", n = C.lastN, m = motion.alive() and 1 or 0, v = view,
             l = net.lineLoss and floor(net.lineLoss() * 1000) / 1000 or nil })
     end
     for el, it in pairs(C.interp) do
@@ -2189,7 +2873,7 @@ function battle.clientUpdate(dt)
         -- update counts gameClock: a teammate saw it move once a second
         if C.clockAt ~= player.missionTime then
             local passed = (tonumber(player.missionTime) or 0) - (tonumber(C.clockAt) or tonumber(player.missionTime) or 0)
-            if player.gameType == 0 and passed > 0 and passed < 60 then C.fought = (C.fought or 0) + passed end
+            if player.gameType == 0 and not player.qmMode and passed > 0 and passed < 60 then C.fought = (C.fought or 0) + passed end
             C.clockAt, gameClock = player.missionTime, 0
         else
             gameClock = math.min(1, (tonumber(gameClock) or 0) + dt)
@@ -2204,7 +2888,11 @@ function battle.clientUpdate(dt)
         for _, t in ipairs(player.deployedTroops or {}) do
             local f = t.flagged
             if type(f) == "number" and f > 0 then t.flagged = math.max(0.01, f - dt) end
+            if (tonumber(t.confused) or 0) > 0 then
+                for star, turn in pairs(STARS) do if type(t[star]) == "number" then t[star] = t[star] + math.rad(turn * dt) end end
+            end
         end
+        runCounts(C, dt)
     end
     safeCall(textCueUpdate, dt)
     safeCall(uiCueUpdate, dt)
@@ -2591,7 +3279,7 @@ net.onReset = function()
     if C then battle.stopView("disconnected") end
     if H then
         H = nil
-        battle.hostActive = false
+        battle.hostActive, net.battleFlushes = false, nil
     end
 end
 
@@ -2602,6 +3290,13 @@ battle._test = {
     fullMessage = fullMessage,
     pack = pack,
     applySnap = applySnap,
+    mergeDelta = mergeDelta,
+    applyDelta = applyDelta,
+    sendUpdates = sendUpdates,
+    host = function() return H end,
+    seedLife = seedLife,
+    playSounds = clientPlaySounds,
+    runCounts = runCounts,
     startView = startView,
     viewState = viewState,
     DEL = DEL,

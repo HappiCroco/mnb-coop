@@ -1343,6 +1343,55 @@ whole state goes out right after its next update (that update itself skips them:
 It cures a copy that went wrong or a backlog on this side; a backlog in the reliable channel itself waits like any
 message (the real cure is still the unreliable / acked updates under "Next"). Tests: battletest.
 
+## Less upload, and lobbies of up to 48 (1.18.0, 2026-12-26)
+Aim: 48 players in one battle on a home line. Before, the host sent everybody the whole battle, thirty times a second.
+
+| battle | 1.17.0 | 1.18.0 |
+|---|---|---|
+| 48 players, 200 people | 3,424 KB/s (28 Mbit/s) | 759 KB/s (6.2 Mbit/s) |
+| 3 players, 50 people | 73.9 KB/s | 26.6 KB/s |
+
+Real games over enet on one PC, 46 of the 48 players programs that answer like a teammate's window. On a teammate's screen
+units are 0.12 px off on average (95 in 100 under 0.5), and no unit was missing. The host's work for it is 2.6 ms an update.
+The Steam side ran only against the stand-in in `tests/steamtest`, not between two Steam accounts.
+
+**Each teammate's own update** (coop_battle.lua). A teammate's window says which part of the map it shows (`v` in "lag"). What
+happens within 450 px of it, and to his own men, goes at once. Units further off are "far": their changes wait in his box and
+go once a second, merged into one, or at once when they come near. So every copy is still the whole battle, and the
+fingerprint is checked right after what waited has gone. Sounds out of earshot aren't sent, and looks that are over soon
+aren't either; blood and debris wait until their place comes near. A teammate for whom nothing is far gets the same message
+as the others, written once.
+
+**Places** (coop_motion.lua). An entry has the speed as well (12 bytes, `ENTRY`), and a unit is named only when the teammate's
+guess is off by 1.5 px or 2 of 256 parts of a turn (more with over 40 and over 120 movers), after a second at the latest
+while it moves and after three while it stands. Far units every 2 seconds.
+
+**Shorter words.** The names an update says all the time are two bytes each (`NAMES` in coop_codec.lua). Looks and sounds go as
+a few bytes with a number for the name (`Short`). Counters only a panel shows (shots, hits, kills) go every 48 updates, or 144
+for men nobody commands. The stars over a dazed man turn on each machine by themselves. A shot of QuarterMaster's keeps the
+soldier who fired it in `qmBy`: that whole soldier went along with every shot and doesn't now.
+
+**The lobby list** goes out when something in it is new and every 30 seconds; the pings have a small message of their own. It
+was 2.5 Mbit/s alone with 48 players.
+
+**Spare copies** ("Second copies" above): on a line that has lost nothing for 20 seconds only every fourth packet gets one.
+The first loss brings them all back.
+
+**Many players.** Above 4, one slow line no longer slows everybody: that teammate gets each unit's changes in every second or
+fourth update (`box.pace`), and a resync doesn't hold the battle. Above 8 the host sends 20 updates a second. A full socket
+is an error to enet and ended the lobby for everybody; now only one that lasts 5 seconds does (`net.TROUBLE`).
+
+**Steam** (coop_steam.lua). What goes to one player in a frame shares a packet: only the last message is sent with "no Nagle".
+Steam takes 512 KB waiting for one player and refuses the rest. A refused reliable message was lost, which broke a joiner's
+stream for good; it waits in order now and goes when there is room.
+
+**Seats.** Option `seats` (3, 6, 12, 24 or 48; default 3), or `mnbCoopExtensions.seats` from a mod; the larger counts, 64 at
+most. Above 3 the lobby shows everybody but the host on small tiles. The co-op's own campaign and DEFENSE still give soldiers
+to the first three; the others watch. More than 3 is for battles of other mods.
+
+**A battle of another mod's mode** (`player.qmMode`) isn't held in the ready room, and the campaign's clock doesn't run in it.
+Its map types' pictures are put in place on a teammate's window too.
+
 ## Other mods: the extension table (1.3.0, 2026-12-14, built for German Side)
 A mod that changes the Classic battle can tell the co-op three things through one global table, which the co-op reads
 when it needs it (so the load order doesn't matter; each mod appends, never replaces):
@@ -1361,10 +1410,48 @@ when it needs it (so the load order doesn't matter; each mod appends, never repl
   on every machine. The host names every other Source by the global it was loaded into (`nameOf`), so a mod that
   moves the game's Sources between globals must not do that on a teammate's window: the game's own names then
   play the same lines there. Checked before `nameOf` (`extName`), also for clones.
+- `mnbCoopExtensions.seats = 48` (1.18.0): how many players a lobby has room for, 64 at most. Read when a lobby is hosted.
+- `mnbCoopExtensions.watchOver = { function() ... end }` (1.18.0): when a teammate's window stops showing the battle.
+- `mnbCoopExtensions.sync = { rules, ... }` (1.18.0): what needn't be sent of the fields a mod keeps in a battle:
+  `{ battle = { myMod = { plans = "host" } }, units = { myMod = { path = "host", rest = "down" } }, lists = { myMarks = { left = "slow" } } }`.
+  `battle` is about `player`, `units` about each soldier, vehicle and neutral, `lists` about any other list of `player` by its
+  name. A table goes one level deeper; the key `"#"` stands for every number. A field without a rule goes as before.
+
+  | rule | what happens |
+  |---|---|
+  | `"host"` | never sent: only the host's rules read it. A field somebody draws must not have it |
+  | `"slow"` | sent some seconds late |
+  | `"down"`, `"up"` | seconds that run by themselves: the teammate's window counts them, and hears of it when its count is off |
+  | a number | sent when it has changed by that much. 0 always goes |
+
+- `mnbCoopExtensions.cues[mod] = function(name, volume, pitch, spot) ... end` (1.18.0): plays a sound of the mod's own on this
+  window, for mods whose sounds are picked by chance or made of several files. The host calls
+  `mnbCoop.battle.cue(mod, name, place, volume, pitch)` for each, `place` being `{ x, y }`, what
+  `mnbCoop.battle.takePlace(volume)` gives, or nil; and sets `mnbCoop.battle.unheard = true` while it plays its own Sources, so
+  they don't go as well.
 German Side's side: `script_coop.lua` there. Its gameplay stays on the host by itself (the mirror carries
 `player.gsSide`, so its looks show on teammates' windows); in co-op Classic its crowd thresholds scale with
 `coopSizeLimit()`, and the defense's west-side Americans (`coopSide == "L"`) rout west. It says `"coop": "both"`.
 Tests: ordertest (labels), battletest (source names).
+
+## Other mods: compat files (1.18.0, 2026-12-27, built for SNAFU)
+For what the extension table has no key for, a mod can bring a file that changes the co-op. It is a module of that mod
+named `coop_compat/<mod id>`, and only the co-op loads it, so without the co-op it never runs:
+
+```toml
+[[patches]]
+[patches.module]
+source = "compat/mnb_coop.lua"
+before = "main.lua"
+name = "coop_compat/my_mod"
+```
+
+The file returns `function(mnbCoop) ... end`. `mnb_coop_main.lua` runs each once at its end, in the order of their names;
+one that fails is named in the log and the co-op goes on. Mods later in the load order aren't there yet at that moment.
+
+SNAFU's: the host plays a teammate's click through the game's release handler (`runMove`). A SNAFU fix calls
+`buttonEngine` there, whose wrapper deselects teammates' soldiers (`hostAfterButtonEngine`), so every order beyond the
+100 px that the spots cover was lost and the men slid back. Its file rests `buttonEngine` during `squad.hostRunOrders`.
 
 ## Scope and phases
 1. **Lobby + connection** (built 2026-11-11, v0.2.0; headless tests pass, not yet tried in-game). Main-menu entry is

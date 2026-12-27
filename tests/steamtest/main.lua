@@ -99,15 +99,18 @@ me = C
 ev = TC:service()
 check(ev and ev.type == "connect" and ev.peer == toHost, "joiner: the host answered -> connect")
 toHost:send("hello", 0)
+TC:flush()
 me = H
 ev = TH:service()
 check(ev and ev.type == "receive" and ev.data == "hello" and ev.peer == hp and ev.channel == 0, "data arrives, in order, on its channel")
 hp:send("snap1", 1) hp:send("snap2", 1)
+TH:flush()
 me = C
 local a, b = TC:service(), TC:service()
 check(a and b and a.data == "snap1" and b.data == "snap2" and a.channel == 1, "two in a row, in order")
 me = H
 hp:send("places", 2, "unreliable")
+TH:flush()
 me = C
 local loose = TC:service()
 check(loose and loose.data == "places" and loose.channel == 2, "a loose packet comes through as data, not as a handshake")
@@ -123,6 +126,27 @@ me = C clock = clock + 0.05 TC:service()
 me = H clock = clock + 0.05 TH:service()
 check(hp:round_trip_time() < 100 and hp:last_round_trip_time() >= 90 and hp:last_round_trip_time() <= 110,
   "round trip measured (" .. hp:last_round_trip_time() .. " ms)")
+-- Steam takes no more for a moment (its send buffer is full): what it refused goes later, in order
+do
+  local realSend, sends = fake.SteamAPI_ISteamNetworkingMessages_SendMessageToUser, 0
+  me = H
+  fake.SteamAPI_ISteamNetworkingMessages_SendMessageToUser = function(...)
+    sends = sends + 1
+    if sends > 2 then return 25 end
+    return realSend(...)
+  end
+  for i = 1, 6 do hp:send("piece" .. i, 1) end
+  TH:flush()
+  hp:send("piece7", 1)
+  TH:flush()
+  fake.SteamAPI_ISteamNetworkingMessages_SendMessageToUser = realSend
+  hp:send("piece8", 1)
+  TH:flush()
+  me = C
+  local came = {}
+  for _ = 1, 12 do local e = TC:service() if e and e.type == "receive" then came[#came + 1] = e.data end end
+  check(table.concat(came, " ") == "piece1 piece2 piece3 piece4 piece5 piece6 piece7 piece8", "a full send buffer loses nothing and keeps the order (" .. table.concat(came, " ") .. ")")
+end
 -- leaving: the other side gets a disconnect
 me = C
 toHost:disconnect_now()
@@ -362,7 +386,7 @@ steam.updateGames(nil, false)
 check(steam.readCard(function(k) return ({ mnb_coop = "1", host = H, name = ("x"):rep(80), n = "99", max = "-4", v = "1.2" })[k] or "" end).name == ("x"):rep(24),
   "long names are cut")
 local odd = steam.readCard(function(k) return ({ mnb_coop = "1", host = H, n = "99", max = "-4", v = "1.2", code = "a b" })[k] or "" end)
-check(odd.name == "A player" and odd.n == 9 and odd.max == 1 and odd.v == "?" and odd.code == nil, "odd numbers, versions and codes are tamed")
+check(odd.name == "A player" and odd.n == 64 and odd.max == 1 and odd.v == "?" and odd.code == nil, "odd numbers, versions and codes are tamed")
 
 love.timer.getTime = realTime
 steam._install(nil, nil)

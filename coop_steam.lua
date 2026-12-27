@@ -265,8 +265,10 @@ end
 -- data from a Steam id that said hi; a joiner only from the host it called. The co-op's
 -- own guard (join code, rate limits, strikes) works on top, as with enet.
 -- =============================================================================
-local SEND_RELIABLE = 8 + 1 + 32   -- reliable, no Nagle delay, restart a broken session
-local SEND_UNRELIABLE = 1 + 32
+local SEND_RELIABLE = 8 + 32       -- reliable, restart a broken session
+local SEND_UNRELIABLE = 32
+local SEND_NOW = 1                 -- no waiting for more to put in the same packet (Steam waits 5 ms otherwise)
+local SENT, NO_CONNECTION = 1, 3   -- EResult
 local CTRL = 2                     -- the handshake channel
 local LOOSE = 3                    -- packets that may be lost (coop_net's channel 2)
 local MAX_PER_PUMP = 64
@@ -318,6 +320,7 @@ function Peer:timeout() end
 function Peer:disconnect_now()
     if self.closed then return end
     self.T:sendRaw(self, "\1by", CTRL, true)
+    self.T:push(self)
     self.T:forget(self)
 end
 Peer.disconnect_later = Peer.disconnect_now
@@ -335,7 +338,7 @@ end
 
 function Transport:newPeer(sid)
     local now = love.timer.getTime()
-    local p = setmetatable({ T = self, sid = sid, id = identity(sid), heard = now, rtt = 100, lastRtt = 100,
+    local p = setmetatable({ T = self, sid = sid, id = identity(sid), heard = now, rtt = 100, lastRtt = 100, waiting = { first = 1, last = 0 },
         connected = false, closed = false }, Peer)
     self.peers[sid] = p
     acceptFrom[sid] = true
@@ -349,11 +352,47 @@ function Transport:forget(p)
     pcall(function() lib.SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser(msgs, p.id) end)
 end
 
+-- What goes to one player in the same frame shares a packet: each message waits until the next one to him is
+-- here or the frame ends (:flush), and only the last tells Steam to send at once.
+-- Steam takes no more than 512 KB waiting for one player (k_ESteamNetworkingConfig_SendBufferSize) and
+-- refuses what comes after: a whole battle can be more than that, and one lost piece of it left the
+-- joiner's stream broken for good. What is refused waits here, in order, and goes when there is room.
+function Transport:give(p, m, now)
+    local r = lib.SteamAPI_ISteamNetworkingMessages_SendMessageToUser(msgs, p.id, m[1], #m[1],
+        (m[3] and SEND_RELIABLE or SEND_UNRELIABLE) + (now and SEND_NOW or 0), m[2])
+    r = tonumber(r)
+    if r == SENT or not m[3] then
+        self.sent = self.sent + #m[1]
+        return true
+    end
+    return r == NO_CONNECTION -- (nobody there: the silence ends it)
+end
+
+function Transport:pass(p, m, now)
+    local w = p.waiting
+    if m[3] and w.first <= w.last or not self:give(p, m, now) then
+        w.last = w.last + 1
+        w[w.last] = m
+    end
+end
+
+-- everything that waits for this player, now
+function Transport:push(p)
+    local w = p.waiting
+    while w.first <= w.last do
+        if not self:give(p, w[w.first], true) then break end
+        w[w.first] = nil
+        w.first = w.first + 1
+    end
+    local m = p.held
+    p.held = nil
+    if m then self:pass(p, m, true) end
+end
+
 function Transport:sendRaw(p, data, channel, reliable)
-    local r = lib.SteamAPI_ISteamNetworkingMessages_SendMessageToUser(msgs, p.id, data, #data,
-        reliable and SEND_RELIABLE or SEND_UNRELIABLE, channel)
-    self.sent = self.sent + #data
-    return r == 1
+    local before = p.held
+    p.held = { data, channel, reliable }
+    if before then self:pass(p, before, false) end
 end
 
 -- client: call the host (its Steam id). The connect event comes when it answers.
@@ -361,6 +400,7 @@ function Transport:connect(sid)
     local p = self:newPeer(sid)
     self.server = p
     self:sendRaw(p, "\1hi", CTRL, true)
+    self:push(p)
     p.hiAt = love.timer.getTime()
     return p
 end
@@ -436,6 +476,7 @@ function Transport:pump()
         end
     end
     if now - self.lastPing >= 1 then self.lastPing = now end
+    self:flush()
 end
 
 function Transport:service()
@@ -446,13 +487,15 @@ function Transport:service()
     return table.remove(self.queue, 1)
 end
 
-function Transport:flush() end
+function Transport:flush()
+    for _, p in pairs(self.peers) do if p.held or p.waiting.first <= p.waiting.last then self:push(p) end end
+end
 function Transport:total_sent_data() return self.sent end
 function Transport:total_received_data() return self.recv end
 
 function Transport:destroy()
     for _, p in pairs(self.peers) do
-        pcall(function() self:sendRaw(p, "\1by", CTRL, true) end)
+        pcall(function() self:sendRaw(p, "\1by", CTRL, true) self:push(p) end)
         self:forget(p)
     end
     self.peers, self.queue = {}, {}
@@ -586,8 +629,8 @@ function steam.readCard(get)
         host = host,
         name = clean(get("name"), 24),
         v = get("v"):match("^%d+%.%d+%.%d+$") or "?",
-        n = math.max(1, math.min(math.floor(tonumber(get("n")) or 1), 9)),
-        max = math.max(1, math.min(math.floor(tonumber(get("max")) or 3), 9)),
+        n = math.max(1, math.min(math.floor(tonumber(get("n")) or 1), net.SEATS_MOST)),
+        max = math.max(1, math.min(math.floor(tonumber(get("max")) or 3), net.SEATS_MOST)),
         where = net.WHERE[where] and where or "lobby",
         code = (#code <= 12 and code:match("^%w+$")) and code:upper() or nil,
         locked = get("locked") == "1",

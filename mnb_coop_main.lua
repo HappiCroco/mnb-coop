@@ -165,7 +165,7 @@ end
 battle.beforeView = function(msg)
     if net.role ~= "client" or campaign.active or campaign.classic.active then return end
     local s = type(msg) == "table" and msg.s
-    if type(s) == "table" and s.gameType == 0 then
+    if type(s) == "table" and s.gameType == 0 and not s.qmMode then -- (not another mod's mode on QuarterMaster)
         local ok, why = campaign.enter()
         if not ok then print("[mnb_coop] joining the battle: your co-op save doesn't open (" .. tostring(why) .. ")") end
     end
@@ -534,7 +534,9 @@ function menu_goButton(...)
     -- the host waits for every teammate's READY (the ready room, replaying GO on START);
     -- a mission that starts uses it up
     local args = { n = select("#", ...), ... }
-    if not lobby.gate("CO-OP CAMPAIGN", function() menu_goButton(unpack(args, 1, args.n)) end) then return end
+    -- (a battle of another mod's mode sets itself up around this call, so it can't be started later from the ready room)
+    local mode = type(player) == "table" and type(player.qmMode) == "table"
+    if not mode and not lobby.gate("CO-OP CAMPAIGN", function() menu_goButton(unpack(args, 1, args.n)) end) then return end
     if campaign.active then
         -- a battle under way is carried on with the squad that is in it; a new one gets everyone's
         campaign.resuming = campaign.underWay() or nil
@@ -1127,6 +1129,20 @@ function love.quit(...)
     if coopQuit then result = coopQuit(...) end -- the game saves here (co-op files if co-op campaign is on)
     pcall(campaign.onQuitAfterGameSaved)
     return result
+end
+
+-- Compat files of other mods: a module named coop_compat/<mod id> that returns function(mnbCoop). Run
+-- once, when all of the co-op is there. A mod puts in it what it needs beside the co-op (DESIGN.md).
+do
+    local names = {}
+    for name in pairs(package.preload) do
+        if type(name) == "string" and name:find("^coop_compat/") then names[#names + 1] = name end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local ok, err = pcall(function() require(name)(mnbCoop) end)
+        print("[mnb_coop] " .. name .. (ok and " loaded" or " failed: " .. tostring(err)))
+    end
 end
 
 print("[mnb_coop] co-op " .. net.VERSION .. " loaded")

@@ -34,7 +34,7 @@ local function noteMods(diffs, who)
     for _, m in ipairs(modcheck.messages(diffs, who)) do system(m.text, m.sev) end
 end
 
-net.VERSION = "1.17.1" -- co-op protocol; must match on both sides
+net.VERSION = "1.18.0" -- co-op protocol; must match on both sides
 net.DEFAULT_PORT = 47913
 -- enet peer timeout (ms): give up on a peer after `min` once its unanswered packets have
 -- been resent the limit, and after `max` in any case. Was 3000/8000 (a crashed game noticed
@@ -43,7 +43,22 @@ net.DEFAULT_PORT = 47913
 -- still noticed within ~20 s instead of enet's 30.
 net.TIMEOUT = { 8000, 20000 }
 net.MAX_SEATS = 3     -- up to 3 players for now; 4 players with 3 soldiers each comes later
+-- A mod with a battle of its own for more players raises it: mnbCoopExtensions.seats = 48 (hostGame reads it;
+-- everybody has that mod, so the teammates' side allows as many).
+net.SEATS_MOST = 64
 net.SEAT_COLORS = { { 101, 24, 24 }, { 40, 90, 160 }, { 70, 130, 50 }, { 190, 140, 30 } }
+-- seats past those four: a colour each, as far from its neighbours' as a turn by the golden angle gets
+for i = 5, net.SEATS_MOST do
+    local h, c = (i * 0.381966) % 1 * 6, {}
+    for k, from in ipairs({ 0, 4, 2 }) do c[k] = math.floor(50 + 140 * math.max(0, math.min(1, math.abs((h + from) % 6 - 3) - 1))) end
+    net.SEAT_COLORS[i] = c
+end
+local OWN_SEATS = net.MAX_SEATS
+local function seatLimit()
+    local ext = rawget(_G, "mnbCoopExtensions")
+    local n = math.max(type(ext) == "table" and tonumber(ext.seats) or 0, tonumber(net.option("seats", OWN_SEATS)) or 0)
+    return math.max(net.MAX_SEATS, OWN_SEATS, math.min(net.SEATS_MOST, math.floor(n)))
+end
 
 net.role = "offline" -- "offline" | "host" | "client" | "connecting"
 net.status = "Offline"
@@ -176,6 +191,9 @@ COPY.FULL = 120                    -- ms: a round trip this much above the line'
 COPY.LATE = 0.1                    -- seconds after its copy: the ordered packet was lost, or waited for a lost one
 COPY.SLOW = 40 * 1024              -- bytes a second: how fast a big message is taken to get through
 COPY.LOSSY, COPY.FINE = 0.06, 0.01 -- share of such packets: a second copy above the first, one again below the other
+-- On a line that has lost nothing for CLEAN_FOR seconds the copies are half of all that goes out, for nothing:
+-- then only every SPARE-th packet gets one, enough to notice a loss. The first one brings them all back.
+COPY.CLEAN, COPY.CLEAN_FOR, COPY.SPARE = 0.002, 20, 4
 net.COPY = COPY
 local lanes = setmetatable({}, { __mode = "k" }) -- peer -> { sent, got, came, held, at (by channel), out, loss, theirs }
 
@@ -207,6 +225,7 @@ local function sendOrdered(peer, data, channel, copies)
     if not l.sent[channel] then return end
     l.sent[channel] = l.sent[channel] + 1
     local now = love.timer.getTime()
+    if copies and l.clean and net.role == "host" and l.sent[channel] % COPY.SPARE ~= 0 then copies = false end
     if copies and now >= (l.restUntil or 0) and not lineFull(peer, l, now) then
         l.out[#l.out + 1] = { ch = channel, n = l.sent[channel], data = data,
             left = net.role == "host" and math.min(l.times, COPY.TIMES) or COPY.TIMES, due = now + COPY.GAP }
@@ -347,8 +366,11 @@ local function send(peer, msg, channel)
 end
 
 local function broadcast(msg, except)
-    for seat, peer in pairs(seatPeer) do
-        if peer ~= except then send(peer, msg) end
+    if next(seatPeer) == nil then return end
+    local ok, data = pcall(codec.encode, msg) -- (written once, whoever it is for)
+    if not ok then return end
+    for _, peer in pairs(seatPeer) do
+        if peer ~= except then put(peer, data) end
     end
 end
 
@@ -373,6 +395,14 @@ function net.broadcastLoose(data)
     -- ("unsequenced": enet throws away an "unreliable" one that a later one overtook, 10% of them on an
     -- uneven line; coop_motion.lua sorts them out unit by unit)
     for _, peer in pairs(seatPeer) do pcall(peer.send, peer, data, LOOSE, "unsequenced") end
+    statWindow.msgsOut = statWindow.msgsOut + 1
+end
+
+-- Host: the same for one teammate.
+function net.sendLooseTo(seat, data)
+    local peer = seatPeer[seat]
+    if not peer or #data > CHUNK then return end
+    pcall(peer.send, peer, data, LOOSE, "unsequenced")
     statWindow.msgsOut = statWindow.msgsOut + 1
 end
 
@@ -408,7 +438,12 @@ function net.noteLoss(seat, share)
     if not peer or not share then return end
     local l = laneOf(peer)
     if share > COPY.LOSSY then l.times = 2 elseif share < COPY.FINE then l.times = 1 end
+    local now = love.timer.getTime()
+    if share > COPY.CLEAN then l.cleanSince = nil else l.cleanSince = l.cleanSince or now end
+    l.clean = l.cleanSince ~= nil and now - l.cleanSince >= COPY.CLEAN_FOR
 end
+
+
 
 -- Client: an order or a roster for the host (coop_squad.lua, coop_campaign.lua).
 function net.sendToHost(msg)
@@ -667,6 +702,48 @@ local function setAvatar(seat, data)
     if s and data then s.avatar = profile.imageFromBytes(data, "seat" .. seat) end
 end
 
+-- The lobby list goes out when something in it is new (lastLobbySent = 0: now), and every LOBBY.AGAIN seconds
+-- in any case. The pings on the cards, which are new all the time, go by themselves: small, and
+-- less often the more players there are. (The whole list went to everybody every second: with 48 players
+-- that alone was 2.5 Mbit/s of upload.)
+local LOBBY = { AGAIN = 30, PING = 1, PING_MOST = 5 }
+net.LOBBY = LOBBY
+local lobbyKey, lastPings = nil, 0
+
+local function lobbyMessage()
+    local squads = net.op and {} or nil
+    for i = 1, squads and net.MAX_SEATS or 0 do squads[i] = net.squads[i] or false end
+    return { t = "lobby", seats = lobbyView(), stage = net.stage, op = net.op, squads = squads, side = net.side,
+        classic = net.classic, leader = net.leader, resume = net.resume }
+end
+
+local function sendLobby(now)
+    if now - lastPings >= math.min(LOBBY.PING_MOST, math.max(LOBBY.PING, net.playerCount() / 8)) then
+        lastPings = now
+        local pings = {}
+        for seat, peer in pairs(seatPeer) do
+            local s = net.seats[seat]
+            if s then
+                s.ping = math.floor(peer:round_trip_time() + net.simLag() + 0.5)
+                pings[seat] = s.ping
+            end
+        end
+        if next(pings) then broadcast({ t = "pings", p = pings }) end
+    end
+    if lastLobbySent ~= 0 and now - lastLobbySent <= 1 then return end
+    local asked = lastLobbySent == 0
+    local msg = lobbyMessage()
+    local pings = {}
+    for i, s in ipairs(msg.seats) do if s then pings[i], s.ping = s.ping, nil end end
+    local key = codec.encode(msg)
+    for i, p in pairs(pings) do msg.seats[i].ping = p end
+    if asked or key ~= lobbyKey or now - (net.lobbyAt or 0) > LOBBY.AGAIN then
+        broadcast(msg)
+        lobbyKey, net.lobbyAt = key, now
+    end
+    lastLobbySent = now
+end
+
 -- ---------------------------------------------------------------- host side
 local function hostReceive(peer, msg)
     local seat = peerSeat[peer]
@@ -711,7 +788,7 @@ local function hostReceive(peer, msg)
         -- the mod check: their list against ours (an older co-op sends none: no check)
         local mine, theirs = modcheck.mine(), modcheck.clean(msg.mods)
         net.modDiffs[free] = (mine and theirs) and modcheck.compare(mine, theirs, card.name) or nil
-        send(peer, { t = "welcome", seat = free, mods = mine or nil })
+        send(peer, { t = "welcome", seat = free, seats = net.MAX_SEATS, mods = mine or nil })
         system(card.name .. " joined your game")
         broadcast({ t = "sys", text = card.name .. " joined the game" }, peer)
         if net.modDiffs[free] then noteMods(net.modDiffs[free], card.name) end
@@ -794,6 +871,8 @@ end
 local function clientReceive(msg)
     if msg.t == "welcome" then
         local seat = tonumber(msg.seat)
+        local seats = tonumber(msg.seats)
+        if seats and seats == math.floor(seats) and seats >= 2 and seats <= net.SEATS_MOST then net.MAX_SEATS = seats end
         if not seat or seat ~= math.floor(seat) or seat < 2 or seat > net.MAX_SEATS then return end
         net.role, net.mySeat = "client", seat
         net.status = "Connected"
@@ -849,6 +928,11 @@ local function clientReceive(msg)
                 mine.ready = net.pendingReady
             end
         end
+    elseif msg.t == "pings" then
+        for i = 1, type(msg.p) == "table" and net.MAX_SEATS or 0 do
+            local ping = tonumber(msg.p[i])
+            if ping and ping == ping and net.seats[i] then net.seats[i].ping = math.max(0, math.min(99999, ping)) end
+        end
     elseif msg.t == "avatar" then
         local seat = tonumber(msg.seat)
         if seat and seat >= 1 and seat <= net.MAX_SEATS then
@@ -890,6 +974,8 @@ local function reset(status)
     net.stage, net.side, net.op, net.squads, net.classic = nil, nil, nil, {}, nil
     net.leader, net.resume = 1, nil
     net.role, net.mySeat, net.seats = "offline", nil, {}
+    net.MAX_SEATS = OWN_SEATS
+    lobbyKey, lastPings, net.troubleAt = nil, 0, nil
     net.status = status or "Offline"
     if net.onReset then
         local ok, err = pcall(net.onReset)
@@ -901,13 +987,14 @@ end
 function net.hostGame(port, requireCode)
     reset()
     net.port = tonumber(port) or net.DEFAULT_PORT
+    net.MAX_SEATS = seatLimit()
     -- two ways in: Steam (friends join through Steam's relays, no address needed) and the
     -- UDP port (same house, or a playit.gg tunnel). Either one is enough.
     local okS, s = pcall(function() return net.steam and net.steam.newTransport("host") end)
     shost = okS and s or nil
     local portOk = false
     if loadEnet() then
-        local ok, h = pcall(enet.host_create, "*:" .. net.port, GUARD.MAX_PEERS, CHANNELS)
+        local ok, h = pcall(enet.host_create, "*:" .. net.port, math.max(GUARD.MAX_PEERS, net.MAX_SEATS + 16), CHANNELS)
         if ok and h then
             host = h
             portOk = true
@@ -1251,7 +1338,8 @@ function net.update()
     for _, h in ipairs({ host or false, shost or false }) do
         if h and not serviceAll(h) then return end -- (false: the session was reset)
     end
-    if sendCopies() and host then pcall(host.flush, host) end
+    -- (in a battle its own flush comes a moment later, in the same frame: one packet on the line, not two)
+    if not net.battleFlushes then net.flush() end
     if host or shost then updateStats(host, shost) end
     if net.role == "connecting" and net.connectStarted and love.timer.getTime() - net.connectStarted > (net.viaSteam and 15 or 10) then
         reset(net.viaSteam and "No answer from the host through Steam (is their lobby open?)"
@@ -1264,16 +1352,7 @@ function net.update()
         for peer, g in pairs(guard) do
             if not peerSeat[peer] and now - g.joinedAt > GUARD.HELLO_TIMEOUT then drop(peer, "no hello in time") end
         end
-        if now - lastLobbySent > 1 then
-            for seat, peer in pairs(seatPeer) do
-                if net.seats[seat] then net.seats[seat].ping = peer:round_trip_time() + net.simLag() end
-            end
-            local squads = net.op and {} or nil
-            for i = 1, squads and net.MAX_SEATS or 0 do squads[i] = net.squads[i] or false end
-            broadcast({ t = "lobby", seats = lobbyView(), stage = net.stage, op = net.op, squads = squads, side = net.side,
-                classic = net.classic, leader = net.leader, resume = net.resume })
-            lastLobbySent = now
-        end
+        sendLobby(now)
     end
 end
 
@@ -1305,13 +1384,20 @@ local function clientTake(peer, data, channel)
 end
 
 -- One transport's events (the enet host, or the Steam one). False if the session was reset.
+-- (a host's socket whose send buffer is full for a moment is an error too, to enet: with many players and a
+-- whole battle on its way to each, that ended the lobby for everybody. Only one that lasts ends it now.)
+net.TROUBLE = 5 -- seconds
 function serviceAll(h)
-    for _ = 1, 64 do
+    for _ = 1, 64 + 8 * net.MAX_SEATS do
         local ok, ev = pull(h)
         if not ok then
+            local now = love.timer.getTime()
+            net.troubleAt = net.troubleAt or now
+            if net.role == "host" and now - net.troubleAt < net.TROUBLE then return true end
             reset("Network error: " .. tostring(ev))
             return false
         end
+        net.troubleAt = nil
         if not ev then break end
         if ev.type == "connect" then
             clearLanes(ev.peer)

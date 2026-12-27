@@ -104,6 +104,10 @@ In co-op Classic, **right-click one of your soldiers** to give him to another pl
 menu, and he's theirs to command. **Ctrl and a number** (1 to 6) makes a group of your selected soldiers; the number
 selects it.
 
+**More than three players.** The option *Players in a lobby (host)* makes room for 6, 12, 24 or 48. It is meant for mods with
+battles for that many: in the co-op's own battles the first three bring soldiers and the others watch. Each player needs
+about 130 kbit/s of the host's upload in a battle of 200 people, so 48 need a line with 8 Mbit/s up or better.
+
 ## Other mods: do we all need the same ones?
 Not always. The host's game runs the battle; everyone else sees it and sends orders. That decides what matters:
 
@@ -135,7 +139,9 @@ Direct Move and Squad Tactics' Ctrl (move without stopping) work for your soldie
 
 **Mod makers:** you can tell the co-op what your mod needs by adding `"coop"` to its `mod.json`:
 `"coop": "host"` (only the host needs it), `"both"` (everyone needs the same version) or `"any"` (doesn't matter).
-Options that should stay each player's own go in `"coopOwn": ["optionId", ...]`; with `"any"` all of them do.
+Options that should stay each player's own go in `"coopOwn": ["optionId", ...]`; with `"any"` all of them do. A mod with
+battles of its own can also say what needn't be sent, play its own sounds on everybody's window and ask for more seats:
+"Other mods: the extension table" in DESIGN.md on the `dev` branch.
 
 ## For developers
 `main` holds only what players get. Work happens on the
