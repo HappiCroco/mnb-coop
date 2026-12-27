@@ -32,7 +32,7 @@ local PARTS = { "campaign", "backup", "classic", "guest", "german", "germanBacku
 
 -- the file functions as they are now: coop_campaign and coop_battle wrap them later
 local fs = love.filesystem
-local real = { write = fs.write, read = fs.read, getInfo = fs.getInfo, createDirectory = fs.createDirectory }
+local real = { write = fs.write, read = fs.read, getInfo = fs.getInfo, createDirectory = fs.createDirectory, remove = fs.remove }
 
 local function fileText(path)
     if not real.getInfo(path) then return nil end
@@ -166,11 +166,48 @@ function store.set(part, text)
     return true
 end
 
+-- Something was reset on purpose: the copy QuarterMaster keeps of the file before goes too, or a file that is
+-- damaged or deleted later would bring the old career back (refresh above). keepCopy's copies stay.
+function store.forgetPrevious()
+    local prev = store.FILE .. ".prev"
+    if real.remove and real.getInfo(prev) then pcall(real.remove, prev) end
+end
+
 -- changes whenever the file does
 store.stamp = stampNow
 
+-- The game's ProfileStore leaves a particle's commonest values out of a save (spin = 0 and
+-- the like, includes/particlePersistence) and puts them back as it loads. It writes the co-op
+-- saves too (coop_campaign's redirect), so whatever reads one here has to put them back, or
+-- the game's particle update stops on the first one ("field 'spin' (a nil value)").
+-- A save read without that and written again has lost them for good: those get them here.
+local PARTICLE_VALUES = { scale = 1, lob = 0, trail = "", faction = 0, once = 0, bounce = 0, bounced = 0,
+    walled = 0, wallImmune = 0, shrink = 0, replaceable = 0, waterSplash = false, drift = 0, immunity = 0,
+    sounded = 0, spin = 0, fade = 0, expand = 0, drag = 0, velocity = 0, alpha = 255, nextFrame = "",
+    xoffset = 0, yoffset = 0 }
+
+local function mendParticles(p)
+    if p.particleSaveCodec then
+        local ok, game = pcall(require, "includes/particlePersistence")
+        if ok and type(game) == "table" then pcall(game.restore, p) end
+        p.particleSaveCodec = nil
+    end
+    for _, name in ipairs({ "particles", "topParticles" }) do
+        for _, part in ipairs(type(p[name]) == "table" and p[name] or {}) do
+            -- (a cannon's casing is made and moved by its own code, with fields of its own)
+            if type(part) == "table" and part.typez ~= "cannonCasing" then
+                for k, v in pairs(PARTICLE_VALUES) do
+                    if part[k] == nil then part[k] = v end
+                end
+            end
+        end
+    end
+end
+
 function store.table(part)
-    return run(store.get(part))
+    local t = run(store.get(part))
+    if t then mendParticles(t) end
+    return t
 end
 
 -- A plain file next to the old saves (coop/campaign, coop/classic): the copies a restart

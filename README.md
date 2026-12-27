@@ -18,6 +18,9 @@ Your co-op career (the war, your soldiers, your Classic rank) is part of your Qu
 its own, and the slot's backup, restore, copy and reset include it. Your own campaign and Classic ranks are never
 touched. Co-op saves from before 1.5.0 move into the first slot you open co-op in.
 
+**Starting over:** *Reset co-op data*, at the bottom of the lobby, resets your co-op Classic career, your co-op campaign or
+both. A copy of the old save goes in the `coop` folder of the game's save folder.
+
 Needs the [QuarterMaster](https://github.com/Gamiseus/QuarterMaster) mod loader.
 
 ## Install
