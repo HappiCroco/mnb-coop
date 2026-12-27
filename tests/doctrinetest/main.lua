@@ -228,11 +228,12 @@ local function battle(hostUnit, annUnit)
             inside(hers)
             hers.gsHqCall = nil
             click({ t = "cancel" }) -- (an action of hers above may still wait for its spot)
-            local heard = #sent
+            local heard, waited = #sent, Co.with(2, G.hqCalls.wait, 1)
             click({ t = "hud", label = "gsHqCall1", x = 640, y = 300 })
             click({ t = "move", x = tent.x + 500, y = 300, ids = { hers.id } })
             run(2)
-            check(hers.gsHqCall ~= nil, where .. ": and calls onto the spot she clicked: " .. (function()
+            -- (on the line still, or a quick one has gone through already and counts down anew)
+            check(hers.gsHqCall ~= nil or (tonumber(waited) or 0) <= 0 and (tonumber(Co.with(2, G.hqCalls.wait, 1)) or 0) > 0, where .. ": and calls onto the spot she clicked: " .. (function()
                 local out = {}
                 for i = heard + 1, #sent do if sent[i].msg.t == "say" or sent[i].msg.t == "prompt" then out[#out + 1] = sent[i].msg.t .. " " .. tostring(sent[i].msg.text or sent[i].msg.p) end end
                 return table.concat(out, "; ") .. " / wait " .. Co.with(2, G.hqCalls.wait, 1) .. ", call " .. tostring(hers.callID)
