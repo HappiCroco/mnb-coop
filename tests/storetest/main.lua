@@ -107,6 +107,24 @@ check(not store.has("campaign"), "a file that isn't ours is not read as ours")
 store.set("campaign", ser({ name = "elsewhere" }))
 check(rawRead("saveMNBclassic.lua") == theirs and store.table("campaign").name == "elsewhere", "nor written over: the co-op saves go to coop/")
 
+-- a battle saved by the game: its particles come without their commonest values, which the
+-- co-op's own reader puts back (a player's crash, 2026-12-26: "field 'spin' (a nil value)")
+local Particles = assert(loadfile(VANILLA .. "/includes/particlePersistence.lua"))()
+package.loaded["includes/particlePersistence"] = Particles
+putSlot(slotA)
+local battle = { particles = { { typez = "shell", spin = 0, drift = 0, wallImmune = -2, trail = "", innerRotation = 218 } },
+  topParticles = {} }
+store.set("campaign", ser((Particles.snapshot(battle))))
+local back = store.table("campaign")
+check(back.particles[1].spin == 0 and back.particles[1].drift == 0 and back.particles[1].wallImmune == -2,
+  "a saved particle has its spin again")
+check(back.particleSaveCodec == nil, "and the save's packing is gone")
+-- one that already lost them (read unpacked before this, then saved again)
+store.set("campaign", ser({ particles = { { typez = "shell", innerRotation = 218 }, { typez = "cannonCasing" } } }))
+back = store.table("campaign")
+check(back.particles[1].spin == 0 and back.particles[1].wallImmune == 0, "a damaged save's particle is mended")
+check(back.particles[2].spin == nil, "a cannon's casing is left alone")
+
 -- the copies a restart keeps
 putSlot(slotA)
 check(store.keepCopy("campaign", ".war1") and rawRead("coop/campaign/saveMNB3.lua.war1") == store.get("campaign"), "a plain copy before a restart")

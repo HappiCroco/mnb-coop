@@ -967,14 +967,17 @@ local function groupKey(n)
     return true
 end
 
+local ORDER_KEYS = { h = "halt", backspace = "cancel" } -- (a table: coop_comms.lua CHAT_KEYS)
+
 function squad.clientKeypressed(key)
-    if key == "h" then -- halt: your own soldiers stop (main.lua:8516)
+    local act = ORDER_KEYS[key]
+    if act == "halt" then -- your own soldiers stop (main.lua:8516)
         net.sendToHost({ t = "halt" })
         local motion = mnbCoop and mnbCoop.battle and mnbCoop.battle.motion
         for _, t in ipairs(motion and mineSelectable() or {}) do pcall(motion.ordered, t) end -- (here at once)
         return true
     end
-    if key == "backspace" then -- the game's cancel: armed skill off, panel shut, selection dropped (main.lua:7813)
+    if act == "cancel" then -- the game's cancel: armed skill off, panel shut, selection dropped (main.lua:7813)
         if (tonumber(mousePrompt) or 0) > 0 then net.sendToHost({ t = "cancel" }) end
         mousePrompt = 0
         squad.closePanel()

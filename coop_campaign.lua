@@ -200,6 +200,21 @@ end
 
 local realPlayer = nil
 
+-- The game keeps the ribbons of the last Classic it left in one global list (tempRibs) and gives them to whichever
+-- campaign it opens next, the pause menu's Options included (saveRibs, mnb2.lua:5912): your own career's went to the
+-- co-op one, and the co-op's to yours. So each side has its own list; co-op's starts empty.
+local realRibs = nil
+local function ribsAside()
+    if realRibs then return end
+    realRibs = type(rawget(_G, "tempRibs")) == "table" and tempRibs or {}
+    rawset(_G, "tempRibs", {})
+end
+local function ribsBack()
+    if not realRibs then return end
+    rawset(_G, "tempRibs", realRibs)
+    realRibs = nil
+end
+
 -- profile fields that are really settings, kept the same in both profiles
 local function isSetting(k)
     return type(k) == "string" and (k:match("^option_") or k == "fullScreen" or k == "borderLess" or k == "brutalityWarn"
@@ -401,6 +416,7 @@ function campaign.enter()
     if not p then return false, fresh end
     realPlayer = player
     campaign.active = true
+    ribsAside()
     player = p
     campaign.profile = p
     campaign.showPickedSide(p) -- Career shows the side that is picked (German Side)
@@ -450,6 +466,7 @@ function campaign.exit()
     local coopPlayer = campaign.profile or player
     campaign.active = false
     campaign.profile = nil
+    ribsBack()
     player = realPlayer or player
     copySettings(coopPlayer, player) -- settings changed during co-op carry over
     player.gameState = 1
@@ -462,6 +479,7 @@ function campaign.reset()
     if campaign.active then return false end
     for _, part in ipairs({ warPart(), warPart("backup") }) do
         if store.keepCopy(part, ".old") then store.set(part, nil) end
+        forgetSideFiles(part)
     end
     return true
 end
@@ -674,6 +692,7 @@ function classic.enter()
     -- the game hands this on to the next Classic profile it loads: the co-op one's, not the real session's
     classicMaxWave = rawget(_G, "mnb3Tomnb2_maxWave")
     rawset(_G, "mnb3Tomnb2_maxWave", tonumber(p.maxWave))
+    ribsAside()
     player = p
     writeSaveFile(p)
     print("[mnb_coop] co-op Classic profile " .. (classic.hasSave() and "opened" or "started") .. ", real Classic untouched")
@@ -692,6 +711,7 @@ function classic.exit()
     classic.active = false
     rawset(_G, "mnb3Tomnb2_maxWave", classicMaxWave)
     classicMaxWave = nil
+    ribsBack()
     if type(classicReal) == "table" then
         player = classicReal
         if type(cur) == "table" then copyClassicSettings(cur, player) end -- settings changed meanwhile carry over
@@ -3288,9 +3308,12 @@ local function blankProfile(old)
     return fresh
 end
 
--- the co-op Classic save goes aside (a fresh Classic rank next time)
-local function resetClassicSave()
-    if store.keepCopy("classic", ".old" .. os.time()) then store.set("classic", nil) end
+-- the co-op Classic save goes aside (a fresh Classic rank next time), and the game's backups of it: it loads whichever
+-- copy has the highest number, so one left over brought the whole career back (a player's report, 2026-12-26)
+local function resetClassicSave(suffix)
+    if store.keepCopy("classic", suffix or ".old" .. os.time()) then store.set("classic", nil) end
+    forgetSideFiles("classic")
+    if realRibs then rawset(_G, "tempRibs", {}) end
 end
 
 function campaign.restart(kind)
@@ -3336,6 +3359,7 @@ function campaign.restart(kind)
         local blank = blankProfile(p)
         if not blank then return false, "could not start a new career" end
         copyKeys(blank, p, campaign.CAREER_KEYS)
+        campaign.putClassic(blank, p) -- (the Classic totals too)
         resetClassicSave()
     elseif kind == "squad" then
         for i = 1, 6 do
@@ -3352,9 +3376,151 @@ function campaign.restart(kind)
     player = result
     campaign.profile = result
     ops.rollMissing(result)
+    forgetSideFiles(warPart()) -- (the old war's backups: resetClassicSave says why)
+    forgetSideFiles(warPart("backup"))
     campaign.save()
     print("[mnb_coop] restart: " .. kind)
     return true
+end
+
+-- =============================================================================
+-- RESET CO-OP DATA (1.17.1): from the lobby, without opening a war first. The restarts above are for the war you are in;
+-- somebody who only plays Classic never saw them.
+--   "classic"   the Classic career, both sides': rank, records, Classic ribbons, decks, the battle under way
+--   "campaign"  both sides' wars: map, soldiers, rank, abilities, co-op ribbons. The Classic career stays
+--   "all"       the whole co-op save, a teammate's battle kept here too
+-- A copy of each goes in the coop folder first. Your own (single player) saves are never opened.
+-- =============================================================================
+-- the Classic career as both campaign profiles carry it (op_resetClassicButton, urb_engine.lua:8757)
+local CLASSIC_KEYS = {}
+for _, k in ipairs({ "totalMNB2Game", "maxWave", "avWave", "waveSum", "totalWave", "wings", "paraChallengeCredit", "paraFight", "lastMnb2RankTold",
+    "classicRibbons", "battleRecords", "trench", "showAttrition", "toBeKilled", "abilityShop", "abilityPreShop", "germCommanderTP",
+    "gsMirror", "gsOfficerRibs" }) do CLASSIC_KEYS[k] = true end
+local CLASSIC_COOP_RIBS = { [201] = true, [202] = true, [203] = true } -- (coop_ribbons.lua: won in co-op Classic)
+local function classicKey(k) return type(k) == "string" and (CLASSIC_KEYS[k] or k:match("^mnb2") ~= nil or k:match("^trench") ~= nil) end
+local function classicRib(r) return CLASSIC_COOP_RIBS[r] or type(isMNB2Rib) == "function" and type(r) == "number" and isMNB2Rib(r) end
+
+-- `to` gets `from`'s Classic career in the place of its own
+local function putClassic(from, to)
+    local keys = {}
+    for _, p in ipairs({ from, to }) do for k in pairs(p) do if classicKey(k) then keys[k] = true end end end
+    for k in pairs(keys) do to[k] = type(from[k]) == "table" and copyData(from[k], 0) or from[k] end
+    local ribs = {}
+    for _, r in ipairs(type(to.ribs) == "table" and to.ribs or {}) do if not classicRib(r) then ribs[#ribs + 1] = r end end
+    for _, r in ipairs(type(from.ribs) == "table" and from.ribs or {}) do if classicRib(r) then ribs[#ribs + 1] = r end end
+    to.ribs, to.lastRib = ribs, #ribs -- (no pop-ups for old ones)
+end
+campaign.putClassic = putClassic
+
+-- Runs fn(p, part) on each side's war in the save; what it returns is written in its place, nil deletes it.
+local function eachWar(fn)
+    local was = campaign.warSide
+    for _, side in ipairs({ "us", "german" }) do
+        local part = side == "german" and "german" or "campaign"
+        local p = store.table(part)
+        if type(p) == "table" then
+            campaign.warSide = side
+            local ok, new = pcall(fn, p, part)
+            campaign.warSide = was
+            if not ok then return false, tostring(new) end
+            local data = new and serialize(new)
+            if new and not data then return false, "the new save could not be made" end
+            local written, why = store.set(part, data)
+            if not written then return false, tostring(why) end
+        end
+        forgetSideFiles(part)
+    end
+    return true
+end
+
+-- Why not now, or nil.
+function campaign.wipeLocked()
+    local battle = mnbCoop and mnbCoop.battle
+    if type(player) ~= "table" or player.gameState == 0 or battle and (battle.viewing or battle.hostActive) then return "Finish the battle first" end
+    if campaign.guest then return "You are playing a teammate's campaign" end
+    return nil
+end
+
+function campaign.wipe(what)
+    local why = campaign.wipeLocked()
+    if why then return false, why end
+    classic.exit()
+    local open = campaign.active
+    if open then campaign.exit() end -- (saves it: the copies below are of the last moment)
+    local suffix, ok = ".reset" .. os.time(), true
+    for _, part in ipairs({ "campaign", "german", "classic" }) do
+        if part ~= "classic" and what ~= "classic" or part == "classic" and what ~= "campaign" then store.keepCopy(part, suffix) end
+    end
+    if what == "classic" then
+        resetClassicSave(suffix)
+        ok, why = eachWar(function(p)
+            local blank = blankProfile(p)
+            if not blank then error("could not make a new career", 0) end
+            putClassic(blank, p)
+            return p
+        end)
+    elseif what == "campaign" then
+        ok, why = eachWar(function(p, part)
+            if part == "german" and not germans() then return nil end -- (its mod is off: a new one is made when it is back)
+            local blank = blankProfile(p)
+            if not blank then error("could not make a new war", 0) end
+            putClassic(p, blank)
+            blank.gsWantSide, blank.coopTouched = p.gsWantSide, p.coopTouched
+            return blank
+        end)
+        for _, part in ipairs({ "backup", "germanBackup" }) do
+            if store.has(part) then store.set(part, nil) end
+            forgetSideFiles(part)
+        end
+    elseif what == "all" then
+        for _, part in ipairs({ "campaign", "backup", "classic", "guest", "german", "germanBackup" }) do
+            if store.has(part) then
+                local done, err = store.set(part, nil)
+                if not done then ok, why = false, tostring(err) end
+            end
+            forgetSideFiles(part)
+        end
+        campaign.pendingCareer = {}
+    else
+        ok, why = false, "unknown reset"
+    end
+    store.forgetPrevious()
+    if open then campaign.enter() end
+    print("[mnb_coop] reset co-op data: " .. tostring(what) .. (ok and "" or " failed, " .. tostring(why)))
+    return ok, why
+end
+
+-- What there is to lose, a line each (nil: nothing yet): the Classic career, and each side's war.
+function campaign.wipeInfo()
+    if campaign.active and not campaign.wipeLocked() then campaign.save() end
+    local us, german, c = store.table("campaign"), store.table("german"), store.table("classic")
+    local p = us
+    if german and (not us or (tonumber(german.coopTouched) or 0) > (tonumber(us.coopTouched) or 0)) then p = german end
+    local info = {}
+    if p or c then
+        local function best(k) return math.max(tonumber(p and p[k]) or 0, tonumber(c and c[k]) or 0) end
+        local seen, n = {}, 0
+        for _, t in ipairs({ p or {}, c or {} }) do
+            for _, r in ipairs(type(t.ribs) == "table" and t.ribs or {}) do if classicRib(r) and not seen[r] then seen[r], n = true, n + 1 end end
+        end
+        local rank, wave = math.max(1, best("mnb2Rank")), best("maxWave")
+        local under = c and (tonumber(c.ui_gameStarted) or 0) ~= 0
+        if rank > 1 or wave > 0 or n > 0 or best("mnb2Experience") > 0 or best("totalMNB2Game") > 0 or under or type(p and p.gsMirror) == "table" then
+            local okr, name = pcall(mnb2RankTell, math.min(13, rank))
+            info.classic = (okr and tostring(name) or "Rank " .. rank) .. ", best wave " .. wave .. ", " .. n .. (n == 1 and " ribbon" or " ribbons")
+                .. (under and ", a battle under way" or "")
+        end
+    end
+    local wars = {}
+    if us then
+        local done, total = ops.securedCount(us)
+        wars[1] = (german and "Americans: " or "") .. done .. " of " .. total .. " sectors" .. (campaign.underWay(us) and ", a battle under way" or "")
+    end
+    if german then
+        wars[#wars + 1] = "Germans: day " .. (type(german.gsWar) == "table" and tonumber(german.gsWar.day) or 1) .. (campaign.underWay(german) and ", a battle under way" or "")
+    end
+    info.campaign = #wars > 0 and table.concat(wars, ". ") or nil
+    return info
 end
 
 -- =============================================================================

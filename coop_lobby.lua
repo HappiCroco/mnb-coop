@@ -58,6 +58,14 @@ local SIDE = { us = { 726, 678, 150, 34 }, german = { 884, 678, 150, 34 } }
 -- "a Classic battle is under way", over the lobby (lobby.ask)
 local ASK = { x = 430, y = 220, w = 420, h = 262 }
 local ASK_BUTTONS = { { id = "coopAskCarryOn", y = 96 }, { id = "coopAskNew", y = 146 }, { id = "coopAskCancel", y = 196 } }
+-- RESET CO-OP DATA, over the lobby too (lobby.wipe): its button is beside Back
+local WIPE = { x = 320, y = 150, w = 640, h = 396, open = { x = 140, y = 685, w = 160, h = 28 }, rowY = 92, step = 78, button = { x = 484, w = 132, h = 40 },
+    back = { x = 24, y = 336, w = 592, h = 38 } }
+local WIPE_ROWS = {
+    { kind = "classic", label = "CLASSIC", what = "Rank, records, Classic ribbons and the battle under way", done = "Co-op Classic starts over" },
+    { kind = "campaign", label = "CAMPAIGN", what = "The map, your soldiers, rank, abilities and co-op ribbons", done = "The co-op campaign starts over" },
+    { kind = "all", label = "EVERYTHING", what = "Classic and campaign: as if you had never played co-op", done = "All co-op data is reset" },
+}
 -- campaign map
 local AREA = { x = 40, y = ui.TOP, w = 212, h = 74, step = 82 }
 local MAP = { x = 264, y = ui.TOP, w = 590, h = 522 }
@@ -1276,6 +1284,7 @@ local function registerLobby()
         and "The map of the front. Your own campaign is not touched."
         or "Look at your own map. " .. seatName(net.leader) .. " picks the missions; what you win with them counts on it.")
     addButton(40, 684, 80, 30, "coopBack", "Back to the main menu")
+    addButton(WIPE.open.x, WIPE.open.y, WIPE.open.w, WIPE.open.h, "coopWipeOpen", "Start your co-op Classic career, campaign or both over")
 end
 
 -- the command tree's screen (coop_command.lua): its nodes, RESPEC and Back
@@ -1318,7 +1327,15 @@ function lobby.registerButtons()
     end
     local at = screen()
     if at ~= "lobby" or not canStart() then lobby.ask = nil end
+    if at ~= "lobby" or lobby.ask then lobby.wipe = nil end
     if not at then return end
+    if lobby.wipe then
+        for k, r in ipairs(WIPE_ROWS) do
+            if lobby.wipeHas(r.kind) then addButton(WIPE.x + WIPE.button.x, WIPE.y + WIPE.rowY + (k - 1) * WIPE.step + 10, WIPE.button.w, WIPE.button.h, "coopWipe_" .. r.kind) end
+        end
+        addButton(WIPE.x + WIPE.back.x, WIPE.y + WIPE.back.y, WIPE.back.w, WIPE.back.h, "coopWipeBack")
+        return
+    end
     if lobby.ask then -- (the question over the lobby: nothing under it can be clicked)
         for _, b in ipairs(ASK_BUTTONS) do addButton(ASK.x + 24, ASK.y + b.y, ASK.w - 48, 40, b.id) end
         return
@@ -1609,6 +1626,44 @@ function coopAskCancelButton()
     lobby.ask = nil
 end
 
+-- RESET CO-OP DATA (campaign.wipe). Two clicks within 3 seconds each, like the restarts.
+lobby.wipe = nil -- { info = campaign.wipeInfo() } while the box is open
+function lobby.wipeHas(kind)
+    local info = lobby.wipe and lobby.wipe.info or {}
+    if kind == "all" then return (info.classic or info.campaign) ~= nil end
+    return info[kind] ~= nil
+end
+
+function coopWipeOpenButton()
+    local why = campaign.wipeLocked()
+    if why then return notice(why) end
+    click()
+    lobby.fieldFocus, mouseOverText = false, ""
+    lobby.wipe = { info = campaign.wipeInfo() }
+end
+
+function coopWipeBackButton()
+    click()
+    lobby.wipe, lobby.restartKind = nil, nil
+end
+
+for _, r in ipairs(WIPE_ROWS) do
+    _G["coopWipe_" .. r.kind .. "Button"] = function()
+        if not lobby.wipe then return end
+        click()
+        if not lobby.restartArmed("wipe" .. r.kind) then
+            lobby.restartKind, lobby.restartAt = "wipe" .. r.kind, love.timer.getTime()
+            return
+        end
+        lobby.restartKind = nil
+        local ok, why = campaign.wipe(r.kind)
+        notice(ok and r.done or ("Reset: " .. tostring(why)))
+        lobby.savedFor, lobby.preview = nil, nil
+        net.refreshCard()
+        lobby.wipe = { info = campaign.wipeInfo() }
+    end
+end
+
 function coopOptionsButton()
     click()
     local menu = modMenu()
@@ -1643,22 +1698,22 @@ function lobby.textinput(t)
     if #text < 64 and t:match("^[%w%.%-:_#]+$") then setFieldText(text .. t) end
 end
 
--- keys that leave the address field (only while it has the focus: lobby.wantsKeyboard)
-local FIELD_LEAVE_KEYS = { escape = true, tab = true }
+-- what a key does in the address field (only while it has the focus: lobby.wantsKeyboard; a table: coop_comms.lua CHAT_KEYS)
+local FIELD_KEYS = { backspace = "rub", c = "copy", v = "paste", ["return"] = "join", kpenter = "join", escape = "leave", tab = "leave" }
 
 function lobby.keypressed(key)
-    local text = fieldText()
+    local text, act = fieldText(), FIELD_KEYS[key]
     local ctrl = love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")
-    if key == "backspace" then
+    if act == "rub" then
         setFieldText(text:sub(1, -2))
-    elseif key == "c" and ctrl and net.role == "host" then
+    elseif act == "copy" and ctrl and net.role == "host" then
         coopCopyButton()
-    elseif key == "v" and ctrl then
+    elseif act == "paste" and ctrl then
         setFieldText((text .. clipboardAddress()):sub(1, 64))
-    elseif key == "return" or key == "kpenter" then
+    elseif act == "join" then
         lobby.fieldFocus = false
         if net.role == "offline" then coopJoinButton() end
-    elseif FIELD_LEAVE_KEYS[key] then
+    elseif act == "leave" then
         lobby.fieldFocus = false
     end
 end
@@ -2141,6 +2196,30 @@ local function drawLobby()
         end
     end
     drawFooter("Back", 80, "Co-op " .. net.VERSION)
+    ui.line("Reset co-op data", WIPE.open.x, WIPE.open.y + 5, WIPE.open.w, "left", "small",
+        not lobby.wipe and ui.hovered(WIPE.open.x, WIPE.open.y, WIPE.open.w, WIPE.open.h) and ui.HOT or ui.SOFT)
+    if lobby.wipe then
+        love.graphics.setColor(0, 0, 0, 0.75)
+        love.graphics.rectangle("fill", 0, 0, 1280, 720)
+        ui.panel(WIPE.x, WIPE.y, WIPE.w, WIPE.h)
+        ui.color(ui.RED)
+        love.graphics.rectangle("fill", WIPE.x, WIPE.y, WIPE.w, 4)
+        ui.line("RESET CO-OP DATA", WIPE.x + 24, WIPE.y + 20, WIPE.w - 48, "left", { "big", "mid" })
+        ui.line("Only co-op, only this save slot. Your own campaign and Classic stay as they are.", WIPE.x + 24, WIPE.y + 56, WIPE.w - 48, "left", "small", ui.SOFT)
+        for k, r in ipairs(WIPE_ROWS) do
+            local y = WIPE.y + WIPE.rowY + (k - 1) * WIPE.step
+            local has, armed = lobby.wipeHas(r.kind), lobby.restartArmed("wipe" .. r.kind)
+            ui.color(ui.LINE)
+            love.graphics.rectangle("fill", WIPE.x + 24, y, WIPE.w - 48, 1)
+            ui.line(r.label, WIPE.x + 24, y + 8, 440, "left", "mid", has and ui.TEXT or ui.FAINT)
+            ui.line(r.what, WIPE.x + 24, y + 32, 450, "left", { "small", "tiny" }, ui.SOFT)
+            if r.kind ~= "all" then
+                ui.line(lobby.wipe.info[r.kind] or "Nothing saved yet", WIPE.x + 24, y + 51, 450, "left", { "small", "tiny" }, has and ui.GOLD or ui.FAINT)
+            end
+            ui.button(WIPE.x + WIPE.button.x, y + 10, WIPE.button.w, WIPE.button.h, armed and "SURE?" or "RESET", { on = armed, off = not has })
+        end
+        ui.button(WIPE.x + WIPE.back.x, WIPE.y + WIPE.back.y, WIPE.back.w, WIPE.back.h, "BACK")
+    end
     if lobby.ask then
         love.graphics.setColor(0, 0, 0, 0.7)
         love.graphics.rectangle("fill", 0, 0, 1280, 720)

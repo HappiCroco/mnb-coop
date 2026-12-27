@@ -7,8 +7,12 @@ setlocal
 if "%LOVEC%"=="" set "LOVEC=D:\Programming\LOVE\lovec.exe"
 set "COOP_DIR=%~dp0.."
 cd /d "%~dp0"
-for %%t in (compilecheck cooptest settingstest hostsettingstest storetest camptest classictest hubtest squadtest battletest ordertest defensetest windowtest qmtest modtest ribtest steamtest cheattest commstest commandtest integritytest guardtest gametest germantest synctest) do (
+for %%t in (compilecheck cooptest settingstest hostsettingstest storetest camptest classictest hubtest squadtest battletest ordertest defensetest windowtest qmtest modtest ribtest steamtest cheattest commstest commandtest integritytest guardtest gametest germantest resettest synctest) do (
     echo == %%t
     "%LOVEC%" %%t
 )
+echo == resettest with German Side
+set "GERMAN=1"
+"%LOVEC%" resettest
+set "GERMAN="
 endlocal
