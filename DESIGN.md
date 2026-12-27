@@ -1424,6 +1424,25 @@ German Side's side: `script_coop.lua` there. Its gameplay stays on the host by i
 `coopSizeLimit()`, and the defense's west-side Americans (`coopSide == "L"`) rout west. It says `"coop": "both"`.
 Tests: ordertest (labels), battletest (source names).
 
+## Other mods: compat files (1.18.0, 2026-12-27, built for SNAFU)
+For what the extension table has no key for, a mod can bring a file that changes the co-op. It is a module of that mod
+named `coop_compat/<mod id>`, and only the co-op loads it, so without the co-op it never runs:
+
+```toml
+[[patches]]
+[patches.module]
+source = "compat/mnb_coop.lua"
+before = "main.lua"
+name = "coop_compat/my_mod"
+```
+
+The file returns `function(mnbCoop) ... end`. `mnb_coop_main.lua` runs each once at its end, in the order of their names;
+one that fails is named in the log and the co-op goes on. Mods later in the load order aren't there yet at that moment.
+
+SNAFU's: the host plays a teammate's click through the game's release handler (`runMove`). A SNAFU fix calls
+`buttonEngine` there, whose wrapper deselects teammates' soldiers (`hostAfterButtonEngine`), so every order beyond the
+100 px that the spots cover was lost and the men slid back. Its file rests `buttonEngine` during `squad.hostRunOrders`.
+
 ## Scope and phases
 1. **Lobby + connection** (built 2026-11-11, v0.2.0; headless tests pass, not yet tried in-game). Main-menu entry is
    "Multiplayer" on the bottom bar, placed right of whatever buttons are there: CO-OP tile, lobby page, 4 cards (avatar, name, showcase), host/join/leave, ready, handshake.

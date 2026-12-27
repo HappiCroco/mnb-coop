@@ -1131,5 +1131,19 @@ function love.quit(...)
     return result
 end
 
+-- Compat files of other mods: a module named coop_compat/<mod id> that returns function(mnbCoop). Run
+-- once, when all of the co-op is there. A mod puts in it what it needs beside the co-op (DESIGN.md).
+do
+    local names = {}
+    for name in pairs(package.preload) do
+        if type(name) == "string" and name:find("^coop_compat/") then names[#names + 1] = name end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local ok, err = pcall(function() require(name)(mnbCoop) end)
+        print("[mnb_coop] " .. name .. (ok and " loaded" or " failed: " .. tostring(err)))
+    end
+end
+
 print("[mnb_coop] co-op " .. net.VERSION .. " loaded")
 return mnbCoop
