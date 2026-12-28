@@ -512,7 +512,15 @@ local function runMove(o)
     if shift then sx, sy = sx - shift[1], sy - shift[2] end
     selectionX, selectionY = sx, sy
     local before = seatPrompt[o.seat]
-    local ok, err = withKeys(o.keys, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
+    -- The buttons and the selection are the teammate's here. A mod that makes the buttons anew inside the click (SNAFU's
+    -- click_while_scrolling) would bring the host's back, and hostAfterButtonEngine would let go of the teammate's men: his order
+    -- reached nobody, and past 100 px his soldiers slid back on his screen (a player's report, 2026-12-28). The game itself never
+    -- calls buttonEngine from a click, so it rests for this one.
+    local engine = buttonEngine
+    buttonEngine = function() end
+    local called, ok, err = pcall(withKeys, o.keys, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
+    buttonEngine = engine
+    if not called then ok, err = false, ok end
     if shift then
         for t in pairs(mine) do
             local was = beforeTarget[t]
