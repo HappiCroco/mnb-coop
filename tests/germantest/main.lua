@@ -247,7 +247,7 @@ local SOLVE = {
     blitz = function() put(player.endLine + 100) end,
     bunker = function() put(player.endLine + 100) end,
     counter = function() put(player.endLine + 100) end,
-    rearguard = function(m) if m.clock > 40 and m.clock < 470 then m.clock = 470 end end,
+    rearguard = function() noAmericans() end, -- (won when the last group is gone)
     drop = noAmericans,
     command = function(m) noAmericans() put(m.tent, 330) end,
     hunt = function() vehiclesDie("panzer4") end,

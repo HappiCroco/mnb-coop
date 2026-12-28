@@ -1,0 +1,290 @@
+-- German Side's doctrine in co-op (its script_doctrineCoop.lua) on the real game code, headless, with a pretend teammate on
+-- seat 2: see ../germantest for the stand-ins. Every unit beside the next one, every step learned, every action of both
+-- pressed, the mission won. Says so and passes without German Side or the headless game.
+local MOD = os.getenv("COOP_DIR")
+local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
+local HEADLESS = MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua"
+local GERMAN = MOD .. "/../german-side/"
+local say = print
+local fails, passes = 0, 0
+local function check(c, w) if c then passes = passes + 1 else fails = fails + 1 say("FAIL: " .. w) end return c end
+local function finish()
+    say(("%d passed, %d failed"):format(passes, fails))
+    os.exit(fails == 0 and 0 or 1)
+end
+local chunk = loadfile(HEADLESS)
+if not chunk or not io.open(GERMAN .. "script_doctrineCoop.lua", "rb") then
+    say("doctrinetest skipped: no headless game or no German Side with doctrines")
+    return finish()
+end
+local H = chunk()
+H.VANILLA, H.MOD = VANILLA, "none"
+H.install()
+love.filesystem.read = function(name) return H.saves[name] end
+love.filesystem.append = function(name, data) H.saves[name] = (H.saves[name] or "") .. data return true end
+for f in io.popen('dir /b "' .. MOD:gsub("/", "\\") .. '\\*.lua"'):lines() do
+    local name = f:match("^(.+)%.lua$")
+    if name and name ~= "config" then
+        package.preload["includes/mods/mnb_coop/" .. name] = function() return assert(loadfile(MOD .. "/" .. f))() end
+    end
+end
+love.math.setRandomSeed(tonumber(os.getenv("SEED")) or 7)
+assert(loadstring(H.readFile(VANILLA .. "/main.lua"), "@main.lua"))()
+for k, v in pairs(_G) do
+    if type(k) == "string" and k:match("^steam") and type(v) == "function" then _G[k] = function() end end
+end
+for name in H.readFile(GERMAN .. "qm.toml"):gmatch('require%("includes/mods/germanSide/(%w+)"%)') do
+    assert(loadfile(GERMAN .. "script_" .. name .. ".lua"), "script_" .. name)()
+end
+local M = require("includes/mods/mnb_coop/mnb_coop_main")
+local net, campaign, lobby, ops, squad = M.net, M.campaign, M.lobby, M.ops, M.squad
+M.steam.init = function() end
+love.load()
+for _ = 1, 20 do love.update(1 / 60) end
+local G = germanSide
+local W, Doc, Co = G.war, G.doctrine, G.doctrine.co
+G.makeGunPictures = function() return true end
+
+local caught, quiet = {}, print
+print = function(...)
+    local first = tostring((...))
+    if first:match("%.lua:%d+:") then caught[#caught + 1] = first end
+    if os.getenv("VERBOSE") then say(...) end
+    return quiet(...)
+end
+local where, tents = "the start", 0
+local function errors()
+    for _, e in ipairs(caught) do check(false, where .. ": caught error: " .. e) end
+    caught = {}
+end
+local function frames(n) for _ = 1, n do love.update(1 / 60) end end
+local function T() return player.deployedTroops end
+local function menus() M.registerMenuButtons() end
+
+for _, get in ipairs({ "getPage", "getHubPage", "getRoomPage", "getUnitPage", "getDoctrinePage" }) do lobby[get]() end
+net.role, net.mySeat = "host", 1
+net.seats = { { name = "Host", steamId = "111" }, { name = "Ann", steamId = "222" } }
+local sent = {}
+net.sendTo = function(seat, msg) sent[#sent + 1] = { seat = seat, msg = msg } end
+
+-- a war's points don't pay for a whole map; here they do (what a sheet from the network may claim is checked first)
+local cheat = G.coopWar.cleanDoctrine({ unit = "ss", earned = 999, day = 1, has = { "nonsense" }, flags = {} })
+check(cheat and cheat.earned < 999 and next(cheat.has) == nil, "a teammate's sheet claims no more than a war gives: " .. tostring(cheat and cheat.earned))
+Doc.most = function() return 999 end
+
+local UNITS = { "wehr","volks", "vg", "jager", "feld", "fj", "luft", "brand", "ss" }
+-- every step of a unit's map (of two that shut each other out, the first)
+local function steps(unit)
+    local map, has, shut, list = Doc.map(unit), {}, {}, {}
+    for _, n in ipairs(map.nodes) do
+        if n.kind ~= "trait" and n.built and not shut[n] then
+            list[#list + 1] = n.name
+            if n.other then shut[n.other] = true end
+        end
+    end
+    return list, map
+end
+
+menuPage, player.gameState = 1, 1
+frames(2)
+menuPage = lobby.getPage()
+coopSide_germanButton()
+coopCampaignButton()
+menus()
+check(campaign.warSide == "german" and player.gsCampaign == "german", "the German career")
+
+-- ---------------------------------------------------------------- the tab
+local function labels()
+    buttons = {}
+    lobby.registerButtons()
+    local out = {}
+    for _, b in ipairs(buttons) do out[b.label] = b end
+    return out
+end
+menuPage = lobby.getPage()
+check(labels().coopTab_doctrine, "the DOCTRINE tab")
+coopDoctrineButton()
+local b = labels()
+check(menuPage == lobby.getDoctrinePage() and b.coopDoctrineMap and b.coopDoctrineBack, "its page, with the map and the way back")
+coopDoctrineBackButton()
+check(menuPage ~= lobby.getDoctrinePage(), "and out again")
+errors()
+
+local function roster(unit)
+    local list = {}
+    for k = 1, 4 do
+        local s = {}
+        createAlliedSoldier(s)
+        G.coopWar.enlist(s, unit)
+        s.coopUid, s.name = "ann" .. k, "Ann " .. k
+        list[k] = { pos = campaign.PRIORITY[k], soldier = s }
+    end
+    local has = steps(unit)
+    campaign.onClientMessage(2, { t = "roster", soldiers = list, landed = true, at = 2,
+        doctrine = { unit = unit, earned = 999, men = 0, has = has, day = 100, front = 60, flags = {} } })
+end
+
+local function mine(seat)
+    local list = {}
+    for k = 1, tonumber(player.coopSquadTarget) or 6 do
+        local t = T()[k]
+        if t and t.playerControlled == 1 and t.dead ~= 1 and (not seat or t.coopSeat == seat) then list[#list + 1] = t end
+    end
+    return list
+end
+
+local function battle(hostUnit, annUnit)
+    where = hostUnit .. " beside " .. annUnit
+    if (player.gsUnit or "wehr") ~= hostUnit then
+        menuPage = lobby.getUnitPage()
+        _G["coopUnitPick_" .. hostUnit .. "Button"]()
+        coopUnitJoinButton()
+    end
+    local war = ops.warOf(player)
+    war.day, war.front = 100, 60
+    local book = Doc.book(player)
+    book.earned = 999
+    local hostSteps = steps(hostUnit)
+    for k in pairs(book.has) do book.has[k] = nil end
+    for _, name in ipairs(hostSteps) do book.has[name] = true end
+    roster(annUnit)
+    net.seats[2].ready = false
+    menuPage = lobby.getHubPage()
+    war.offers[1] = W.offer("breakout", war)
+    war.offers[1].level, war.bc = 2, { 10, 21, 22 }
+    coopWarTake1Button()
+    net.seats[2].ready = true
+    coopRoomStartButton()
+    if not check(player.gameState == 0 and type(player.gsSeats) == "table", where .. ": the battle starts") then return errors() end
+    local one, two = player.gsSeats["1"], player.gsSeats["2"]
+    check(one and two and one.unit == hostUnit and two.unit == annUnit, where .. ": both doctrines in it")
+    if not (one and two) then return errors() end
+    local n1, n2 = 0, 0
+    for _ in pairs(one.war.doctrine.has) do n1 = n1 + 1 end
+    for _ in pairs(two.war.doctrine.has) do n2 = n2 + 1 end
+    check(n1 == #hostSteps and n2 == #steps(annUnit), ("%s: every step of both came along: %d/%d %d/%d"):format(where, n1, #hostSteps, n2, #steps(annUnit)))
+    -- each asks his own map
+    local only1, only2
+    for _, n in ipairs(Doc.map(hostUnit).nodes) do if n.own and n.kind ~= "trait" and hostUnit ~= annUnit and two.war.doctrine.has[n.name] == nil and one.war.doctrine.has[n.name] then only1 = n.name break end end
+    for _, n in ipairs(Doc.map(annUnit).nodes) do if n.own and n.kind ~= "trait" and one.war.doctrine.has[n.name] == nil and two.war.doctrine.has[n.name] then only2 = n.name break end end
+    local function knows(seat, name) return Co.with(seat, W.knows, name) end
+    check(only1 and only2 and knows(1, only1) and not knows(2, only1) and knows(2, only2) and not knows(1, only2) and W.knows(only2),
+        ("%s: each knows his own (%s, %s)"):format(where, tostring(only1), tostring(only2)))
+    local function keep()
+        for _, t in ipairs(mine()) do t.health, t.onFire, t.retreating, t.panic = t.maxHealth, 0, 0, 0 end
+        showFaces = 1
+    end
+    local function run(seconds) for _ = 1, seconds do keep() frames(60) if player.gameState ~= 0 then break end end end
+    run(8)
+    errors()
+    -- every action, by both (the teammate's click as the host carries it out)
+    local pressed = {}
+    for _, seat in ipairs({ 1, 2 }) do
+        local count = Co.with(seat, function() return #Doc.actions() end)
+        pressed[seat] = count
+        for i = 1, count do
+            if player.gameState ~= 0 then break end
+            keep()
+            squad.acting = seat
+            local ok, err = pcall(_G["gsDoctrineAct" .. i .. "Button"])
+            squad.acting = nil
+            check(ok, ("%s: player %d's action %d: %s"):format(where, seat, i, tostring(err)))
+            run(2)
+            -- one that waits for a spot on the map: his click, a little ahead of his men
+            local man = mine(seat)[1]
+            if man and player.gsSeats and player.gsSeats[tostring(seat)] then
+                local ok2, err2 = pcall(Co.with, seat, function() if W.ctx.m.aim then Doc.placed(man.x + 250, man.y) end end)
+                check(ok2, ("%s: player %d's action %d, the spot: %s"):format(where, seat, i, tostring(err2)))
+            end
+            run(2)
+        end
+    end
+    check(pressed[1] == Co.with(1, function() return #Doc.actions() end) or player.gameState ~= 0, where .. ": the buttons are still his")
+    run(30)
+    errors()
+    -- the HQ tent: each calls from their own window, a man of their own inside
+    local tent
+    for _, x in ipairs(player.buildings) do if x.name == "tent" then tent = x end end
+    if tent and player.gameState == 0 then
+        tents = tents + 1
+        local function inside(man)
+            for i = #T(), 1, -1 do if T()[i].faction == "axis" then table.remove(T(), i) end end
+            man.x, man.y, man.targetx, man.targety, man.callID, man.pinned = tent.x, tent.y, tent.x, tent.y, 0, 0
+        end
+        local function click(msg)
+            msg.cx, msg.cy, msg.menu, msg.ids, msg.keys = math.max(0, tent.x - 640), 0, 0, msg.ids or {}, {}
+            squad.onClientMessage(2, msg)
+            keep()
+            frames(3)
+        end
+        local function last(seat) return #Co.with(seat, G.hqCalls.list) end
+        local n = last(2)
+        local hers = mine(2)[1]
+        if hers then
+            -- one that needs no spot (the last of the list), then one that does (the first)
+            inside(hers)
+            click({ t = "hud", label = "gsHqCall" .. n, x = 640, y = 300 })
+            check((tonumber(hers.callID) or 0) > 0 and hers.gsHqCall, where .. ": Ann's man is on the line: " .. tostring(hers.callID))
+            inside(hers)
+            hers.gsHqCall = nil
+            click({ t = "cancel" }) -- (an action of hers above may still wait for its spot)
+            local heard, waited = #sent, Co.with(2, G.hqCalls.wait, 1)
+            click({ t = "hud", label = "gsHqCall1", x = 640, y = 300 })
+            click({ t = "move", x = tent.x + 500, y = 300, ids = { hers.id } })
+            run(2)
+            -- (on the line still, or a quick one has gone through already and counts down anew)
+            check(hers.gsHqCall ~= nil or (tonumber(waited) or 0) <= 0 and (tonumber(Co.with(2, G.hqCalls.wait, 1)) or 0) > 0, where .. ": and calls onto the spot she clicked: " .. (function()
+                local out = {}
+                for i = heard + 1, #sent do if sent[i].msg.t == "say" or sent[i].msg.t == "prompt" then out[#out + 1] = sent[i].msg.t .. " " .. tostring(sent[i].msg.text or sent[i].msg.p) end end
+                return table.concat(out, "; ") .. " / wait " .. Co.with(2, G.hqCalls.wait, 1) .. ", call " .. tostring(hers.callID)
+            end)())
+        end
+        local me = mine(1)[1]
+        if me then
+            inside(me)
+            mousePrompt, mousePrompter, mousePromptLock = 0, 0, 0 -- (an action of mine above may still wait for its spot)
+            n = last(1)
+            local ok, err = pcall(Co.with, 1, function()
+                local got = G.hqCalls.call(n, tent)
+                local man, why = G.hqCalls.state(tent)
+                return tostring(got) .. ", " .. tostring(why) .. ", wait " .. G.hqCalls.wait(n)
+            end)
+            check(ok and (tonumber(me.callID) or 0) > 0, where .. ": and so does mine: " .. tostring(err))
+        end
+        run(20)
+        errors()
+    end
+    -- won
+    player.landed = 1
+    for _ = 1, 20 do
+        for _, t in ipairs(mine()) do t.x, t.targetx, t.stealth = player.endLine + 150, player.endLine + 150, t.stealth end
+        run(1)
+        if player.gameState ~= 0 then break end
+    end
+    check(player.gameState ~= 0 and menuPage == 4, where .. ": won, page " .. tostring(menuPage))
+    local told
+    for _, s in ipairs(sent) do if s.seat == 2 and s.msg.t == "front" then told = s.msg end end
+    -- (a won breakout: 5 as a rule, none with WRONG ROAD after an HQ was taken)
+    check(told and type(told.outcome) == "table" and told.outcome.move >= 0 and told.outcome.move < 14,where .. ": Ann is told how far her front moves: " .. tostring(told and told.outcome and told.outcome.move))
+    check(player.gsSeats == nil, where .. ": nothing of the battle's doctrines is left")
+    check(player.gsWar.day == 101 and player.gsWar.front >= 60 and player.gsWar.front < 74 and player.gsWar.doctrine.has[hostSteps[1]], where .. ": my war moved, my steps stay: day " .. tostring(player.gsWar.day) .. ", front " .. tostring(player.gsWar.front))
+    menu_backButton()
+    menus()
+    local worn = 0
+    for _, d in ipairs(player.deployedTroops) do
+        for _, f in ipairs(type(d.buff) == "table" and d.buff or {}) do if f.buffType == "gsDoctrine" then worn = worn + 1 end end
+    end
+    check(worn == 0, where .. ": no man goes home wearing the battle's bonus (" .. worn .. ")")
+    local ann
+    for _, s in ipairs(sent) do if s.seat == 2 and s.msg.t == "results" then ann = s.msg.soldiers[1].soldier end end
+    for _, f in ipairs(ann and type(ann.buff) == "table" and ann.buff or {}) do check(f.buffType ~= "gsDoctrine", where .. ": nor do Ann's") end
+    errors()
+    say(("  %s: %d and %d actions"):format(where, pressed[1], pressed[2]))
+end
+
+local first, last = tonumber(os.getenv("FIRST")) or 1, tonumber(os.getenv("LAST")) or #UNITS
+for i = first, last do battle(UNITS[i], UNITS[i % #UNITS + 1]) end
+errors()
+say("  battles with an HQ tent: " .. tents)
+check(last < #UNITS or first > 1 or tents > 0, "a tent turned up somewhere")
+finish()

@@ -277,6 +277,12 @@ function lobby.getRoomPage() return page("roomPage", "room", 142) end
 function lobby.getCommandPage() return page("commandPage", "command", 143) end
 -- the unit a player's Germans belong to (German Side draws it: script_coopWar.lua)
 function lobby.getUnitPage() return page("unitPage", "unit", 145) end -- (144: coop_gate.lua)
+-- his doctrine in a German war: the same map as in a war alone (German Side: script_doctrineCoop.lua, script_doctrinePage.lua)
+function lobby.getDoctrinePage() return page("doctrinePage", "doctrine", 146) end
+local function doctrine() -- German Side's part in it, nil without (an older version, the American war)
+    local g = campaign.wantedSide() == "german" and campaign.germans()
+    return g and type(g.drawDoctrine) == "function" and g or nil
+end
 
 -- the game's own screens our header lies over while co-op is open: Career, Squad, the
 -- ability cards, the Classic modes
@@ -291,6 +297,7 @@ local function screen()
     if campaign.active and menuPage == lobby.hubPage then return "campaign" end
     if campaign.active and menuPage == lobby.commandPage then return "command" end
     if campaign.active and menuPage == lobby.unitPage then return "unit" end
+    if campaign.active and menuPage == lobby.doctrinePage then return "doctrine" end
     local menu = lobby.optionsFrom and modMenu()
     if menu and menuPage == menu.PAGE_MOD_OPTIONS then return "options" end
     -- (game 1.0's panels: our tabs' clicks go through MainMenu.activate, mnb_coop_main.lua)
@@ -837,6 +844,7 @@ local function tabs()
         { "campaign", "CAMPAIGN", campaign.wantedSide() == "german" and "The front, and the three missions to choose from"
             or "The map of the front: pick the next mission" },
         { "unit", "UNIT", "The German unit your soldiers belong to" },
+        { "doctrine", "DOCTRINE", "The map of your unit: points from missions, for steps that help your men" },
         { "classic", "CLASSIC", canStart() and "Co-op Classic: pick a mode" or "The host starts Classic", not canStart() },
         { "squad", "SQUAD", "Your six soldiers: gear, perks, names" },
         { "command", "COMMAND", "Your own tree: points from your soldiers' XP" },
@@ -846,7 +854,8 @@ local function tabs()
     local shown = {}
     for _, t in ipairs(out) do
         -- (the command tree is switched off for now: coop_command.lua; units are a German war's)
-        if not (t[1] == "command" and not campaign.command.ENABLED) and not (t[1] == "unit" and campaign.wantedSide() ~= "german") then
+        if not (t[1] == "command" and not campaign.command.ENABLED) and not (t[1] == "unit" and campaign.wantedSide() ~= "german")
+            and not (t[1] == "doctrine" and not doctrine()) then
             shown[#shown + 1] = t
         end
     end
@@ -898,6 +907,7 @@ function coopTab_classicButton() if menuPage ~= 13 then coopClassicButton() end 
 function coopTab_careerButton() coopCareerButton() end
 function coopTab_squadButton() coopSquadButton() end
 function coopTab_unitButton() if screen() ~= "unit" then coopUnitButton() end end
+function coopTab_doctrineButton() if screen() ~= "doctrine" then coopDoctrineButton() end end
 function coopTab_commandButton() if screen() ~= "command" then coopCommandButton() end end
 function coopTab_optionsButton() coopOptionsButton() end
 
@@ -1301,6 +1311,11 @@ local function registerUnit()
     addButton(968, 668, 274, 46, "coopUnitJoin", "")
 end
 
+local function registerDoctrine()
+    local g = doctrine()
+    if g then g.registerDoctrine(addButton) end
+end
+
 -- Game 1.0's main menu (mainMenu.lua): MULTIPLAYER stands under MOD SETTINGS and KEYBINDS
 -- (coop_qmmenu.lua, ENTRIES), the same size and with the same gap.
 local MAIN_TILE = { x = 610, y = 680, w = 156, h = 32 }
@@ -1355,6 +1370,7 @@ function lobby.registerButtons()
     elseif at == "campaign" then registerMap()
     elseif at == "room" then registerRoom()
     elseif at == "unit" then registerUnit()
+    elseif at == "doctrine" then registerDoctrine()
     elseif at == "command" then registerCommand() end
 end
 
@@ -1519,10 +1535,36 @@ for _, id in ipairs({ "wehr", "volks", "vg", "jager", "feld", "fj", "luft", "bra
         lobby.unitPick = id
     end
 end
+-- ---------------------------------------------------------------- his doctrine (German Side): this player's own save, also while a teammate's campaign is played here
+function coopDoctrineButton()
+    openOnCoop(function()
+        local g = doctrine()
+        if not g then return end
+        g.doctrineShown(function() return screen() == "doctrine" end) -- (the mouse wheel on its map)
+        g.openDoctrine(campaign.commandProfile())
+        menuPage = lobby.getDoctrinePage()
+    end)
+end
+function coopDoctrineBackButton()
+    click()
+    mouseOverText = ""
+    menuPage = lobby.backPage()
+end
+function coopDoctrineMapButton()
+    local g = doctrine()
+    if not g then return end
+    local x, y = love.mouse.getPosition()
+    if g.doctrineClick(campaign.commandProfile(), x, y) == true then -- (learned, or given back)
+        click()
+        campaign.withProfile(function() end) -- (saved)
+        campaign.sendRoster() -- (the host plays it)
+    end
+end
+
 -- the side changed under an open screen
 function campaign.onSide()
     lobby.savedFor, lobby.unitPick, lobby.startOver = nil, campaign.unit(), false
-    if menuPage == lobby.unitPage and campaign.warSide ~= "german" then menuPage = lobby.getHubPage() end
+    if (menuPage == lobby.unitPage or menuPage == lobby.doctrinePage) and menuPage ~= nil and campaign.warSide ~= "german" then menuPage = lobby.getHubPage() end
     if menuPage == lobby.hubPage then openMap() end
 end
 
@@ -2716,7 +2758,12 @@ local function drawUnit()
     ui.button(968, 668, 274, 46, same and "THIS IS YOUR UNIT" or "JOIN THIS UNIT", { primary = not same, off = same, size = { "mid", "small" } })
 end
 
-local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom, command = drawCommand, unit = drawUnit }
+local function drawDoctrine()
+    local g = doctrine()
+    if g then g.drawDoctrine(campaign.commandProfile()) end
+end
+
+local SCREENS = { lobby = drawLobby, campaign = drawCampaign, room = drawRoom, command = drawCommand, unit = drawUnit, doctrine = drawDoctrine }
 
 function lobby.draw()
     if menuPage == 1 and newMainMenu() then

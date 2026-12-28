@@ -20,8 +20,9 @@ local CARDS = {
 local CARD = { y = 170, w = 590, h = 400 }
 local TICK = { x = 38, y = 600, w = 330, h = 50 }
 local QUIT = { x = 1103, y = 616, w = 139, h = 48 }
--- on the game's Options page, in the free part of its top bar (optionsMenu.lua: CREDITS starts at 905)
-local OPTION = { x = 600, y = 18, w = 291, h = 41 }
+-- on the game's Options page, in the title strip of INTERFACE & CONTROLS (optionsMenu.lua: the panel at 654,102,
+-- its rivet at 1219). Not in the top bar: German Side's tabs stand there; not at the bottom: the page's hints.
+local OPTION = { x = 902, y = 108, w = 300, h = 34 }
 local ANSWERS = { [""] = "ASK ME", single = "SINGLE PLAYER", multi = "MULTIPLAYER" }
 local NEXT = { [""] = "single", single = "multi", multi = "" }
 
@@ -185,7 +186,7 @@ end
 
 function gate.draw()
     if onOptions() then
-        kit.button(OPTION.x, OPTION.y, OPTION.w, OPTION.h, "AT START:  " .. (ANSWERS[profile.settings.startWith] or ANSWERS[""]))
+        kit.button(OPTION.x, OPTION.y, OPTION.w, OPTION.h, "[CO-OP] AT START:  " .. (ANSWERS[profile.settings.startWith] or ANSWERS[""]))
         return
     end
     if not here() or not menus() then return end
