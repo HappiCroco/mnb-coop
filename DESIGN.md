@@ -660,7 +660,15 @@ The owner: "someone could kill another player's squad just for funsies and then 
   free for a listed moderator (a full lobby still lets him in); moderators can send a player to the back of the
   queue (the gentle option); the event queue's wipe rotation plus a turn limit set by the host.
 
-## Co-op Mazocore (planned 2026-12-21; step 1 built: the recentring)
+## Co-op Mazocore (planned 2026-12-21; built 2026-12-28 in coop_mazocore.lua, not played by two people yet)
+As built: the lobby's MAZOCORE tile opens the game's own Mazocore page on the co-op's run (part "mazocore" of the co-op save), its button
+goes to the ready room. Slots 1 to `player.coopMaz.target` are the squad, `owners[slot]` a player's Steam id ("host" for the host). Each
+player's aimed command lies in a bag of his own (`maz.as`). A different player on a leaver's chair gets four recruits (owner, 2026-12-28); up
+to 16 men. A given man changes slots with a fallen one of the receiver's. The Germans: a quarter more of what the game puts into each new piece
+of land, for each player past the first. The game stops at 65 Germans alive, whoever plays. Tests: tests/mazteamtest (the rules),
+tests/mazocoretest (the teammate's picture over a long run), tests/screentest/pairMaz.lua (two real windows).
+Not done: "the next recruit goes to the player with the fewest men" (he goes to whoever clicks him).
+
 Game 1.0's Mazocore (one squad, one 400-mile run; mazocore*.lua) with teammates. The owner's answers:
 - **The run:** a shared co-op run kept on the host's PC, starting with a fresh Mazocore squad like solo Mazocore
   (careers aren't brought or touched; no rewards, as solo gives none). Saved on the host's PC; teammates rejoin it,

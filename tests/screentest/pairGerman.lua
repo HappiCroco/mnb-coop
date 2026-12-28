@@ -94,7 +94,7 @@ return function(T)
             if b[1] == "specking_commando" then commando = b end
         end
         table.sort(tops)
-        check(#tops == 7 and tops[7] == 617 and tops[1] == 617 - 6 * 50, "seven roles, no hole: " .. table.concat(tops, " "))
+        check(#tops == 8 and tops[8] == 617 and tops[1] == 617 - 7 * 50, "eight roles (the scout too since 2026-12-28), no hole: " .. table.concat(tops, " "))
         T.move(commando[2] + 15, commando[3] + 15)
         T.frames(4)
         T.shot("roles-teammate")

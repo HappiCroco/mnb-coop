@@ -313,6 +313,45 @@ pump(80)
 check(c3.role == "offline" and c3.status:find("version") ~= nil, "mismatch refused: " .. c3.status)
 check(hostNet.playerCount() == 3, "refused client got no seat")
 
+-- German Side: while the Germans are played nobody comes in without it, or with another version
+do
+  hostNet.sideMod = function() return "0.29.0" end
+  check(hostNet.sideGap(nil) == "missing" and hostNet.sideGap("0.28.1") == "version" and not hostNet.sideGap("0.29.0") and not hostNet.sideGap("?"), "who may play as the Germans")
+  hostNet.setSide("german")
+  c2.leave() -- (three is a full lobby)
+  pump(60)
+  local c4 = freshNet()
+  clients = { c1, c2, c4 }
+  c4.join(ADDR .. "#" .. code)
+  pump(80)
+  check(c4.role == "offline" and c4.status:find("German Side mod, version 0.29.0", 1, true), "without the mod: " .. c4.status)
+  check(heard(hostNet, "couldn't join: no German Side mod") and hostNet.playerCount() == 2, "the host reads why")
+  c4.sideMod = function() return "0.28.1" end
+  c4.join(ADDR .. "#" .. code)
+  pump(80)
+  check(c4.role == "offline" and c4.status:find("you have 0.28.1", 1, true), "an old one: " .. c4.status)
+  hostNet.setSide("us")
+  c4.join(ADDR .. "#" .. code)
+  pump(80)
+  check(c4.role == "client" and hostNet.sideMods[c4.mySeat] == "0.28.1", "as the Americans he is welcome: " .. c4.status)
+  local seat = c4.mySeat
+  c4.leave()
+  pump(80)
+  check(hostNet.sideMods[seat] == nil and hostNet.playerCount() == 2, "and forgotten when he leaves")
+  c4.sideMod = function() return "0.29.0" end
+  hostNet.setSide("german")
+  c4.join(ADDR .. "#" .. code)
+  pump(80)
+  check(c4.role == "client", "the same version: in, as the Germans")
+  c4.leave()
+  pump(80)
+  hostNet.setSide("us")
+  hostNet.sideMod = nil
+  c2.join(ADDR .. "#" .. code)
+  pump(80)
+  check(c2.mySeat == 3 and hostNet.playerCount() == 3, "the lobby as it was")
+end
+
 -- new code: old address stops working, players stay
 local old = code
 hostNet.newJoinCode()

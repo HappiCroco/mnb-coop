@@ -90,8 +90,13 @@ end
 
 -- The co-op save the game's `path` means right now, or nil (then it is the file itself).
 local function partFor(path)
-    if not (campaign.active or campaign.classic.active) or type(path) ~= "string" then return nil end
+    if type(path) ~= "string" then return nil end
     local base = path:match("^(.-%.lua)%.[^/]+$")
+    if campaign.mazocoreOn and (base or path) == "saveMazocore.lua" then -- (the co-op's shared run: coop_mazocore.lua)
+        if base then return "mazocore:" .. path:sub(#base + 1), true end
+        return "mazocore"
+    end
+    if not (campaign.active or campaign.classic.active) then return nil end
     local part = REDIRECT[base or path]
     -- (a teammate's campaign being played here: never into this player's own save)
     if campaign.guest and (part == "campaign" or part == "backup") then part = "guest" end
@@ -620,6 +625,15 @@ function campaign.side()
     return pickedSide() or sideOf(type(player) == "table" and player.gsWantSide)
 end
 
+-- German Side's version here, "?" if its mod.json can't be read, nil when it isn't loaded (coop_net.lua sideGap)
+function campaign.sideMod()
+    if not campaign.side() then return nil end
+    for _, m in ipairs(require("includes/mods/mnb_coop/coop_mods").mine() or {}) do
+        if m.id == "german-side" then return m.v end
+    end
+    return "?"
+end
+
 -- profile `p` shows `side`: its Classic numbers and ribbons traded for that side's
 local function putSide(p, side)
     if type(p) ~= "table" or sideOf(p.gsWantSide) == side then return end
@@ -750,6 +764,8 @@ local PRIORITY = campaign.PRIORITY
 -- The squad size the game should use right now (6 outside co-op; more only in a
 -- later 4-player mode). qm.toml patches the game's "6" checks to ask this.
 function coopSquadMax()
+    local maz = mnbCoop and mnbCoop.mazocore
+    if maz and maz.squadMax() then return maz.squadMax() end
     local p = campaign.profile
     if campaign.active and type(p) == "table" and tonumber(p.coopSquadTarget) then
         return p.coopSquadTarget
@@ -1778,7 +1794,7 @@ function campaign.missionOver(won)
         local g = germans()
         local ok, all = pcall(function() return g and type(g.outcomes) == "function" and g.outcomes(op.war.type, won and true or false) or {} end)
         if not ok then print("[mnb_coop] the doctrine's outcomes: " .. tostring(all)) all = {} end
-        local function msg(seat) return { t = "front", war = op.war.type, diff = op.diff, won = won and true or false, outcome = all[seat] } end
+        local function msg(seat) return { t = "front", war = op.war.type, diff = op.war.level or op.diff, won = won and true or false, outcome = all[seat] } end
         for seat = 2, net.MAX_SEATS do
             if net.role == "host" and net.seats[seat] then net.sendTo(seat, msg(seat)) end
         end
@@ -1820,7 +1836,7 @@ end
 function campaign.warDay(p, msg)
     local g = ops.german(p) and ops.germanWar()
     if not g or not g.mission(msg.war) then return end
-    if msg.won == true and ribbons then pcall(ribbons.missionWon, p, tonumber(msg.diff) or 1) end
+    if msg.won == true and ribbons then pcall(ribbons.missionWon, p, math.min(tonumber(msg.diff) or 1, 4)) end
     local text = g.result(p, msg.war, msg.won == true, tonumber(msg.diff), type(msg.outcome) == "table" and msg.outcome or nil) -- (how hard: what his command abilities' numbers lose)
     ops.warOf(p) -- (tomorrow's conditions)
     if text and mnbCoop and mnbCoop.notice then pcall(mnbCoop.notice, text) end
@@ -2915,7 +2931,8 @@ function campaign.setupHold()
             t.targetx, t.targety = t.x, t.y
         end
     end
-    player.endLine = 99999 -- (nobody wins this one by walking off the far end)
+    -- (the minimap keeps the field's length: coop_squad.lua)
+    player.miniLine, player.endLine = player.endLine, 99999 -- (nobody wins this one by walking off the far end)
     print("[mnb_coop] the Hold: the camp is built, " .. k .. " soldiers in it")
 end
 
@@ -3307,6 +3324,7 @@ campaign.CAREER_KEYS = {
     "coopStats",
     "coopCommand", -- (the command tree: a new war keeps it, a new career starts it again)
     "gsWantSide", "gsMirror", "gsOfficerRibs", -- (German Side: script_side.lua, script_ribbons.lua)
+    "gsWarRibs", -- (its cuff titles of Magdeburg, the Elbe and Berlin: script_warHonours.lua)
 }
 
 local function copyKeys(from, to, keys)

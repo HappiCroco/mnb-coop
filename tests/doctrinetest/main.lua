@@ -64,6 +64,7 @@ local function menus() M.registerMenuButtons() end
 for _, get in ipairs({ "getPage", "getHubPage", "getRoomPage", "getUnitPage", "getDoctrinePage" }) do lobby[get]() end
 net.role, net.mySeat = "host", 1
 net.seats = { { name = "Host", steamId = "111" }, { name = "Ann", steamId = "222" } }
+net.sideMods = { [2] = "?" } -- (she has German Side)
 local sent = {}
 net.sendTo = function(seat, msg) sent[#sent + 1] = { seat = seat, msg = msg } end
 

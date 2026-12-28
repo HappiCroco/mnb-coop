@@ -59,6 +59,7 @@ local function menus() M.registerMenuButtons() end -- (every menu frame: campaig
 for _, get in ipairs({ "getPage", "getHubPage", "getRoomPage", "getUnitPage" }) do lobby[get]() end
 net.role, net.mySeat = "host", 1
 net.seats = { { name = "Host", steamId = "111" }, { name = "Ann", steamId = "222" } }
+net.sideMods = { [2] = "?" } -- (she has German Side)
 local sent = {}
 net.sendTo = function(seat, msg) sent[#sent + 1] = { seat = seat, msg = msg } end
 
@@ -176,7 +177,8 @@ for _, t in ipairs(T()) do
     if t.faction == "axis" and t.dead ~= 1 then foes = foes + 1 end
 end
 check(ss == 4 and jager == 3 and plain == 1, ("four SS, three Jäger, a unit nobody knows left out: %d %d %d"):format(ss, jager, plain))
-check(foes == math.floor(player.coopOp.war.us * 1.3 + 0.5), "the card's Americans, 30% more for Ann: " .. foes)
+local card = G.coopWar.scaled(player.coopOp.war, 2) -- (30% more for Ann, then by who they are: German Side's script_warForces.lua)
+check(foes == card.us, ("the card's Americans: %d of %d"):format(foes, card.us))
 check(player.gainz == player.coopOp.war.map and player.endLine < 13000, "on the card's ground")
 local tent = false
 for _, b in ipairs(player.buildings) do if b.name == "tent" then tent = true end end
@@ -250,7 +252,7 @@ local SOLVE = {
     rearguard = function() noAmericans() end, -- (won when the last group is gone)
     drop = noAmericans,
     command = function(m) noAmericans() put(m.tent, 330) end,
-    hunt = function() vehiclesDie("panzer4") end,
+    hunt = function() vehiclesDie("panzer4") noAmericans() end,
     ambush = function() vehiclesDie("opel") noAmericans() end,
     road = function(m) if m.clock > 25 then m.saved = 15 end end,
     pilot = function(m)
@@ -262,6 +264,7 @@ local SOLVE = {
     end,
 }
 local MOVES = { breakout = 5, rearguard = 0, counter = -8, blitz = -12, drop = -12, bunker = -15, command = -10, hunt = -8, ambush = -8, road = -5, pilot = -5 }
+G.war.PUSH = { 1, 1, 1, 1, 1, 1 } -- (a harder win pushes them back further: German Side's tests/warLongGame)
 local function special(unit, kind, solve, level)
     if (player.gsUnit or "wehr") ~= unit then
         menuPage = lobby.getUnitPage()
@@ -302,7 +305,8 @@ local function special(unit, kind, solve, level)
     say(("  %s: page %s, %d Americans at the start, clock %s, the front at %s"):format(kind, tostring(page), americans, tostring(m.clock),
         tostring(player.gsWar.front)))
     check(player.gameState ~= 0, kind .. ": it ends")
-    check(player.gsWar.day == day + 1 and player.gsWar.front == 60 + (page == 4 and MOVES[kind] or 14) and op.field == 0,
+    local loses = G.war.ground and G.war.ground(G.war.LOST, { day = day }) or 14 -- (more, the longer the war)
+    check(player.gsWar.day == day + 1 and player.gsWar.front == 60 + (page == 4 and MOVES[kind] or loses) and op.field == 0,
         kind .. ": a day, and the front moved to " .. tostring(player.gsWar.front))
     menu_backButton()
     menus()
@@ -348,8 +352,8 @@ for level = 1, 4 do
     for _, t in ipairs(T()) do if t.faction == "axis" then best = math.max(best, t.skill) end end
     pays[level] = campaign.xpFactor(mine(1))
     check(best >= G.war.LEVELS[level].skill, "level " .. level .. ": skill " .. best)
-    local before = player.gsWar.front
-    check(campaign.abandon() and player.gsWar.front == before + 14, "given up: a lost day")
+    local before, loses = player.gsWar.front, G.war.ground and G.war.ground(G.war.LOST, player.gsWar) or 14 -- (more, the longer the war)
+    check(campaign.abandon() and player.gsWar.front == before + loses, "given up: a lost day")
     menus()
 end
 check(math.abs(pays[1] / pays[2] - 0.5) < 0.01 and math.abs(pays[3] / pays[2] - 1.5) < 0.01 and math.abs(pays[4] / pays[2] - 2) < 0.01,
@@ -388,6 +392,7 @@ do
         for _ = 1, 400 do
             for _, t in ipairs(mine()) do t.health, t.onFire, t.retreating, t.panic = t.maxHealth, 0, 0, 0 end
             vehiclesDie("panzer4")
+            noAmericans()
             frames(60)
             if player.gameState ~= 0 then break end
         end

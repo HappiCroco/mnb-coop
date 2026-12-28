@@ -361,6 +361,27 @@ check(lobby.side() == "german" and germanSide.menuSide == "german" and player.gs
 check(love.filesystem.load("saveMNB3.lua")().gsWantSide == "german", "saved at once")
 coopSide_germanButton()
 check(player.gsWantSide == "german" and player.gsMirror.maxWave == 288, "the picked side again: nothing happens")
+do -- hosting, and a teammate hasn't got German Side: the switch stays where it is
+  local n = lobby.netForTests or package.loaded["includes/mods/mnb_coop/coop_net"]
+  local role, seats, mods, version, say = n.role, n.seats, n.sideMods, n.sideMod, n.onSystem
+  local said = {}
+  coopSide_usButton()
+  n.role, n.seats, n.sideMods, n.sideMod = "host", { { name = "Me" }, { name = "Ann" } }, {}, function() return "0.29.0" end
+  n.onSystem = function(text) said[#said + 1] = text end
+  check(tostring(lobby.sideBlock()):find("Ann doesn't have the German Side mod", 1, true), "named: " .. tostring(lobby.sideBlock()))
+  check(lobbyButtons().coopSide_german.mouseOverText == nil or at.coopSide_german.mouseOverText:find("Ann", 1, true), "and in the tooltip")
+  coopSide_germanButton()
+  check(lobby.side() == "us" and #said == 1 and said[1]:find("Ann", 1, true), "a click changes nothing and says why: " .. tostring(said[1]))
+  germanSide.menuSide = "german" -- (picked on the main menu)
+  pcall(lobby.updateRoom)
+  check(lobby.side() == "us" and n.side == "us", "nor does the main menu's switch: back to the Americans")
+  n.sideMods[2] = "0.28.1"
+  check(lobby.sideBlock():find("Ann has German Side 0.28.1, you have 0.29.0", 1, true), "another version: " .. lobby.sideBlock())
+  n.sideMods[2] = "0.29.0"
+  coopSide_germanButton()
+  check(not lobby.sideBlock() and lobby.side() == "german", "with the same version for everyone: the Germans")
+  n.role, n.seats, n.sideMods, n.sideMod, n.onSystem, n.side = role, seats, mods, version, say, nil
+end
 -- with the co-op profile open (Career from the lobby): it shows that side, and switches with it
 local mine = player
 coopCareerButton()

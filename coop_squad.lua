@@ -34,12 +34,19 @@ local function viewing()
     return mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing
 end
 
+-- a co-op Mazocore run is in `player` (coop_mazocore.lua)
+function squad.inMazocore()
+    local maz = mnbCoop and mnbCoop.mazocore
+    return maz ~= nil and maz.active()
+end
+
 -- true when ownership rules apply right now: watching, or hosting teammates in the
 -- co-op campaign or in a Classic battle
 function squad.active()
     if viewing() then return true end
     if net.role ~= "host" or net.playerCount() <= 1 then return false end
     if mnbCoop and mnbCoop.campaign and mnbCoop.campaign.active then return true end
+    if squad.inMazocore() then return true end
     return type(player) == "table" and (player.gameType == 1 or player.reconTest == true) -- (a patrol: coop_recon.lua)
 end
 
@@ -373,6 +380,23 @@ end
 -- a player left or the battle ended
 function squad.forgetSeat(seat)
     if seat then seatPrompt[seat] = nil else seatPrompt = {} end
+end
+
+-- For coop_mazocore.lua: fn may arm a prompt for that teammate (his next left click fires it); the host's own stays as it is
+function squad.withPrompt(seat, fn)
+    local g, names = {}, { "mousePrompt", "mousePrompter", "mousePromptLock", "buttoned" }
+    for _, name in ipairs(names) do g[name] = _G[name] end
+    mousePrompt, mousePrompter, mousePromptLock = 0, 0, 0
+    local before = seatPrompt[seat]
+    local ok, err = pcall(fn)
+    keepPrompt(seat, before)
+    for _, name in ipairs(names) do _G[name] = g[name] end
+    if not ok then error(err, 0) end
+end
+function squad.dropPrompt(seat)
+    if not seatPrompt[seat] then return end
+    seatPrompt[seat] = nil
+    sendPrompt(seat)
 end
 
 -- Runs a teammate's move: their soldiers selected, everything else as if nothing
@@ -855,6 +879,10 @@ function squad.promptOf(seat) return seatPrompt[seat] and seatPrompt[seat].p or 
 -- squad.acting: whose it is, while it runs (German Side: in whose turn his button works)
 local function runAs(seat, fn, o)
     squad.acting = seat
+    if squad.inMazocore() then -- (the command he is aiming, in place of the host's)
+        local plain = fn
+        fn = function(order) return mnbCoop.mazocore.as(seat, plain, order) end
+    end
     local ok, err = wallet.with(seat, fn, o)
     squad.acting = nil
     if not ok then print("[mnb_coop] teammate's order: " .. tostring(err)) end
@@ -1147,7 +1175,9 @@ function squad.clientMousereleased(x, y, button)
         end
     end
     if button == 2 and type(player) == "table" and player.gameState == 0 then
-        if drag then
+        if squad.inMazocore() and mnbCoop.mazocore.clientClick(x, y, button) then
+            drag = nil -- (the right button puts Take Charge away)
+        elseif drag then
             clientDrop(x, y)
         elseif not squad.openGive(x, y) then -- (one of your soldiers: the give menu)
             clientRightClick(x, y)
@@ -1189,6 +1219,7 @@ function squad.clientMousereleased(x, y, button)
         end
         return
     end
+    if squad.inMazocore() and mnbCoop.mazocore.clientClick(x, y, button) then return end -- (its commands, the route bar, a recruit)
     if squad.clientMiniMapClick(x, y) then return end
     if squad.clientHudClick(x, y) then return end
     if squad.clientPanelClick(x, y) then return end
@@ -1326,10 +1357,34 @@ local function inBox(px, py, x, y, w, h)
     return px > x and px < x + w and py > y and py < y + h
 end
 
+-- A battle nobody wins at the far end has its end line at 99999, and the minimap is drawn and clicked by that
+-- line: 3300 px of it, the camera's mark off the screen (the owner's Hedgerows, 2026-12-27). The minimap gets the
+-- field's own length instead (player.miniLine, kept by whoever moves the line).
+local function onRealLine(fn, ...)
+    local p = player
+    if type(p) ~= "table" or p.endLine ~= 99999 then return fn(...) end
+    p.endLine = tonumber(p.miniLine) or 12600
+    local results = { fn(...) }
+    p.endLine = 99999
+    return unpack(results)
+end
+if type(displayMiniMap) == "function" then
+    local drawMiniMap = displayMiniMap
+    function displayMiniMap(...) return onRealLine(drawMiniMap, ...) end
+end
+if type(miniMapButton) == "function" then
+    local clickMiniMap = miniMapButton
+    function miniMapButton(...) return onRealLine(clickMiniMap, ...) end
+end
+if type(buttonEngine) == "function" then
+    local makeButtons = buttonEngine
+    function buttonEngine(...) return onRealLine(makeButtons, ...) end
+end
+
 -- the minimap strip at the top (urb_engine.lua:44432-44437), in screen space
 local function miniMapBox()
     if showFaces ~= 1 or type(player.endLine) ~= "number" then return nil end
-    local mapLength = player.endLine / 30
+    local mapLength = (player.endLine == 99999 and tonumber(player.miniLine) or player.endLine) / 30
     return 640 - mapLength / 2, 5, mapLength, 20
 end
 
@@ -1638,7 +1693,9 @@ local GIVE_W, GIVE_ROW = 170, 24
 
 -- a Classic co-op battle with someone to give to, on this machine
 function squad.giveAvailable()
-    if type(player) ~= "table" or player.gameType ~= 1 or player.gameState ~= 0 then return false end
+    if type(player) ~= "table" or player.gameState ~= 0 then return false end
+    if squad.inMazocore() then return viewing() or net.role == "host" and net.playerCount() > 1 end
+    if player.gameType ~= 1 then return false end
     if viewing() then return true end -- (his own co-op campaign may still be open behind the host's battle: not asked)
     if mnbCoop and mnbCoop.campaign and mnbCoop.campaign.active then return false end
     return net.role == "host" and net.playerCount() > 1
@@ -1653,7 +1710,7 @@ local function giveTargets()
 end
 
 local function givable(t)
-    return type(t) == "table" and t.faction == "allied" and t.playerControlled == 1 and not isSquadSoldier(t)
+    return type(t) == "table" and t.faction == "allied" and t.playerControlled == 1 and (squad.inMazocore() or not isSquadSoldier(t))
         and canSelect(t)
 end
 
@@ -1743,7 +1800,16 @@ function squad.hostGive(from, id, to)
         log("seat %d's give of soldier %s refused", from, tostring(id))
         return false
     end
-    t.coopOwner, t.selected = to, nil
+    if squad.inMazocore() then
+        if not mnbCoop.mazocore.give(i, to) then -- (his squad has no gap)
+            local text = (net.seats[to] and net.seats[to].name or "He") .. " has no empty place in his squad"
+            if from == squad.mySeat() then pcall(anounceStuff, text) else pcall(mnbCoop.sayTo, from, text) end
+            return false
+        end
+        t.coopSeat, t.selected = to, nil
+    else
+        t.coopOwner, t.selected = to, nil
+    end
     local who = net.seats[to] and net.seats[to].name or ("player " .. to)
     if floatyText then pcall(floatyText, t, "-> " .. who) end -- (reaches every window as a cue)
     log("seat %d gave %s to seat %d", from, tostring(t.name), to)

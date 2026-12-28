@@ -29,6 +29,19 @@ local function system(text, kind)
     if not ok then print("[mnb_coop] system message: " .. tostring(err)) end
 end
 
+-- German Side, which everybody needs to play as the Germans (owner, 2026-12-28: "a safety feature ... to prevent choosing Wehr
+-- without having the mods for everyone"). sideMod(): this machine's version, nil without the mod ("?" if it can't be read; set by
+-- mnb_coop_main). It goes out with the hello, so it says what is loaded, not only what lies in a folder.
+-- sideMods: host, [seat] = that teammate's.
+net.sideMod, net.sideMods = nil, {}
+-- what keeps somebody with that version out: "missing" or "version", and the version he needs; nil when he may play
+function net.sideGap(theirs)
+    local mine = net.sideMod and net.sideMod()
+    if not mine then return nil end
+    if type(theirs) ~= "string" then return "missing", mine end
+    if theirs ~= mine and theirs ~= "?" and mine ~= "?" then return "version", mine end
+end
+
 -- which mods are missing, and on whose side (who: see modcheck.messages)
 local function noteMods(diffs, who)
     for _, m in ipairs(modcheck.messages(diffs, who)) do system(m.text, m.sev) end
@@ -704,8 +717,20 @@ local function hostReceive(peer, msg)
             peer:disconnect_later()
             return
         end
+        -- the Germans are being played: not without German Side, in the host's version
+        local theirSide = type(msg.side) == "string" and msg.side:gsub("%c", ""):sub(1, 20) or nil
+        local gap, needs = net.sideGap(theirSide)
+        if gap and net.side == "german" then
+            send(peer, { t = "refuse", why = "This game is played as the Germans. You need the German Side mod, version " .. needs
+                .. (gap == "version" and " (you have " .. theirSide .. ")" or "") })
+            peer:disconnect_later()
+            system(card.name .. " couldn't join: " .. (gap == "version" and "German Side " .. theirSide .. ", you have " .. needs or "no German Side mod")
+                .. ". Pick U.S. ARMY to play together", 2)
+            return
+        end
         card.ready = false
         if card.verified ~= false and listedModerator(card.steamId) then card.mod = true end
+        net.sideMods[free] = theirSide
         net.seats[free] = card
         peerSeat[peer], seatPeer[free] = free, peer
         -- the mod check: their list against ours (an older co-op sends none: no check)
@@ -778,7 +803,7 @@ function hostDisconnect(peer, how)
     if not seat then return end
     local name = net.seats[seat] and net.seats[seat].name or "A player"
     net.seats[seat], peerSeat[peer], seatPeer[seat], avatarBytes[seat] = nil, nil, nil, nil
-    net.modDiffs[seat] = nil
+    net.modDiffs[seat], net.sideMods[seat] = nil, nil
     if net.leader == seat then net.leader, net.resume = 1, nil end -- the game host left: the campaign is ours again
     broadcast({ t = "gone", seat = seat })
     net.status = name .. " left"
@@ -886,7 +911,7 @@ local function reset(status)
     net.stats = { upRate = 0, downRate = 0, totalUp = 0, totalDown = 0, msgsOutRate = 0, msgsInRate = 0 }
     net.joinCode, net.blocked = nil, 0
     net.pendingReady, net.pendingReadyAt = nil, nil
-    net.modDiffs = {}
+    net.modDiffs, net.sideMods = {}, {}
     net.stage, net.side, net.op, net.squads, net.classic = nil, nil, nil, {}, nil
     net.leader, net.resume = 1, nil
     net.role, net.mySeat, net.seats = "offline", nil, {}
@@ -1317,7 +1342,7 @@ function serviceAll(h)
             clearLanes(ev.peer)
             if net.role == "connecting" and ev.peer == server then
                 send(server, { t = "hello", v = net.VERSION, game = currentVersion, card = myCard(), code = myJoinCode,
-                    samePC = net.samePC or nil, mods = modcheck.mine() or nil })
+                    samePC = net.samePC or nil, mods = modcheck.mine() or nil, side = net.sideMod and net.sideMod() or nil })
                 net.status = "Joining lobby..."
             elseif net.role == "host" then
                 local now = love.timer.getTime()
