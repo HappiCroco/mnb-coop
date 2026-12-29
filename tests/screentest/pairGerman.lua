@@ -102,7 +102,12 @@ return function(T)
             local t = player.deployedTroops[M.squad.indexOfId and M.squad.indexOfId(specID) or convertedId(specID)]
             if t then
                 specDisplay, skillDisplay = 0, 1
+                local function offered() for _, b in ipairs(M.squad.panelButtons()) do if b[1] == "weaponSelect" then return true end end return false end
                 t.promo, t.spec, t.weaponUpgrade = 1, "rifle", step
+                weaponCreator(t.weapon, "fg42")
+                check(not offered() and weaponTextSelector() == "", "with the best gun of his path there is no button for one")
+                weaponCreator(t.weapon, "k98")
+                check(offered(), "with a plain rifle there is")
                 check(weaponTextSelector() == "weaponText_" .. ({ "svt40", "g43", "fg42" })[step + 1], "gun " .. step + 1 .. ": " .. weaponTextSelector())
                 T.frames(2)
                 T.shot("upgrade-teammate-" .. step + 1)

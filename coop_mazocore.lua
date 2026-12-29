@@ -167,7 +167,8 @@ function maz.as(seat, fn, ...)
     local own, say = takeBag(), anounceStuff
     layBag(maz.bags[seat] or {})
     maz.acting = seat
-    anounceStuff = function(text) pcall(mnbCoop.sayTo, seat, text) end
+    local function tell(text) pcall(mnbCoop.sayTo, seat, text) end -- (by name: see runMove in coop_squad.lua)
+    anounceStuff = tell
     local r = { pcall(fn, ...) }
     pcall(M().reconcile, player) -- (used: one less in the stash)
     anounceStuff, maz.acting = say, nil

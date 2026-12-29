@@ -254,6 +254,26 @@ local SOLVE = {
     command = function(m) noAmericans() put(m.tent, 330) end,
     hunt = function() vehiclesDie("panzer4") noAmericans() end,
     ambush = function() vehiclesDie("opel") noAmericans() end,
+    houses = function(m) noAmericans() for _, h in ipairs(germanSide.war.HOUSES) do if not m.houses[_].taken then put(h[2], h[3]) break end end end,
+    relief = function() noAmericans() put(germanSide.war.RELIEF.x, 300) end,
+    guns = function() vehiclesDie("germHowitzer") end,
+    raid = function(m)
+        noAmericans()
+        for _, c in ipairs(m.crates) do if not c.taken and m.got < 4 then return put(c.x, c.y) end end
+        put(700, 300)
+    end,
+    points = function(m) noAmericans() m.ours = math.max(m.ours, 88) put(2300, 330) for i, t in ipairs(mine()) do if i % 2 == 0 then t.x, t.targetx = 3500, 3500 end end end,
+    demo = function(m)
+        noAmericans()
+        for i, p in ipairs(germanSide.war.DEMO) do if not m.dumps[i].fuse then return put(p[1], p[2]) end end
+        put(600, 300)
+    end,
+    escort = function(m)
+        noAmericans()
+        for _, v in ipairs(player.deployedVehicles) do if v.id == m.lorry then v.x = v.x + 150 put(v.x, 300) end end
+    end,
+    fallback = function() put(700, 300) end,
+    hold = function() noAmericans() put(germanSide.war.TAKEHOLD.x, 300) end,
     road = function(m) if m.clock > 25 then m.saved = 15 end end,
     pilot = function(m)
         for _, t in ipairs(T()) do
@@ -263,7 +283,8 @@ local SOLVE = {
         end
     end,
 }
-local MOVES = { breakout = 5, rearguard = 0, counter = -8, blitz = -12, drop = -12, bunker = -15, command = -10, hunt = -8, ambush = -8, road = -5, pilot = -5 }
+local MOVES = { breakout = 5, rearguard = 0, counter = -8, blitz = -12, drop = -12, bunker = -15, command = -10, hunt = -8, ambush = -8, road = -5, pilot = -5, houses = -8, relief = -8, guns = -10,
+    raid = -6, points = -8, demo = -9, escort = -7, fallback = 4, hold = -9 }
 G.war.PUSH = { 1, 1, 1, 1, 1, 1 } -- (a harder win pushes them back further: German Side's tests/warLongGame)
 local function special(unit, kind, solve, level)
     if (player.gsUnit or "wehr") ~= unit then
@@ -313,7 +334,8 @@ local function special(unit, kind, solve, level)
     return page
 end
 for _, m in ipairs({ { "wehr", "blitz" }, { "wehr", "counter" }, { "wehr", "rearguard" }, { "volks", "hunt" }, { "feld", "road" }, { "fj", "drop" },
-    { "luft", "pilot" }, { "brand", "command" }, { "ss", "bunker" } }) do
+    { "luft", "pilot" }, { "brand", "command" }, { "ss", "bunker" }, { "wehr", "houses" }, { "volks", "relief" }, { "fj", "guns" },
+    { "wehr", "raid" }, { "ss", "points" }, { "brand", "demo" }, { "luft", "escort" }, { "feld", "fallback" }, { "vg", "hold" } }) do
     check(special(m[1], m[2], SOLVE[m[2]]) == 4, m[2] .. ": won")
 end
 check(special("jager", "ambush", function() -- nobody there to stop them

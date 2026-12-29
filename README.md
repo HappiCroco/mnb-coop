@@ -10,6 +10,8 @@ Play Mud and Blood together: up to 3 players, one host running the battle, every
   Germans under the lobby's tiles, for Classic and Campaign both. In a German campaign everyone picks a unit on the UNIT
   tab and has a front of his own; the host takes one of three missions, and its end moves everyone's front. Harder
   missions give more XP.
+- **Mazocore**: a run together from the lobby's MAZOCORE tile. Four men each, the found commands are shared, and the run stays on
+  the host's PC until you go on with it.
 - **Recon**: with cheeki's [Recon](https://github.com/cheekistrelok/MudandBloodRecon) mod on for everyone, RECON shows
   in the lobby. The host picks the mission, each of you brings three Rangers, and everyone has a Huey, a landing zone
   and support of his own. Everyone needs the same Recon version.

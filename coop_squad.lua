@@ -541,7 +541,8 @@ local function runMove(o)
     -- reached nobody, and past 100 px his soldiers slid back on his screen (a player's report, 2026-12-28). The game itself never
     -- calls buttonEngine from a click, so it rests for this one.
     local engine = buttonEngine
-    buttonEngine = function() end
+    local function rest() end -- (by name: QuarterMaster's conflict check takes `buttonEngine = function` for a replacement)
+    buttonEngine = rest
     local called, ok, err = pcall(withKeys, o.keys, withMouseAt, sx, sy, gameRelease, sx, sy, o.button or 1)
     buttonEngine = engine
     if not called then ok, err = false, ok end
@@ -1360,25 +1361,41 @@ end
 -- A battle nobody wins at the far end has its end line at 99999, and the minimap is drawn and clicked by that
 -- line: 3300 px of it, the camera's mark off the screen (the owner's Hedgerows, 2026-12-27). The minimap gets the
 -- field's own length instead (player.miniLine, kept by whoever moves the line).
-local function onRealLine(fn, ...)
+-- realLine() before, farLine(what it gave) after. (Each wrapper calls the game's function itself: QuarterMaster's conflict check
+-- doesn't see a call through a helper, and warned that German Side's wrappers never run.)
+local function realLine()
     local p = player
-    if type(p) ~= "table" or p.endLine ~= 99999 then return fn(...) end
+    if type(p) ~= "table" or p.endLine ~= 99999 then return nil end
     p.endLine = tonumber(p.miniLine) or 12600
-    local results = { fn(...) }
-    p.endLine = 99999
-    return unpack(results)
+    return p
 end
+local function farLine(p) if p then p.endLine = 99999 end end
 if type(displayMiniMap) == "function" then
     local drawMiniMap = displayMiniMap
-    function displayMiniMap(...) return onRealLine(drawMiniMap, ...) end
+    function displayMiniMap(...)
+        local p = realLine()
+        local results = { drawMiniMap(...) }
+        farLine(p)
+        return unpack(results)
+    end
 end
 if type(miniMapButton) == "function" then
     local clickMiniMap = miniMapButton
-    function miniMapButton(...) return onRealLine(clickMiniMap, ...) end
+    function miniMapButton(...)
+        local p = realLine()
+        local results = { clickMiniMap(...) }
+        farLine(p)
+        return unpack(results)
+    end
 end
 if type(buttonEngine) == "function" then
     local makeButtons = buttonEngine
-    function buttonEngine(...) return onRealLine(makeButtons, ...) end
+    function buttonEngine(...)
+        local p = realLine()
+        local results = { makeButtons(...) }
+        farLine(p)
+        return unpack(results)
+    end
 end
 
 -- the minimap strip at the top (urb_engine.lua:44432-44437), in screen space
