@@ -44,6 +44,8 @@ campaign.command = command
 -- the co-op ribbons (a test that loads only some files goes without them)
 local okRibbons, ribbons = pcall(require, "includes/mods/mnb_coop/coop_ribbons")
 if not okRibbons then ribbons = nil end
+local okBring, bring = pcall(require, "includes/mods/mnb_coop/coop_bring") -- the command abilities a player takes into a teammate's war
+if not okBring then bring = nil end
 
 campaign.store = store
 campaign.active = false
@@ -1147,6 +1149,7 @@ local function isOwnersSeat(seat) return seat == 1 and not campaign.guest end
 local function ownsTheWar(seat)
     return isOwnersSeat(seat) or (campaign.guest ~= nil and seat ~= nil and campaign.personIn(seat) == campaign.guest.id)
 end
+campaign.ownsTheWar = ownsTheWar
 
 -- The command tree of the player in `seat` (coop_command.lua; it only touches his own soldiers):
 -- the war's own player's is on the profile, a teammate's comes with his roster. {} for nobody.
@@ -1287,6 +1290,7 @@ function campaign.onClientMessage(seat, msg)
         deploy = old and old.steamId == (net.seats[seat] and net.seats[seat].steamId) and old.deploy or nil,
         ribs = campaign.coopRibs({ ribs = msg.ribs }), -- (his co-op ribbons: their bonuses for his soldiers)
         doctrine = germans() and type(germans().cleanDoctrine) == "function" and germans().cleanDoctrine(msg.doctrine) or nil,
+        bring = bring and bring.clean(msg.bring) or nil, -- (coop_bring.lua)
         command = command.claimed(msg.command, msg.cmdEarned) } -- (his command tree: for his soldiers and grunts)
     log("seat %d sent %d soldiers", seat, #list)
     pcall(campaign.reseat) -- back in a battle that still has their soldiers: theirs to command again
@@ -3947,6 +3951,7 @@ local function rosterStamp(p)
         table.sort(left)
         out[11] = table.concat(d.has, ",") .. "/" .. tostring(d.earned) .. "/" .. tostring(d.day) .. "/" .. table.concat(left, ",")
     end
+    out[#out + 1] = bring and bring.stamp(p) or "" -- (the abilities he takes along)
     return table.concat(out, ";")
 end
 
@@ -3975,7 +3980,7 @@ function campaign.sendRoster()
         local w = warOf(p)
         net.sendToHost({ t = "roster", soldiers = list, finished = w.finished, landed = w.landed, at = w.at, ribs = campaign.coopRibs(p),
             command = command.ranks(p), cmdEarned = type(p.coopCommand) == "table" and tonumber(p.coopCommand.earned) or 0,
-            doctrine = doctrineSheet(p),
+            doctrine = doctrineSheet(p), bring = bring and bring.marked(p) or nil,
             stats = { diffPoints = type(p.coopStats) == "table" and tonumber(p.coopStats.diffPoints) or 0 } })
         log("sent my top %d soldiers to the host", #list)
     end)

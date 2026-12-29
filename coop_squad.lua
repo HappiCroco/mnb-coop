@@ -352,7 +352,7 @@ end
 local function keepPrompt(seat, before)
     local p = tonumber(mousePrompt) or 0
     if p > 0 then
-        seatPrompt[seat] = { p = p, who = mousePrompter }
+        seatPrompt[seat] = { p = p, who = mousePrompter, nbr = playerSkillNbr } -- (nbr: which command ability, in his own row)
     else
         seatPrompt[seat] = nil
     end
@@ -407,7 +407,7 @@ end
 -- main.lua:6850-6852, and that must not close the host's own)
 local SAVED_GLOBALS = { "buttons", "mousePrompt", "mousePrompter", "mousePromptLock", "iconOn", "altMove",
     "selectionX", "selectionY", "selecting", "mouseOverIconId", "mouseDropIconId", "dragingIcon", "buttoned",
-    "justClicked", "specID", "specDisplay", "skillDisplay", "abilityDisplay" }
+    "justClicked", "specID", "specDisplay", "skillDisplay", "abilityDisplay", "playerSkillNbr" }
 
 -- the game's loot and crate buttons (urb_engine.lua:44743-44757), world space
 local function lootButtons()
@@ -530,6 +530,7 @@ local function runMove(o)
         end
     end
     mousePrompt, mousePrompter = armed and armed.p or 0, armed and armed.who or 0
+    playerSkillNbr = armed and armed.nbr or 0
     altMove = o.alt and 1 or 0 -- Alt held: a waypoint, sent on the teammate's Alt release
     mouseOverIconId, mouseDropIconId, dragingIcon = 0, 0, 0
     local sx, sy = o.x - (player.screenx or 0), o.y - (player.screeny or 0)
@@ -806,6 +807,7 @@ local function runHud(o)
     local armed = armedPrompt(o.seat)
     local before = seatPrompt[o.seat]
     mousePrompt, mousePrompter, mousePromptLock = armed and armed.p or 0, armed and armed.who or 0, 0
+    playerSkillNbr = armed and armed.nbr or 0
     mnb2MenuDisplay, buttoned, iconOn = o.menu, 0, 0
     player.screenx, player.screeny = o.cx, o.cy
     -- only a button the game itself shows them right now (their menu page, selection and
@@ -884,7 +886,10 @@ local function runAs(seat, fn, o)
         local plain = fn
         fn = function(order) return mnbCoop.mazocore.as(seat, plain, order) end
     end
+    local bring = mnbCoop and mnbCoop.bring -- (the command abilities he took along: coop_bring.lua)
+    local close = bring and bring.open(seat)
     local ok, err = wallet.with(seat, fn, o)
+    if close then close() end
     squad.acting = nil
     if not ok then print("[mnb_coop] teammate's order: " .. tostring(err)) end
 end
@@ -1275,7 +1280,10 @@ function squad.clientHud()
     if type(gameButtonEngine) ~= "function" or type(player) ~= "table" or player.gameState ~= 0 then return end
     local sc, bc = soundCpt, butCpt
     soundCpt, butCpt = -1e9, 1 -- build the buttons now, no chatter or ambient sounds
+    local bring = mnbCoop and mnbCoop.bring
+    local close = bring and bring.openMine()
     local ok, err = pcall(gameButtonEngine, 0)
+    if close then close() end
     soundCpt, butCpt = sc, bc
     if not ok then
         log("HUD pass: %s", tostring(err))
