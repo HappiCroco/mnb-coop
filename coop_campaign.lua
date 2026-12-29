@@ -4496,16 +4496,84 @@ function campaign.onSquadPage()
     return SQUAD_PAGES[menuPage] == true
 end
 
+-- (on the mission report the game's small Back is at 32,686: this one lay on top of it until 1.19.1, and nobody could leave but by luck)
+local REPORT_BUTTON = { x = 290, y = 683, w = 208, h = 30 }
+local function onReport() return menuPage == 4 or menuPage == 5 end
+local function pageButton() return onReport() and REPORT_BUTTON or PAGE_BUTTON end
+
 function campaign.registerButtons()
     if not campaign.active or not SQUAD_PAGES[menuPage] or coopSquadMax() <= 6 then return end
-    buttons[#buttons + 1] = Button.new(PAGE_BUTTON.x, PAGE_BUTTON.y, PAGE_BUTTON.w, PAGE_BUTTON.h, "coopSquadPage", "active", true,
+    local b = pageButton()
+    buttons[#buttons + 1] = Button.new(b.x, b.y, b.w, b.h, "coopSquadPage", "active", true,
         "Show the other soldiers of the co-op squad on this screen")
 end
 
+-- A teammate's window: the report there is the host's, with the first six men on it, and his own may be the seventh and eighth. A page of his own,
+-- that only changes what is drawn (campaign.viewSwap round the game's drawState1, squad.reportHoverText).
+campaign.viewPage = 1
+local function viewing() return mnbCoop and mnbCoop.battle and mnbCoop.battle.viewing and onReport() end
+function campaign.viewExtra() -- how many there are past the sixth
+    local n = 0
+    for k = 7, 12 do
+        local t = type(player) == "table" and type(player.deployedTroops) == "table" and player.deployedTroops[k]
+        if type(t) ~= "table" or t.playerControlled ~= 1 then break end
+        n = n + 1
+    end
+    return n
+end
+local function viewLabel()
+    if not viewing() then campaign.viewPage = 1 return nil end
+    local n = campaign.viewExtra()
+    if n == 0 then return nil end
+    return campaign.viewPage == 1 and "SOLDIERS 7-" .. 6 + n .. " >" or "< SOLDIERS 1-6"
+end
+function campaign.viewClick(x, y)
+    local b = REPORT_BUTTON
+    if not viewLabel() or x < b.x or x > b.x + b.w or y < b.y or y > b.y + b.h then return false end
+    campaign.viewPage = campaign.viewPage == 1 and 2 or 1
+    return true
+end
+function campaign.viewSwap()
+    if campaign.viewPage ~= 2 or not viewLabel() then return false end
+    local troops = player.deployedTroops
+    for k = 1, campaign.viewExtra() do troops[k], troops[6 + k] = troops[6 + k], troops[k] end
+    return true
+end
+function campaign.viewUnswap()
+    local troops = player.deployedTroops
+    for k = 1, 6 do if type(troops[6 + k]) == "table" and troops[6 + k].playerControlled == 1 then troops[k], troops[6 + k] = troops[6 + k], troops[k] else break end end
+end
+
+-- since when the report is on the screen (Esc and Space leave it: mnb_coop_main.lua; not one still pressed when the battle ended)
+local reportSince, reportSeen = 0, -99
+function campaign.reportTime() return love.timer.getTime() - reportSeen < 1 and love.timer.getTime() - reportSince or 0 end
+
 function campaign.drawSquadPage()
-    local label = campaign.squadPageLabel()
-    local ui = require("includes/mods/mnb_coop/coop_ui")
-    if label then ui.button(PAGE_BUTTON.x, PAGE_BUTTON.y, PAGE_BUTTON.w, PAGE_BUTTON.h, label, { size = { "mid", "small" } }) end
+    if onReport() then
+        local now = love.timer.getTime()
+        if now - reportSeen > 1 then reportSince = now end
+        reportSeen = now
+    end
+    local label = campaign.squadPageLabel() or viewLabel()
+    local ui, b = require("includes/mods/mnb_coop/coop_ui"), pageButton()
+    if label then ui.button(b.x, b.y, b.w, b.h, label, { size = { "mid", "small" } }) end
+end
+
+-- The medals for patrols. The game gives them to each man as he crosses the finish line (urb_engine.lua ~6636); a Hold and most missions of a German
+-- war are won without one, and in co-op nobody's line is moved to him (a player's report, 2026-12-29: no medals as a teammate). Asked at every win,
+-- just before the game settles it: who has one already gets no second.
+local PATROL_MEDALS = { { 1, "Baptism by Fire", 1 }, { 10, "Combat Veteran", 4 }, { 25, "Combat Expert", 5 }, { 50, "Combat Mastery", 6 } }
+function campaign.patrolMedals()
+    for _, t in ipairs(player.deployedTroops) do
+        if t.faction == "allied" and t.playerControlled == 1 and t.dead == 0 and (tonumber(t.health) or 0) > 0 and type(t.awards) == "table" then
+            for _, medal in ipairs(PATROL_MEDALS) do
+                if (tonumber(t.patrols) or 0) >= medal[1] and not hasAward(t, medal[2]) then
+                    giveAward(t, medal[2], medal[3])
+                    t.maxSave = (tonumber(t.maxSave) or 0) + 1
+                end
+            end
+        end
+    end
 end
 
 function coopSquadPageButton()

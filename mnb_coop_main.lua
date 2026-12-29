@@ -827,6 +827,10 @@ local coopPostMission = postMissionAdmin
 function postMissionAdmin(...)
     local before = type(player) == "table" and tonumber(player.experience) or nil
     local won = type(player) == "table" and player.ui_mapReset == 1 -- (the game's own sign of a win, urb_engine.lua:39185)
+    if won and campaign.active and player.gameType ~= 1 then
+        local okm, errm = pcall(campaign.patrolMedals)
+        if not okm then print("[mnb_coop] patrol medals: " .. tostring(errm)) end
+    end
     local r = { coopPostMission(...) }
     if campaign.active and before and type(player) == "table" and player.gameType ~= 1 then
         pcall(campaign.sendCareer, "campaign", (tonumber(player.experience) or 0) - before)
@@ -874,6 +878,22 @@ local VIEW_KEYS = { f9 = true, tab = true, f3 = true, f4 = true }
 -- (its input layer is in front of ours), so on a teammate's window Esc arrived as Space and
 -- the menu never opened (1.3.4). A teammate can't pause the host's battle anyway.
 local MENU_KEYS = { escape = true, f10 = true, space = true }
+-- the page the game draws for a teammate's second screen of soldiers on the report (coop_campaign.lua)
+local coopDrawState1 = drawState1
+function drawState1(...)
+    local swapped = campaign.viewSwap()
+    local r = { coopDrawState1(...) }
+    if swapped then campaign.viewUnswap() end
+    return unpack(r)
+end
+-- Esc (or Space, see above) leaves the mission report, as its Back does. The game has no key for it. True if it was that.
+local function leftReport(key)
+    if key ~= "escape" and key ~= "space" or menuPage ~= 4 and menuPage ~= 5 then return false end
+    if type(player) ~= "table" or player.gameState == 0 or not (battle.viewing or campaign.active) or letters.reading() then return false end
+    if campaign.reportTime() < 1 then return true end -- (still pressed from the battle)
+    if battle.viewing then battle.leaveReport() else menu_backButton() end
+    return true
+end
 local function onKeypressed(key, ...)
     if comms.wantsKeyboard() then return comms.keypressed(key) end -- the chat line is open: every key is its
     if lobby.wantsKeyboard() then return lobby.keypressed(key) end
@@ -885,6 +905,7 @@ local function onKeypressed(key, ...)
     if score.keypressed(key, ...) then return end -- L: the team panel
     -- G: give TP to the next player (Classic wallets, coop_wallet.lua)
     if key == wallet.GIVE_KEY and wallet.keypressed(key) then return end
+    if leftReport(key) then return end
     if battle.viewing then
         -- teammate in the host's battle: own selection keys, own view keys, Esc for the menu
         if letters.key(key) then return end -- (a letter home open on the report)
