@@ -85,7 +85,9 @@ local function roster(tag)
         list[k] = { pos = campaign.PRIORITY[k], soldier = s }
     end
     -- (her command tree: Steady Nerves 2, coop_command.lua)
-    campaign.onClientMessage(2, { t = "roster", soldiers = list, command = { radio = 2, steady = 2 }, cmdEarned = 4 })
+    -- (and two abilities she takes along, coop_bring.lua: a scout plane, and mortars that have 900 seconds to go; a reroll can't come)
+    campaign.onClientMessage(2, { t = "roster", soldiers = list, command = { radio = 2, steady = 2 }, cmdEarned = 4,
+        bring = { { slot = 1, id = 10, rarity = 1 }, { slot = 3, id = 8, rarity = 1, use = 0, timer = 0 }, { slot = 4, id = 5, rarity = 9, use = 0, timer = 900 } } })
 end
 
 local function T() return player.deployedTroops end
@@ -212,6 +214,16 @@ for i, s in ipairs(ops.SECTORS) do
             giveXp(mine(2)[1], 150)
         end
         frames(120)
+        if i == 2 then
+            local b = player.coopBrought and player.coopBrought["2"]
+            check(b and #b.skill == 2 and b.skill[1].id == 8 and b.skill[2].rarity == 5, "Ann's two abilities came along")
+            check(b.skill[2].timer < 900 and b.skill[2].timer >= 890, "their clocks go down with the battle's: " .. b.skill[2].timer)
+            local man = mine(2)[1]
+            squad.onClientMessage(2, { t = "hud", label = "playerSkill_1", x = 900, y = 690, cx = math.max(0, man.x - 400), cy = 0, menu = 0, ids = {}, keys = {} })
+            frames(70)
+            check(b.skill[1].timer > 1700 and b.skill[1].timer < 1800, "hers is used, and its clock runs: " .. b.skill[1].timer)
+            check(#player.skill == 12, "the war's own list is as it was")
+        end
         win()
         check(menuPage == 4, s.name .. ": won (page " .. tostring(menuPage) .. ")")
         if menuPage ~= 4 then
@@ -853,7 +865,24 @@ ask("deploy", 2, 2)
 check(not lobby.room and note():find("only goes forward", 1, true), "nor one she has secured: " .. note())
 ask("deploy", 3, 5)
 check(not lobby.room and note():find("won the war", 1, true), "and MASTER: " .. note())
+local taken = own.skill[5] -- (the server host is the guest now: one of his own comes along, coop_bring.lua)
+taken.id, taken.name, taken.rarity, taken.use, taken.timer = 8, skillText_8, 1, 0, 0
+check(M.bring.toggle(own, 5) and M.bring.count(own) == 1, "marked on our career")
 annStarts(3, 2)
+frames(2)
+do
+    local b = player.coopBrought and player.coopBrought["1"]
+    check(b and #b.skill == 1 and not player.coopBrought["2"], "ours came along, and Ann has all of hers")
+    local landed = player.landed
+    player.landed = 1
+    local close = M.bring.openMine()
+    check(player.skill[1] == b.skill[1] and player.skill[2].id == 3, "first in our row")
+    playerSkillClick(1)
+    close()
+    player.landed = landed
+    frames(3)
+    check(taken.timer > 1700, "used, and at once on our own career: " .. taken.timer)
+end
 check(campaign.guest and campaign.own == own and player ~= own, "played on her campaign, ours waits")
 check(zoneNbrTell() == 3 and player.rank == 5 and player.skill[1].id == 3 and hasRib(31), "her sector, rank, abilities and ribbons")
 check(player.bc[1].id == 5 and player.bc[2].id == 6 and player.bc[3].id == 7, "her conditions")

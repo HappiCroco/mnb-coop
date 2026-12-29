@@ -122,6 +122,8 @@ local function roster(unit)
     end
     local has = steps(unit)
     campaign.onClientMessage(2, { t = "roster", soldiers = list, landed = true, at = 2,
+        bring = { { slot = 2, id = 8, rarity = 2, use = 0, timer = 0 }, { slot = 5, id = 9, rarity = 1, use = 0, timer = 0 }, -- (a Storch at once, a shell where she clicks)
+            { slot = 7, id = 4, rarity = 1, use = 0, timer = 800 }, { slot = 9, id = 5, rarity = 1 } }, -- (a Panther that isn't back; a fourth is one too many)
         doctrine = { unit = unit, earned = 999, men = 0, has = has, day = 100, front = 60, flags = {} } })
 end
 
@@ -192,6 +194,44 @@ local function battle(hostUnit, annUnit)
             local near, away = led(80), led(900)
             check(near > away, where .. ": my officer leads her man beside him: " .. near .. ", far off " .. away)
             me.spec, two.war.doctrine.has, hers.x, hers.y = spec, had, hx, hy
+        end
+    end
+    do -- the command abilities she took along (coop_bring.lua): hers in front in her own row, nobody else's
+        local b = player.coopBrought and player.coopBrought["2"]
+        local raw = player.skill
+        if check(b and #b.skill == 3 and not player.coopBrought["1"], where .. ": her three came along") then
+            local s, B = b.skill, M.bring
+            local close = B.open(2)
+            check(#player.skill == #raw + 3 and player.skill[1] == s[1] and player.skill[4] == raw[1], where .. ": hers first, then the war's")
+            close()
+            check(player.skill == raw and #raw == 12, where .. ": and out again")
+            B.open(1)()
+            check(player.skill == raw, where .. ": the war's own player has his alone")
+            local man = mine(2)[1]
+            local function press(n)
+                keep()
+                squad.onClientMessage(2, { t = "hud", label = "playerSkill_" .. n, x = 900, y = 690, cx = math.max(0, man.x - 400), cy = 0, menu = 0, ids = {}, keys = {} })
+                frames(2)
+            end
+            local was = {}
+            for i, k in ipairs(raw) do was[i] = k.timer end
+            press(1)
+            check(s[1].gsWait and s[1].timer == s[1].gsWait * G.waits.STEP and s[1].gsWait <= 3, where .. ": her Storch flies, and has its number: " .. tostring(s[1].gsWait))
+            press(2)
+            check(squad.promptOf(2) > 0 and s[2].timer == 0, where .. ": her shell waits for its spot: " .. squad.promptOf(2))
+            playerSkillNbr = 7 -- (the host is aiming one of his own meanwhile)
+            keep()
+            squad.onClientMessage(2, { t = "move", x = man.x + 700, y = 300, ids = {}, keys = {} })
+            frames(2)
+            check(playerSkillNbr == 7, where .. ": his own aim stays: " .. tostring(playerSkillNbr))
+            playerSkillNbr = 0
+            check(squad.promptOf(2) == 0 and s[2].gsWait, where .. ": it is fired, and has its number: " .. tostring(s[2].gsWait))
+            local before = s[3].gsWait
+            press(3)
+            check(before and s[3].gsWait == before, where .. ": one that isn't back does nothing: " .. tostring(before))
+            local same = true
+            for i, k in ipairs(raw) do same = same and k.timer == was[i] end
+            check(same, where .. ": none of the war's own is used up")
         end
     end
     for seat = 1, 2 do -- an engineer keeps a gun better than the shotgun (German Side's script_warGuns.lua), a teammate's too
@@ -344,7 +384,7 @@ local function battle(hostUnit, annUnit)
     for _, s in ipairs(sent) do if s.seat == 2 and s.msg.t == "front" then told = s.msg end end
     -- (a won breakout: 5 as a rule, none with WRONG ROAD after an HQ was taken)
     check(told and type(told.outcome) == "table" and told.outcome.move >= 0 and told.outcome.move < 14,where .. ": Ann is told how far her front moves: " .. tostring(told and told.outcome and told.outcome.move))
-    check(player.gsSeats == nil, where .. ": nothing of the battle's doctrines is left")
+    check(player.gsSeats == nil and player.coopBrought == nil, where .. ": nothing of the battle's doctrines and abilities is left")
     check(player.gsWar.day == 101 and player.gsWar.front >= 60 and player.gsWar.front < 74 and player.gsWar.doctrine.has[hostSteps[1]], where .. ": my war moved, my steps stay: day " .. tostring(player.gsWar.day) .. ", front " .. tostring(player.gsWar.front))
     menu_backButton()
     menus()

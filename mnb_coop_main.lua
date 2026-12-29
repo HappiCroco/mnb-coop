@@ -30,6 +30,7 @@ local hud = require("includes/mods/mnb_coop/coop_hud")
 local campaign = require("includes/mods/mnb_coop/coop_campaign")
 local battle = require("includes/mods/mnb_coop/coop_battle")
 local squad = require("includes/mods/mnb_coop/coop_squad")
+local bring = require("includes/mods/mnb_coop/coop_bring") -- command abilities a player takes into a teammate's war
 local defense = require("includes/mods/mnb_coop/coop_defense")
 local wallet = require("includes/mods/mnb_coop/coop_wallet")
 local score = require("includes/mods/mnb_coop/coop_score") -- the team panel: L, and beside the pause menus
@@ -60,7 +61,7 @@ net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
 net.sideMod = campaign.sideMod
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, score = score, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, recon = recon, mazocore = mazocore, version = net.VERSION }
+    squad = squad, bring = bring, defense = defense, ribbons = ribbons, wallet = wallet, score = score, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, recon = recon, mazocore = mazocore, version = net.VERSION }
 do
     local ok, err = pcall(mazocore.install)
     if not ok then print("[mnb_coop] mazocore: " .. tostring(err)) end
@@ -183,6 +184,8 @@ battle.onStopView = function(why)
     local oks, errs = pcall(modSettingsSync.restore) -- this player's own mod settings again
     if not oks then print("[mnb_coop] mod settings: " .. tostring(errs)) end
     wallet.clientReset()
+    local okb, errb = pcall(bring.stopView)
+    if not okb then print("[mnb_coop] abilities taken along: " .. tostring(errb)) end
     score.reset()
     menuPage = lobby.page
     net.status = "Back in the lobby: " .. tostring(why)
@@ -508,6 +511,8 @@ function love.update(dt, ...)
         if not okc then print("[mnb_coop] mazocore here: " .. tostring(errc)) end
         runWatchExtensions(dt) -- other mods' looks (their pictures, names)
         pcall(wallet.clientApply) -- my own TP in the mirror, not the host's
+        local okb, errb = pcall(bring.watch) -- one of my own abilities used: on my save at once
+        if not okb then print("[mnb_coop] abilities taken along: " .. tostring(errb)) end
         if not battle.inDebrief() then
             pcall(squad.clientHud)   -- the game's HUD buttons, from this window's camera and menu page
         end
@@ -541,6 +546,8 @@ function love.update(dt, ...)
         local okl, errl = pcall(campaign.updateLeavers) -- a leaver's soldiers walk off; newcomers come in
         if not okl then print("[mnb_coop] leavers: " .. tostring(errl)) end
     end
+    local okb, errb = pcall(function() bring.hostUpdate() bring.watch() end)
+    if not okb then print("[mnb_coop] abilities taken along: " .. tostring(errb)) end
     if net.role == "host" then
         local oks, errs = pcall(score.hostUpdate)
         if not oks then print("[mnb_coop] team panel: " .. tostring(errs)) end
@@ -683,7 +690,9 @@ end
 local coopButtonEngine = buttonEngine
 squad.setGameButtonEngine(coopButtonEngine) -- teammates build their HUD buttons with it
 function buttonEngine(...)
+    local close = bring.openMine()
     local result = coopButtonEngine(...)
+    close()
     local ok, err = pcall(squad.hostAfterButtonEngine)
     if not ok then print("[mnb_coop] squad keys: " .. tostring(err)) end
     return result
@@ -1044,6 +1053,7 @@ function love.draw(...)
         if fallbackBg then bg = fallbackBg end
     end
     local okm, unstub = pcall(stubMissingPictures)
+    local close = bring.openMine() -- (my own abilities in the row)
     if battle.viewing then
         -- the host's battle drawn with the game's code: a missing piece must not
         -- crash the teammate's game, it shows as a message and goes in the log once
@@ -1059,6 +1069,9 @@ function love.draw(...)
         coopDraw(...)
         if okm and unstub then unstub() end
     end
+    close()
+    local okr, errr = pcall(function() bring.drawBattle() bring.drawCareer() end)
+    if not okr then print("[mnb_coop] abilities taken along: " .. tostring(errr)) end
     local okf, errf = pcall(squad.drawFaceFrames)
     if not okf then print("[mnb_coop] face frames: " .. tostring(errf)) end
     local okg, errg = pcall(squad.drawGive) -- the give-a-soldier menu (Classic with teammates)
@@ -1147,6 +1160,9 @@ local function onMousereleased(x, y, button, ...)
     end
     local okd, used = pcall(campaign.squadRelease, x, y, button) -- drop of a Squad card (swap)
     if okd and used then return end
+    local okb, usedb = pcall(bring.click, x, y, button) -- the Career page: an ability to take into a teammate's war
+    if not okb then print("[mnb_coop] career: " .. tostring(usedb)) end
+    if okb and usedb then return end
     if menuPage == lobby.page then lobby.mousereleased(x, y) end
     -- giving a soldier (Classic with teammates): the open menu takes any click; a right-click
     -- on one of your own soldiers opens it (anything else is the game's right-click)
@@ -1160,7 +1176,9 @@ local function onMousereleased(x, y, button, ...)
     end
     pcall(squad.hostBeforeRelease, button) -- faces only reorder inside your own group
     local page = menuPage
+    local close = bring.openMine()
     local r = { coopMousereleased(x, y, button, ...) }
+    close()
     if menuPage ~= page and inMenus() then pageChangedAt, pageChangedX, pageChangedY = love.timer.getTime(), x, y end
     return unpack(r)
 end
