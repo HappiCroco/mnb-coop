@@ -181,8 +181,8 @@ local function battle(hostUnit, annUnit)
     do -- SQUAD LEADER: my officer leads her men too, though she hasn't learned it
         local me, hers = mine(1)[1], mine(2)[1]
         if me and hers then
-            local spec, had, hx, hy = me.spec, two.war.doctrine.has["SQUAD LEADER"], hers.x, hers.y
-            two.war.doctrine.has["SQUAD LEADER"], me.spec = nil, "officer"
+            local spec, had, hx, hy = me.spec, two.war.doctrine.has, hers.x, hers.y
+            two.war.doctrine.has, me.spec = {}, "officer" -- (no steps at all: with all of them her man may be at the most anyway)
             local function led(gap)
                 hers.x, hers.y = me.x + gap, me.y
                 Co.turns(function(own) Doc.second(own) end)
@@ -191,7 +191,59 @@ local function battle(hostUnit, annUnit)
             end
             local near, away = led(80), led(900)
             check(near > away, where .. ": my officer leads her man beside him: " .. near .. ", far off " .. away)
-            me.spec, two.war.doctrine.has["SQUAD LEADER"], hers.x, hers.y = spec, had, hx, hy
+            me.spec, two.war.doctrine.has, hers.x, hers.y = spec, had, hx, hy
+        end
+    end
+    for seat = 1, 2 do -- an engineer keeps a gun better than the shotgun (German Side's script_warGuns.lua), a teammate's too
+        local d = mine(seat)[1]
+        if d and germanSide.war.UNIT[seat == 1 and hostUnit or annUnit].roles.engy then
+            local spec, gun, id, mines = d.spec, d.weapon.tag, specID, d.mineDetectRange
+            for _, tag in ipairs({ "mp40", "g43", "stg44", "vg15" }) do
+                d.spec, specID = "", d.id
+                weaponCreator(d.weapon, tag)
+                specClick("engy")
+                check(d.spec == "engy" and d.weapon.tag == tag, ("%s: player %d's engineer had a %s and has a %s"):format(where, seat, tag, d.weapon.tag))
+            end
+            d.spec, specID, d.mineDetectRange = spec, id, mines
+            weaponCreator(d.weapon, gun)
+        end
+    end
+    do -- the steps for "everybody" reach her man beside mine, once, and not one far off
+        local K = germanSide.doctrineKit
+        local function lift(d, key, field)
+            for _, b in ipairs(d.buff or {}) do if b.buffType == key and b.buffTimer > 0 then return tonumber(b[field]) or 0 end end
+            return 0
+        end
+        local STEPS = {
+            wehr = { "SIDE BY SIDE", "beside the tank", "damageResist", 20 }, jager = { "PATHFINDERS", "pathfinders", "moveBonus", 25 },
+            feld = { "WALL OF COATS", "wall of coats", "damageResist", 25 }, luft = { "STEADY MEN", "steady men", "skillBonus", 1 },
+            vg = { nil, "hurrah", "moveBonus", 33 },
+        }
+        local s, me, hers = STEPS[hostUnit], mine(1)[1], mine(2)[1]
+        if s and me and hers then
+            local hx, hy, spec, nearTank = hers.x, hers.y, one.m.hurrah, K.nearTank
+            local function measure(gap)
+                hers.x, hers.y, hers.buff = me.x + gap, me.y, {}
+                me.gsStill, me.gsAtX, me.gsAtY = 9, me.x, me.y
+                if hostUnit == "wehr" then K.nearTank = function(d) return math.abs(d.x - me.x) < 100 and {} or nil end end -- (a tank where he stands)
+                if hostUnit == "vg" then one.m.hurrah = player.missionTime + 5 end
+                Co.with(1, function() Doc.second(W.ctx.m) end)
+                return lift(hers, s[2], s[3])
+            end
+            if s[1] then check(knows(1, s[1]), where .. ": " .. s[1] .. " is learned") end
+            local near = measure(-60)
+            check(near >= s[4], where .. ": " .. s[2] .. " reaches her man: " .. near)
+            if s[1] then
+                check(measure(-1500) == 0, where .. ": " .. s[2] .. ": not far off")
+                local unit, notes, doctrine = two.unit, two.m, two.war.doctrine
+                two.unit, two.m, two.war.doctrine = hostUnit, {}, { earned = 999, has = { [s[1]] = true }, raised = true } -- (a new m: Co's context is made anew)
+                check(measure(-60) == 0, where .. ": " .. s[2] .. ": not twice, if she has it herself")
+                two.unit, two.m, two.war.doctrine = unit, notes, doctrine
+            end
+            measure(-60)
+            germanSide.coopWar.homeward(hers)
+            check(lift(hers, s[2], s[3]) == 0, where .. ": " .. s[2] .. " stays on the field")
+            hers.x, hers.y, one.m.hurrah, K.nearTank, hers.buff = hx, hy, spec, nearTank, {}
         end
     end
     -- every action, by both (the teammate's click as the host carries it out)
@@ -250,7 +302,9 @@ local function battle(hostUnit, annUnit)
             click({ t = "move", x = tent.x + 500, y = 300, ids = { hers.id } })
             -- (looked at now: the game here has none of qm.toml's patches, so one that gets through never reaches G.radioCall, and is only gone.
             -- Found 2026-12-28, when the dice fell differently. What the patch does is done by hand below)
-            check((tonumber(hers.callID) or 0) > 0 and hers.gsHqCall ~= nil or (tonumber(waited) or 0) > 0, where .. ": and calls onto the spot she clicked: " .. (function()
+            check((tonumber(hers.callID) or 0) > 0 and hers.gsHqCall ~= nil or (tonumber(waited) or 0) > 0
+                or (tonumber(Co.with(2, G.hqCalls.wait, 1)) or 0) > 0, where -- (through already, and counting down)
+ .. ": and calls onto the spot she clicked: " .. (function()
                 local out = {}
                 for i = heard + 1, #sent do if sent[i].msg.t == "say" or sent[i].msg.t == "prompt" then out[#out + 1] = sent[i].msg.t .. " " .. tostring(sent[i].msg.text or sent[i].msg.p) end end
                 return table.concat(out, "; ") .. " / wait " .. Co.with(2, G.hqCalls.wait, 1) .. ", call " .. tostring(hers.callID)

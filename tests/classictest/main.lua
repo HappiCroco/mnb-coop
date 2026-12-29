@@ -45,7 +45,7 @@ function fakeMissionEnd() -- postMNB2Mission: save the Classic profile, load the
 end
 
 -- the real profile and its Classic save, as on disk before co-op Classic
-player = { name = "real", dayz = 40, gameType = 0, gameState = 1, option_volume = 2, scrollSpeed = 9, bloop = 0, rank = 3, mnb2Rank = 5, totalMNB2Game = 50 }
+player = { name = "real", dayz = 40, gameType = 0, gameState = 1, option_volume = 2, scrollSpeed = 9, muzzleFlash = 1, bloop = 0, rank = 3, mnb2Rank = 5, totalMNB2Game = 50 }
 fs.write("saveMNB3.lua", ser(player))
 fs.write("saveMNB2.lua", ser({ name = "realClassic", gameType = 1, mnb2Rank = 5, totalMNB2Game = 50, maxWave = 30, ribs = { 1 } }))
 fs.write("backUp.lua", ser(player))
@@ -62,7 +62,7 @@ check(not classic.active and not classic.hasSave(), "nothing yet")
 -- first co-op Classic game: fresh profile, real one aside
 check(classic.enter(), "enter")
 check(classic.active and player ~= realPlayer and player.name == "fresh" and player.gameType == 0 and player.coopCampaign == 1, "the co-op campaign profile loaded")
-check(player.option_volume == 2 and player.scrollSpeed == 9, "settings carried in")
+check(player.option_volume == 2 and player.scrollSpeed == 9 and player.muzzleFlash == 1, "settings carried in")
 check(mnb3Tomnb2_maxWave == 0, "the co-op profile's max wave is handed on, not the real session's")
 fakeClassicButton()
 check(player.gameType == 1 and player.name == "fresh" and player.mnb2Rank == 0 and player.totalMNB2Game == 0, "fresh Classic profile (not the real rank)")

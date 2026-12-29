@@ -39,7 +39,7 @@ local function troop(id, x, y)
            weapon = { tag = "m1", ammo = 8 }, perks = { 1, 2 }, timer = 0.123456 }
 end
 local hostP = {
-  gameState = 0, screenx = 100, screeny = 0, masterScreenx = 100, masterScreeny = 0, option_volume = 7,
+  gameState = 0, screenx = 100, screeny = 0, masterScreenx = 100, masterScreeny = 0, option_volume = 7, muzzleFlash = 1,
   dayz = 3, tp = 50, name = "Host", skill = { 1, 2, 3 }, career = { a = { b = 1 } },
   deployedTroops = { troop(11, 10, 10), troop(22, 20, 20), troop(33, 30, 30) },
   deployedVehicles = {}, deco = {}, particles = { { sprite = "smoke", x = 1, y = 2, alpha = 50 } },
@@ -47,9 +47,9 @@ local hostP = {
 }
 for i = 1, 50 do hostP.deco[i] = { name = "blood" .. i, x = i, y = i * 2, size = 10, rotation = 0 } end
 
-local clientReal = { gameState = 1, rank = 9, screenx = 5, option_volume = 3, myCampaign = { secret = true }, deployedTroops = { { id = 999 } } }
+local clientReal = { gameState = 1, rank = 9, screenx = 5, option_volume = 3, muzzleFlash = 0, myCampaign = { secret = true }, deployedTroops = { { id = 999 } } }
 
-local IGNORE = { screenx = 1, screeny = 1, masterScreenx = 1, masterScreeny = 1, gameState = 1, delayedAction = 1,
+local IGNORE = { muzzleFlash = 1, screenx = 1, screeny = 1, masterScreenx = 1, masterScreeny = 1, gameState = 1, delayedAction = 1,
   troopBin = 1, rainParticles = 1, fluffBalls = 1, clouds = 1, particles = 1, topParticles = 1, explosions = 1,
   textCue = 1, damageCue = 1, uiCue = 1, iconCue = 1, tipCue = 1, waterCircles = 1, mineCircles = 1 }
 
@@ -115,7 +115,7 @@ check(#before == 1 and before[1].player == clientReal and not before[1].viewing 
   and before[1].m.s.gameType == hostP.gameType, "before the first full state: the teammate's own player, saves not yet blocked, the battle's gameType at hand")
 battle.beforeView = nil
 local m = battle._mirror
-check(m ~= clientReal and m.option_volume == 3 and m.screenx == 100, "mirror keeps client settings, starts at host camera")
+check(m ~= clientReal and m.option_volume == 3 and m.muzzleFlash == 0 and m.screenx == 100, "mirror keeps client settings, starts at host camera")
 check(m.myCampaign == nil and m.rank == nil, "client's own profile does not leak into the mirror")
 check(#m.deployedTroops == 3 and m.deployedTroops[1].id == 11, "troops arrive")
 check(m.deployedTroops[1].selected == nil, "selection not mirrored")

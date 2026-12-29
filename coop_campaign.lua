@@ -223,7 +223,8 @@ end
 -- profile fields that are really settings, kept the same in both profiles
 local function isSetting(k)
     return type(k) == "string" and (k:match("^option_") or k == "fullScreen" or k == "borderLess" or k == "brutalityWarn"
-        or k == "scrollSpeed" or k == "fadeTimer") -- (a player asked, 2026-12-24: co-op's campaign played at the default ones)
+        or k == "scrollSpeed" or k == "fadeTimer" -- (a player asked, 2026-12-24: co-op's campaign played at the default ones)
+        or k == "muzzleFlash" or k == "deadSelectable") -- (Night muzzle flashes: always off in co-op until 2026-12-29)
 end
 
 local function copySettings(from, to)
