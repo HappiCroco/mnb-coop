@@ -1192,6 +1192,10 @@ function squad.clientMousereleased(x, y, button)
         -- (no waiting for the host to leave the report)
         press = nil
         if letters.click(x, y) then return end -- LETTERS HOME (coop_letters.lua)
+        if mnbCoop and mnbCoop.campaign and mnbCoop.campaign.viewClick(x, y) then -- (SOLDIERS 7-8)
+            pcall(function() _G["weaponInspect" .. randNbr(5)]:clone():play() end)
+            return
+        end
         -- (inline box test: inBox is defined further down this file)
         if x > 32 and x < 92 and y > 686 and y < 716 and mnbCoop and mnbCoop.battle and mnbCoop.battle.leaveReport then
             -- the game's menu click (weaponInspect1..5, like its own buttons), played on this
@@ -1416,8 +1420,10 @@ function squad.reportHoverText(mx, my)
     if menuPage ~= 4 and menuPage ~= 5 or letters.reading() then return nil end
     if inBox(mx, my, 32, 686, 60, 30) then return type(mouseOverBack) == "string" and mouseOverBack or "" end
     local troops = type(player) == "table" and player.deployedTroops or {}
+    local c = mnbCoop and mnbCoop.campaign
+    local extra = c and c.viewPage == 2 and c.viewExtra() or 0 -- (the second page: 7 and 8 in the places of 1 and 2)
     for slot, pos in ipairs(REPORT_SLOTS) do
-        local t = troops[slot]
+        local t = troops[slot <= extra and slot + 6 or slot]
         if type(t) == "table" then
             if inBox(mx, my, pos[1], pos[2], 40, 40) then return tostring(t.name or "") end
             local n = 0

@@ -360,6 +360,23 @@ if G.war.PATROLS then
     check(hers and hers.patrols == 10 and hasAward(hers, "Combat Veteran"), "Ann's go home with them too: " .. tostring(hers and hers.patrols))
 end
 
+-- a NORMAL one without a finish line: the game's medals for patrols all the same, yours and hers (campaign.patrolMedals, 1.19.1)
+do
+    local set, yours
+    check(special("wehr", "houses", function(m)
+        if not set then
+            set, yours = true, mine(1)
+            for _, t in ipairs(mine()) do check(t.patrols >= 1, "this patrol counts") t.patrols, t.awards = 10, {} end
+        end
+        SOLVE.houses(m)
+    end, 2) == 4, "a NORMAL House to House: won")
+    local hers
+    for _, s in ipairs(sent) do if s.seat == 2 and s.msg.t == "results" then hers = s.msg.soldiers[1].soldier end end
+    for who, s in pairs({ yours = yours, hers = hers }) do
+        check(hasAward(s, "Baptism by Fire") and hasAward(s, "Combat Veteran") and not hasAward(s, "Combat Expert") and #s.awards >= 2, who .. ": the medals for one and for ten patrols")
+    end
+end
+
 -- what a hard card pays, and how tough it is
 local pays = {}
 for level = 1, 4 do

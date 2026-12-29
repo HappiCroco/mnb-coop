@@ -178,6 +178,22 @@ local function battle(hostUnit, annUnit)
     local function run(seconds) for _ = 1, seconds do keep() frames(60) if player.gameState ~= 0 then break end end end
     run(8)
     errors()
+    do -- SQUAD LEADER: my officer leads her men too, though she hasn't learned it
+        local me, hers = mine(1)[1], mine(2)[1]
+        if me and hers then
+            local spec, had, hx, hy = me.spec, two.war.doctrine.has["SQUAD LEADER"], hers.x, hers.y
+            two.war.doctrine.has["SQUAD LEADER"], me.spec = nil, "officer"
+            local function led(gap)
+                hers.x, hers.y = me.x + gap, me.y
+                Co.turns(function(own) Doc.second(own) end)
+                for _, b in ipairs(hers.buff or {}) do if b.buffType == "gsDoctrine" then return tonumber(b.skillBonus) or 0 end end
+                return 0
+            end
+            local near, away = led(80), led(900)
+            check(near > away, where .. ": my officer leads her man beside him: " .. near .. ", far off " .. away)
+            me.spec, two.war.doctrine.has["SQUAD LEADER"], hers.x, hers.y = spec, had, hx, hy
+        end
+    end
     -- every action, by both (the teammate's click as the host carries it out)
     local pressed = {}
     for _, seat in ipairs({ 1, 2 }) do
