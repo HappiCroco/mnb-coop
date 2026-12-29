@@ -1168,7 +1168,8 @@ function squad.clientMousereleased(x, y, button)
     -- (a mod's own click on the map, nothing of the host's: mnbCoopExtensions.clientRelease(x, y, button), true when it was
     -- one; German Side's right click on an HQ tent opens its list of calls)
     local ext = rawget(_G, "mnbCoopExtensions")
-    if type(ext) == "table" and type(ext.clientRelease) == "function" and type(player) == "table" and player.gameState == 0 then
+    if type(ext) == "table" and type(ext.clientRelease) == "function" and type(player) == "table" and player.gameState == 0
+        and not (button == 2 and drag) then -- (a portrait dropped there is no click)
         local ok, took = pcall(ext.clientRelease, x, y, button)
         if ok and took == true then
             press = nil

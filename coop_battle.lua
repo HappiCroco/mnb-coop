@@ -58,6 +58,8 @@ local LOCAL = {
     brutalityWarn = true,
     scrollSpeed = true,
     fadeTimer = true,
+    muzzleFlash = true, -- (Night muzzle flashes: who turned them off for his eyes never gets the host's)
+    deadSelectable = true,
 }
 -- host-only simulation state, never sent (delayed actions run gameplay functions)
 -- (coopUnits: the soldiers of the host's other German units, at home)
