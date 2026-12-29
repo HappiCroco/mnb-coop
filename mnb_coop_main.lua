@@ -52,13 +52,19 @@ do
     if not ok then print("[mnb_coop] Omaha's side boats: " .. tostring(err)) end
 end
 local recon = require("includes/mods/mnb_coop/coop_recon") -- co-op in cheeki's Recon, when that mod is on
+local mazocore = require("includes/mods/mnb_coop/coop_mazocore") -- co-op Mazocore: one shared run
 local gate = require("includes/mods/mnb_coop/coop_gate") -- the start screen: single player or multiplayer
 gate.install()
 
 net.cleanOp, net.cleanCard = ops.cleanBrief, campaign.cleanCard
+net.sideMod = campaign.sideMod
 
 mnbCoop = { settings = modSettingsSync, ops = ops, frontline = frontline, net = net, profile = profile, lobby = lobby, hud = hud, campaign = campaign, battle = battle,
-    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, score = score, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, recon = recon, version = net.VERSION }
+    squad = squad, defense = defense, ribbons = ribbons, wallet = wallet, score = score, steam = steam, comms = comms, guard = guard, landing = landing, gate = gate, recon = recon, mazocore = mazocore, version = net.VERSION }
+do
+    local ok, err = pcall(mazocore.install)
+    if not ok then print("[mnb_coop] mazocore: " .. tostring(err)) end
+end
 
 -- Steam's Join Game, invites and connections (coop_steam.lua). The game starts Steam in
 -- love.load (main.lua:29), which runs after this file: so ours starts on the first frame.
@@ -165,7 +171,7 @@ end
 battle.beforeView = function(msg)
     if net.role ~= "client" or campaign.active or campaign.classic.active then return end
     local s = type(msg) == "table" and msg.s
-    if type(s) == "table" and s.gameType == 0 then
+    if type(s) == "table" and s.gameType == 0 and not s.mazocore then -- (a Mazocore run needs no save of his)
         local ok, why = campaign.enter()
         if not ok then print("[mnb_coop] joining the battle: your co-op save doesn't open (" .. tostring(why) .. ")") end
     end
@@ -188,10 +194,12 @@ end
 net.onClientMessage = function(seat, msg)
     return comms.onClientMessage(seat, msg) or battle.onClientMessage(seat, msg) or squad.onClientMessage(seat, msg) or wallet.onClientMessage(seat, msg)
         or campaign.onClientMessage(seat, msg) or lobby.onClientMessage(seat, msg) or recon.onClientMessage(seat, msg)
+        or mazocore.onClientMessage(seat, msg)
 end
 -- client: mission results go to the co-op save, the rest is the battle view
 local battleHostMessage = net.onHostMessage
 net.onHostMessage = function(msg)
+    if mazocore.onHostMessage(msg) then return end -- Take Charge is mine to aim, or not any more
     if campaign.onHostMessage(msg) then return end -- my soldiers, my map, my career
     if msg.t == "note" then return mnbCoop.notice((tostring(msg.text):gsub("%c", " "):sub(1, 200))) end -- why my pick can't start
     if msg.t == "prompt" then return squad.onPrompt(msg) end -- my armed skill/item (aiming cursor)
@@ -213,6 +221,7 @@ net.onSeatWhere = function(seat, from, to)
 end
 net.onSeatLeft = function(seat)
     pcall(recon.onSeatLeft, seat)
+    pcall(mazocore.onSeatLeft, seat)
     squad.forgetSeat(seat)
     modSettingsSync.forgetSeat(seat)
     wallet.forgetSeat(seat)
@@ -316,7 +325,7 @@ function mnbCoop.sayTo(seat, text) pcall(net.sendTo, seat, { t = "say", text = t
 function mnbCoop.lookSeat(seat, x) pcall(net.sendTo, seat, { t = "say", look = x }) end
 function mnbCoop.onSay(msg)
     if type(player) ~= "table" or player.gameState ~= 0 then return end
-    if type(msg.text) == "string" then pcall(anounceStuff, (msg.text:gsub("%c", " "):sub(1, 200))) end
+    if type(msg.text) == "string" then pcall(anounceStuff, (msg.text:gsub("%c", " "):sub(1, 200)), "coopSay") end -- (the newest in place of the one before)
     local x = squad.coord(msg.look)
     if x then player.screenx, player.masterScreenx = math.max(0, x), math.max(0, x) end
 end
@@ -361,6 +370,10 @@ if type(MainMenu) == "table" and type(MainMenu.activate) == "function" then
     local coopMainMenuActivate = MainMenu.activate
     local CLOSED = { menu_mazocore = "Mazocore", menu_trench = "Trench" }
     function MainMenu.activate(id, ...)
+        if id == "menu_mazocore" and net.role == "host" and net.playerCount() > 1 then -- (his own run is his alone)
+            mnbCoop.notice("With teammates it starts from MAZOCORE in the Multiplayer lobby")
+            return
+        end
         if CLOSED[id] and (campaign.active or campaign.classic.active) then
             mnbCoop.notice(CLOSED[id] .. " isn't played in co-op: leave the Multiplayer lobby first")
             return
@@ -478,6 +491,8 @@ function love.update(dt, ...)
     if not okw then print("[mnb_coop] window: " .. tostring(errw)) end
     local okr, errr = pcall(recon.update)
     if not okr then print("[mnb_coop] recon: " .. tostring(errr)) end
+    local okz, errz = pcall(mazocore.update) -- (the host's run: whose man is whose, newcomers, teammates' commands)
+    if not okz then print("[mnb_coop] mazocore: " .. tostring(errz)) end
     if battle.viewing then
         pcall(recon.beforeView)
         pcall(defense.aliasSprites) -- the defense radar's pictures
@@ -489,6 +504,8 @@ function love.update(dt, ...)
         if not battle.viewing then return end -- (the battle ended in this very frame)
         local oka, erra = pcall(recon.afterView, dt)
         if not oka then print("[mnb_coop] recon: " .. tostring(erra)) end
+        local okc, errc = pcall(mazocore.clientFrame, dt)
+        if not okc then print("[mnb_coop] mazocore here: " .. tostring(errc)) end
         runWatchExtensions(dt) -- other mods' looks (their pictures, names)
         pcall(wallet.clientApply) -- my own TP in the mirror, not the host's
         if not battle.inDebrief() then
@@ -871,6 +888,7 @@ local function onKeypressed(key, ...)
     if battle.viewing then
         -- teammate in the host's battle: own selection keys, own view keys, Esc for the menu
         if letters.key(key) then return end -- (a letter home open on the report)
+        if mazocore.clientKey(key) then return end -- (a command being aimed: put away)
         if MENU_KEYS[key] then return battle.keypressed(key) end
         local ok, used = pcall(squad.clientKeypressed, key)
         if ok and used then return end

@@ -49,8 +49,13 @@ local MODE = { y = 498, h = 170, camp = 40, classic = 650, w = 590, photo = 170 
 -- cheeki's Recon is on: three modes (coop_recon.lua)
 local function withRecon()
     local yes = mnbCoop and mnbCoop.recon and mnbCoop.recon.ready() == true
-    if yes then MODE.w, MODE.classic, MODE.recon, MODE.photo = 390, 445, 850, 110
-    else MODE.w, MODE.classic, MODE.recon, MODE.photo = 590, 650, nil, 170 end
+    local maz = mnbCoop and mnbCoop.mazocore and mnbCoop.mazocore.ready() == true -- (game 1.0's: coop_mazocore.lua)
+    MODE.recon, MODE.maz = nil, nil
+    if yes and maz then MODE.w, MODE.classic, MODE.maz, MODE.recon, MODE.photo = 288, 344, 648, 952, 84
+    elseif yes or maz then
+        MODE.w, MODE.classic, MODE.photo = 390, 445, 110
+        MODE[yes and "recon" or "maz"] = 850
+    else MODE.w, MODE.classic, MODE.photo = 590, 650, 170 end
     return yes
 end
 -- (German Side) the lobby's one switch, for the campaign and Classic both, under their tiles
@@ -397,7 +402,9 @@ local function openFor(seat, msg)
     if saved then sector, diff, hold = saved.coopOp.sector, saved.coopOp.diff, saved.coopOp.hold end
     -- (a German war: the mission he picked says where and how hard)
     local war = not saved and campaign.warSide == "german" and ops.cleanOffer(msg.war) or nil
-    if war then sector, diff, hold = ops.sectorOf(war.map), war.level, false end
+    -- (a German war has six difficulties, the campaign's own five: BRUTAL is the last a war pays by here; its own
+    -- level stays in war.level)
+    if war then sector, diff, hold = ops.sectorOf(war.map), math.min(tonumber(war.level) or 2, 4), false end
     if not saved and not war and campaign.warSide == "german" and ops.germanWar() then return "No such mission" end
     if not ops.sector(sector) or not ops.DIFFS[diff or 0] then return "No such mission" end
     if not saved then
@@ -485,8 +492,34 @@ function lobby.side()
     return campaign.side()
 end
 
+-- Host: who keeps everyone from playing as the Germans, in words, or nil. (Whoever comes later without the mod isn't let in
+-- while they are picked: coop_net.lua, the hello.)
+function lobby.sideBlock()
+    if net.role ~= "host" then return nil end
+    local out = {}
+    for seat = 2, net.MAX_SEATS do
+        local gap, needs = nil, nil
+        if net.seats[seat] then gap, needs = net.sideGap(net.sideMods[seat]) end
+        if gap then
+            out[#out + 1] = seatName(seat) .. (gap == "version" and " has German Side " .. net.sideMods[seat] .. ", you have " .. needs
+                or " doesn't have the German Side mod")
+        end
+    end
+    return #out > 0 and table.concat(out, ". ") or nil
+end
+
+local saidBlock = -99
 local function sideClick(side)
     if net.role == "client" or net.role == "connecting" or lobby.room or lobby.side() == side then return end
+    local block = side == "german" and lobby.sideBlock()
+    if block then
+        notice(block)
+        if love.timer.getTime() - saidBlock > 10 then -- (in everyone's chat, so he knows what to get)
+            saidBlock = love.timer.getTime()
+            net.announce("Playing as the Germans needs the same German Side mod for everyone. " .. block, 2)
+        end
+        return
+    end
     if campaign.chooseSide(side) then
         click()
         net.setSide(side)
@@ -536,6 +569,9 @@ function lobby.updateRoom()
     local rop = roomOp()
     campaign.holding = (menuPage == lobby.getRoomPage() and type(rop) == "table" and rop.hold) or nil
     if net.role == "host" then
+        -- (the main menu's switch picks the side here too: with somebody in the lobby who can't, back to the Americans)
+        local block = campaign.side() == "german" and not lobby.room and lobby.sideBlock()
+        if block and campaign.chooseSide("us") then notice("Back to the U.S. Army. " .. block) end
         net.setSide(campaign.side())
         lobby.tellSettings()
         local now = love.timer.getTime()
@@ -735,7 +771,7 @@ local function deploy(hold, war)
         return net.sendToHost({ t = "deploy", sector = lobby.sector, diff = lobby.diffPick, sheet = campaign.sheet(p), hold = hold or nil,
             war = war })
     end
-    local ok, why = lobby.openRoom(war and ops.sectorOf(war.map) or lobby.sector, war and war.level or lobby.diffPick, hold, war)
+    local ok, why = lobby.openRoom(war and ops.sectorOf(war.map) or lobby.sector, war and math.min(tonumber(war.level) or 2, 4) or lobby.diffPick, hold, war)
     if ok then click() elseif why then notice(why) end
 end
 
@@ -1264,6 +1300,7 @@ local function registerLobby()
     if lobby.side() then
         for side, b in pairs(SIDE) do
             addButton(b[1], b[2], b[3], b[4], "coopSide_" .. side, not canStart() and "The host picks the side"
+                or side == "german" and lobby.sideBlock() and lobby.sideBlock():gsub("%. ", "\n") .. "\nEveryone needs it, in the same version"
                 or side == "german" and "Campaign and Classic as the Germans, with your German co-op career"
                 or "Campaign and Classic as the U.S. Army, with your American co-op career")
         end
@@ -1272,6 +1309,11 @@ local function registerLobby()
         addButton(MODE.recon, MODE.y, MODE.w, MODE.h, "coopRecon", canStart()
             and "Patrols in Vietnam: three Rangers and a Huey each"
             or "Your Rangers: pick and equip three. " .. seatName(1) .. " picks the mission")
+    end
+    if MODE.maz then
+        addButton(MODE.maz, MODE.y, MODE.w, MODE.h, "coopMazocore", canStart()
+            and "One run for everyone, four soldiers each, saved on this PC. Your own Mazocore run stays as it is"
+            or "One run for everyone, four soldiers each. " .. seatName(1) .. " starts it")
     end
     addButton(MODE.classic, MODE.y, MODE.w, MODE.h, "coopClassic", canStart()
         and "Pick a Classic mode" or "The host starts the battle. You'll be pulled in when it begins.")
@@ -1623,6 +1665,14 @@ function coopClassicButton()
     lobby.ask = { wave = tonumber(save.currentWave) or 0 }
     menuPage = lobby.getPage()
     mouseOverText = ""
+end
+
+function coopMazocoreButton()
+    if not canStart() then return notice("Only the host starts a Mazocore run") end
+    if lobby.side() == "german" then return notice("Mazocore is played as the U.S. Army: pick it below first") end
+    click()
+    lobby.fieldFocus = false
+    mnbCoop.mazocore.open()
 end
 
 function coopReconButton()
@@ -2070,7 +2120,8 @@ local function drawConnection()
 end
 
 -- The mode's photo. Game 1.0 no longer loads the old menu's icons: its own mode photos there.
-local PHOTOS = { campaign = { "campaingIcon1", "ui/menuCampaign.jpg" }, classic = { "classicIcon1", "ui/menuTrench.jpg" } }
+local PHOTOS = { campaign = { "campaingIcon1", "ui/menuCampaign.jpg" }, classic = { "classicIcon1", "ui/menuTrench.jpg" },
+    mazocore = { "coopMazocorePhoto", "ui/squadLostPic.png" } } -- (the game's own picture for it, mainMenu.lua)
 local photos = {}
 local function modePhoto(mode)
     local old = rawget(_G, PHOTOS[mode][1])
@@ -2187,14 +2238,21 @@ local function drawLobby()
     local rows, pick = lobby.classicSettings()
     drawMode(MODE.classic, modePhoto("classic"),"CLASSIC", { rows and rows[1][pick.type][1] or "Defend the middle",
         canStart() and "Waves until you break" or "The host starts it" }, canStart())
+    if MODE.maz then
+        local run = net.role ~= "client" and mnbCoop.mazocore.saved() or nil
+        drawMode(MODE.maz, modePhoto("mazocore"), "MAZOCORE", { run and not run.finished and ("A run is under way: %.1f miles"):format(run.miles) or "One squad, 400 miles",
+            canStart() and "Four soldiers each" or "The host starts it" }, canStart())
+    end
     if MODE.recon then
         drawMode(MODE.recon, rawget(_G, "reconIntelPhoto2"), "RECON", { "Patrols in Vietnam", "A Huey and three Rangers each" }, true)
     end
     if picked then
         ui.line("Play as", SIDE.us[1] - 80, SIDE.us[2] + 9, 70, "right", "small", ui.SOFT)
+        local blocked = lobby.sideBlock() ~= nil
         for side, b in pairs(SIDE) do
+            local off = side == "german" and blocked
             germanSide.drawSideButton(side, b[1], b[2], b[3], b[4], side == picked,
-                canStart() and ui.hovered(b[1], b[2], b[3], b[4]), 255, side == "german" and "Germans" or nil, ui.font("mid"), 10)
+                canStart() and not off and ui.hovered(b[1], b[2], b[3], b[4]), off and 90 or 255, side == "german" and "Germans" or nil, ui.font("mid"), 10)
         end
     end
     drawFooter("Back", 80, "Co-op " .. net.VERSION)
@@ -2597,6 +2655,14 @@ end
 local function drawBrief(op, title)
     local x, y, w = BRIEF.x, BRIEF.y, BRIEF.w
     ui.panel(x, y, w, BRIEF.h)
+    if not op and title == "MAZOCORE" then
+        ui.picture(modePhoto("mazocore"), x + 16, y + 16, w - 32, 240, ui.HOT, 1, 0.75)
+        ui.line(title, x + 16, y + 270, w - 32, "left", { "big", "mid", "small" })
+        ui.para("One squad on a 400-mile road from Normandy to Germany. Everybody commands four of its men.\n\nField commands you find are shared. "
+            .. "Take Charge recruits an ally into an empty place of your own four.\n\nThe run is saved on the host's PC. If you leave, your men wait for you with the host.",
+            x + 16, y + 306, w - 32, "left", "small")
+        return
+    end
     if not op then
         ui.picture(modePhoto("classic"), x + 16, y + 16, w - 32, 240, ui.HOT, 1, 0.75)
         ui.line(title, x + 16, y + 270, w - 32, "left", { "big", "mid", "small" })
@@ -2796,7 +2862,7 @@ function lobby.joinShown()
     local battle = mnbCoop and mnbCoop.battle
     if net.role ~= "client" or not (battle and battle.viewing) or battle.menuOpen then return false end
     if not campaign.active or type(campaign.profile) ~= "table" then return false end
-    if type(player) ~= "table" or player.gameState ~= 0 or player.gameType ~= 0 then return false end
+    if type(player) ~= "table" or player.gameState ~= 0 or player.gameType ~= 0 or player.mazocore then return false end
     if battle.inDebrief and battle.inDebrief() then return false end
     return not inTheFight()
 end

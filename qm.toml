@@ -1,6 +1,6 @@
 # Mud and Blood Co-op. Standalone; QuarterMaster 1.8's menu (or the old GMenu) gives it an options page and page numbers.
 [manifest]
-version = "1.18.2"
+version = "1.19.0"
 priority = 80
 
 # For QuarterMaster's mod list (Mods > Browse); the game ignores it.
@@ -159,6 +159,12 @@ name = "includes/mods/mnb_coop/coop_squad"
 source = "coop_recon.lua"
 before = "main.lua"
 name = "includes/mods/mnb_coop/coop_recon"
+
+[[patches]]
+[patches.module]
+source = "coop_mazocore.lua"
+before = "main.lua"
+name = "includes/mods/mnb_coop/coop_mazocore"
 
 [[patches]]
 [patches.module]
@@ -401,6 +407,89 @@ for i=1, (coopSquadMax and coopSquadMax() or 6), 1 do
   if(player.deployedTroops[i].dead > 0) then
 '''
 match_indent = true
+
+# Mazocore's own squad loops: every co-op player's four, not the first six (coop_mazocore.lua). Pick-ups, recruits, the
+# conditions' effects on the squad, linking up, the signaller, patrols. tests/mazocoretest puts the same patches in.
+[[patches]]
+[patches.regex]
+target = "includes/mazocore.lua"
+pattern = 'for slot=1,(?P<n>6) do'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocore.lua"
+pattern = 'for troopIndex=(?P<n>7),'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)+1"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocore.lua"
+pattern = 'for i=1,(?P<n>6) do if not alive'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocore.lua"
+pattern = 'for i=1,(?P<n>6) do local s=p\.deployedTroops\[i\];if s then M'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocore.lua"
+pattern = 'for i=1,(?P<n>6) do\s+local s=p\.deployedTroops\[i\]\s+if s then s\.scrounging'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocoreStream.lua"
+pattern = 'for i=1,(?P<n>6) do local s=p\.deployedTroops\[i\];if s and'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocoreConditions.lua"
+pattern = 'for i=1,(?P<n>6) do\s+local ally=p'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocoreConditions.lua"
+pattern = 'for i=1,(?P<n>6) do\s+local s=p\.deployedTroops\[i\]\s+if s and s\.dead~=1'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+[[patches]]
+[patches.regex]
+target = "includes/mazocoreConditions.lua"
+pattern = 'for i=1,(?P<n>6) do local d=p\.deployedTroops\[i\]'
+root_capture = "n"
+position = "at"
+payload = "(coopSquadMax and coopSquadMax() or 6)"
+
+# ... and its page says how many men a co-op run has
+[[patches]]
+[patches.regex]
+target = "includes/mazocoreBriefing.lua"
+pattern = "'STARTING FORCE',(?P<n>'6 SOLDIERS')"
+root_capture = "n"
+position = "at"
+payload = "(coopMazForce and coopMazForce() or '6 SOLDIERS')"
 
 # Alarm replacement only while the squad is below full.
 [[patches]]
