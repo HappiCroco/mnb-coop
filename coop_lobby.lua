@@ -799,8 +799,10 @@ end
 function coopWarWaitButton()
     local p, g = campaign.profile, ops.germanWar()
     if not g or not ops.warOf(p) or not leading() or lobby.battleUnderWay() then return end
-    if g.wait(p) then
+    local ok, days = g.wait(p)
+    if ok then
         click()
+        if tonumber(days) and days > 0 then notice(days .. (days == 1 and " day has" or " days have") .. " passed. Your men drilled through it") end
         ops.warOf(p)
         campaign.save()
     end
@@ -1212,7 +1214,7 @@ local function registerWar(p, war)
         local x, y, w, h = g.cardButton(k)
         addButton(x, y, w, h, "coopWarTake" .. k, "")
     end
-    addButton(WAR.ask.x, WAR.y, WAR.ask.w, WAR.h, "coopWarWait", "Three other missions.\nA day passes and they gain some ground.")
+    addButton(WAR.ask.x, WAR.y, WAR.ask.w, WAR.h, "coopWarWait", "Three other missions.\n" .. (g.askWords and g.askWords(p) or "A day passes and they gain some ground."))
 end
 
 local function registerMap()
