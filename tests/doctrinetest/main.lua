@@ -124,7 +124,7 @@ local function roster(unit)
     campaign.onClientMessage(2, { t = "roster", soldiers = list, landed = true, at = 2,
         bring = { { slot = 2, id = 8, rarity = 2, use = 0, timer = 0 }, { slot = 5, id = 9, rarity = 1, use = 0, timer = 0 }, -- (a Storch at once, a shell where she clicks)
             { slot = 7, id = 4, rarity = 1, use = 0, timer = 800 }, { slot = 9, id = 5, rarity = 1 } }, -- (a Panther that isn't back; a fourth is one too many)
-        doctrine = { unit = unit, earned = 999, men = 0, has = has, day = 100, front = 60, flags = {} } })
+        doctrine = { unit = unit, earned = 999, men = 0, has = has, day = 100, front = 60, flags = {}, beaten = true } }) -- (she lost her last mission)
 end
 
 local function mine(seat)
@@ -144,7 +144,7 @@ local function battle(hostUnit, annUnit)
         coopUnitJoinButton()
     end
     local war = ops.warOf(player)
-    war.day, war.front = 100, 60
+    war.day, war.front, war.last = 100, 60, { won = true, front = 60 }
     local book = Doc.book(player)
     book.earned = 999
     local hostSteps = steps(hostUnit)
@@ -166,6 +166,19 @@ local function battle(hostUnit, annUnit)
     for _ in pairs(one.war.doctrine.has) do n1 = n1 + 1 end
     for _ in pairs(two.war.doctrine.has) do n2 = n2 + 1 end
     check(n1 == #hostSteps and n2 == #steps(annUnit), ("%s: every step of both came along: %d/%d %d/%d"):format(where, n1, #hostSteps, n2, #steps(annUnit)))
+    -- HARD LESSON: whose own last mission was lost digs in, his teammate doesn't
+    local function dug(seat)
+        local n = 0
+        for _, t in ipairs(mine(seat)) do
+            for _, d in ipairs(player.deco) do if d.name == "shellScrape" and math.abs(d.x - t.x) < 40 and math.abs(d.y - t.y) < 40 then n = n + 1 break end end
+        end
+        return n
+    end
+    if two.war.doctrine.has["HARD LESSON"] and one.war.doctrine.has["HARD LESSON"] then
+        local holes = 0 -- (all there are: the men of both stand side by side)
+        for _, d in ipairs(player.deco) do if d.name == "shellScrape" then holes = holes + 1 end end
+        check(dug(2) == #mine(2) and holes == #mine(2), ("%s: HARD LESSON for Ann's men, %d of %d, and none for the host's: %d holes"):format(where, dug(2), #mine(2), holes))
+    else check(false, where .. ": both know HARD LESSON") end
     -- each asks his own map
     local only1, only2
     for _, n in ipairs(Doc.map(hostUnit).nodes) do if n.own and n.kind ~= "trait" and hostUnit ~= annUnit and two.war.doctrine.has[n.name] == nil and one.war.doctrine.has[n.name] then only1 = n.name break end end

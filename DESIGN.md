@@ -1283,12 +1283,16 @@ Owner: "the US and German toggle, selecting the unit group ... it opens up like 
   Every player has his own war (`p.gsWar`: day, front, three missions for his unit; `bc`, today's conditions for all three;
   `ops.warOf`). The game host takes one (`ops.offer`), and its end moves the front of everyone who was there by the same
   (`{ t = "front", war = kind, won }`, `campaign.warDay`). Won or lost the day is over: no second try. Giving a battle up is a
-  lost day. ASK FOR OTHERS: a day and +5. Changing the unit shows that unit's three, never a new roll (`war.kept`).
+  lost day. ASK FOR OTHERS: 1 to 3 days by dice and their ground, and the men drill through them, as in a war alone (German Side's
+  `C.wait`, since 2026-12-29; a day and +5 before). Changing the unit shows that unit's three, never a new roll (`war.kept`). The wins
+  in a row (`war.wins`) go with the offer (`ops.offer`), so everybody fights the men the card says.
+- What more players bring besides more riflemen (vehicles, our own tanks, Rangers, bigger groups) is German Side's `W.TEAM`
+  (`script_warLong.lua`), worked out from the card and the number of players: nothing of it goes over the network.
 - No EASY to BRUTAL there: the card's difficulty is what German Side makes the Americans (none of our `bump` or `men`), and it pays
   like ours: 0.5x, 1x, 1.5x, 2x XP. No days ahead, pocket, Hold or parachutes for latecomers either.
 - German Side sets the field and runs the mission (`coopOp.war`, `player.gsSpecial`), and the co-op ends the battle once it says
-  won or lost (`campaign.winHold`, `loseField`); those with an end line are won by the game. 30% more Americans for each player
-  past the first. Every window starts at its own men (`gsSpecial.look`, read in startView).
+  won or lost (`campaign.winHold`, `loseField`); those with an end line are won by the game. 15% more Americans for each player
+  past the first, at most 34 with two and 40 with three (30% and no end until 2026-12-29: lag, "massive infantry spam"); better ones instead. Every window starts at its own men (`gsSpecial.look`, read in startView).
 - A teammate as the game host: his offer comes with DEPLOY and is checked (`ops.cleanOffer`); his sheet says his unit and day.
 - The Paradrop: only the Fallschirmjäger jump; the others' squads come on foot behind the Americans on one side (owner: "kind of
   like a link up").

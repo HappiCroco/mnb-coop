@@ -62,8 +62,17 @@ return function(T)
         T.clickOn("coopWarWait")
         T.rested()
         local war = campaign.profile.gsWar
-        check(war.day == 2 and war.front == 15, "ASK FOR OTHERS: day " .. war.day .. ", the front at " .. war.front)
+        check(war.day >= 2 and war.day <= 4 and war.front == 10 + 5 * (war.day - 1), "ASK FOR OTHERS: day " .. war.day .. ", the front at " .. war.front)
+        war.day, war.wins = 2, tonumber(os.getenv("WINS")) -- (WINS=6: so many in a row)
         war.offers[1] = germanSide.war.offer(kind, war)
+        if os.getenv("MAIN") then -- (MAIN=british: a place whose dice bring them; a card on the network can't be told whose it is)
+            local o, C = war.offers[1], germanSide.coopWar
+            for map = 20, 320 do
+                o.map = map
+                if (map < 214 or map > 232) and germanSide.war.force(C.scaled(o, 2)).main == os.getenv("MAIN") then break end
+            end
+            check(germanSide.war.force(C.scaled(o, 2)).main == os.getenv("MAIN"), "whose mission: " .. os.getenv("MAIN"))
+        end
         T.shot(unit .. "-missions-2")
         T.clickOn("coopWarTake1")
         untilTrue("READY", 30, function() return net.allReady() end)

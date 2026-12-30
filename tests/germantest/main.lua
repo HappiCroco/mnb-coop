@@ -155,8 +155,16 @@ local function start()
     check(campaign.chooseUnit("fj") == nil and player.gsWar.offers[1] ~= first, "the Fallschirmjäger are offered others")
     check(campaign.chooseUnit("ss") == nil and player.gsWar.offers[1] == first, "back with the SS: the same three, no free roll")
     -- three others: a day, and ground
+    local xp = player.deployedTroops[1].xp
     coopWarWaitButton()
-    check(war.day == 2 and war.front == 15 and war.offers[1] ~= first and #war.bc == 3, "ASK FOR OTHERS: a day later, 5 closer")
+    local days = war.day - 1
+    check(days >= 1 and days <= 3 and war.front == 10 + 5 * days and war.offers[1] ~= first and #war.bc == 3, "ASK FOR OTHERS: " .. days .. " days later, 5 closer for each")
+    check(player.deployedTroops[1].xp == xp + 3 * days, "and his men drilled: " .. xp .. " to " .. player.deployedTroops[1].xp)
+    -- a command ability given back: five days
+    local d0, f0 = war.day, war.front
+    player.skill[1] = { id = 10, name = "Tactical Advantage", rarity = 1, use = 0, timer = 0 }
+    check(G.abilityBack.give(1) and war.day == d0 + 5 and war.front == f0 + 25 and player.skill[1].id == 0, "a command ability given back: " .. war.day - d0 .. " days, " .. war.front - f0 .. " of ground")
+    player.skillCredit = 0
     war.day, war.front = 1, 60
     offered("breakout", 2)
     coopWarTake1Button()
@@ -178,6 +186,7 @@ for _, t in ipairs(T()) do
 end
 check(ss == 4 and jager == 3 and plain == 1, ("four SS, three Jäger, a unit nobody knows left out: %d %d %d"):format(ss, jager, plain))
 local card = G.coopWar.scaled(player.coopOp.war, 2) -- (30% more for Ann, then by who they are: German Side's script_warForces.lua)
+foes = foes + (player.gsSpecial.later or 0) + (player.gsSpecial.long.drop or 0) + (player.gsSpecial.long.scouts or 0) + (player.gsSpecial.long.ride or 0) -- (who comes later)
 check(foes == card.us, ("the card's Americans: %d of %d"):format(foes, card.us))
 check(player.gainz == player.coopOp.war.map and player.endLine < 13000, "on the card's ground")
 local tent = false
@@ -256,13 +265,18 @@ local SOLVE = {
     ambush = function() vehiclesDie("opel") noAmericans() end,
     houses = function(m) noAmericans() for _, h in ipairs(germanSide.war.HOUSES) do if not m.houses[_].taken then put(h[2], h[3]) break end end end,
     relief = function() noAmericans() put(germanSide.war.RELIEF.x, 300) end,
-    guns = function() vehiclesDie("germHowitzer") end,
+    guns = function() vehiclesDie("germHowitzer") noAmericans() end,
     raid = function(m)
         noAmericans()
         for _, c in ipairs(m.crates) do if not c.taken and m.got < 4 then return put(c.x, c.y) end end
         put(700, 300)
     end,
-    points = function(m) noAmericans() m.ours = math.max(m.ours, 88) put(2300, 330) for i, t in ipairs(mine()) do if i % 2 == 0 then t.x, t.targetx = 3500, 3500 end end end,
+    points = function(m) -- (its three trenches, then every attack as it comes)
+        noAmericans()
+        local P = germanSide.war.POINTS
+        for k = 1, 3 do if m.points[k] ~= "ours" then return put(P[k][1], 330) end end
+        put(P[2][1], 330)
+    end,
     demo = function(m)
         noAmericans()
         for i, p in ipairs(germanSide.war.DEMO) do if not m.dumps[i].fuse then return put(p[1], p[2]) end end
@@ -270,9 +284,13 @@ local SOLVE = {
     end,
     escort = function(m)
         noAmericans()
+        local E = germanSide.war.ESCORT
+        for _, v in ipairs(player.deployedVehicles) do
+            if v.id == m.lorry then for k, b in ipairs(m.barriers) do if not b.gone and v.x > E.blocks[k] - 300 then return put(E.blocks[k], 360) end end end
+        end
         for _, v in ipairs(player.deployedVehicles) do if v.id == m.lorry then v.x = v.x + 150 put(v.x, 300) end end
     end,
-    fallback = function() put(700, 300) end,
+    fallback = function(m) noAmericans() local B = germanSide.war.FALLBACK put(m.stay < B.stay and B.stop or 700, 300) end,
     hold = function() noAmericans() put(germanSide.war.TAKEHOLD.x, 300) end,
     road = function(m) if m.clock > 25 then m.saved = 15 end end,
     pilot = function(m)
@@ -397,6 +415,58 @@ for level = 1, 4 do
 end
 check(math.abs(pays[1] / pays[2] - 0.5) < 0.01 and math.abs(pays[3] / pays[2] - 1.5) < 0.01 and math.abs(pays[4] / pays[2] - 2) < 0.01,
     ("the harder card pays more: %.2f %.2f %.2f %.2f"):format(unpack(pays)))
+
+-- wins in a row: on the war, on the cards, over the network, and in the men
+do
+    local war, W = player.gsWar, G.war
+    check(war.wins == 0, "a battle given up ends them: " .. tostring(war.wins))
+    for _ = 1, 6 do campaign.onFront({ t = "front", war = "rearguard", won = true, diff = 2 }) end
+    check(player.gsWar.wins == 6 and ops.offer(player, 1).wins == 6 and ops.cleanOffer(ops.offer(player, 1)).wins == 6, "six in a row, on the card")
+    local o = { type = "counter", map = 60, level = 2, us = 16, friend = "wehr", day = 1 }
+    -- (a card of the plain 29th: of better men fewer come, and how many fewer goes by how many there are)
+    for map = 60, 200 do
+        o.map = map
+        local f = W.force(o)
+        if f.main == "29th" and #f.units == 0 and not f.french then break end
+    end
+    local before = G.coopWar.scaled(o, 1).us
+    o.wins = 6
+    check(G.coopWar.scaled(o, 1).us == before + 2, ("two more of them on it: %d, %d (map %d, %s)"):format(before, G.coopWar.scaled(o, 1).us, o.map, W.force(o).main))
+    campaign.onFront({ t = "front", war = "rearguard", won = false, diff = 2 })
+    check(player.gsWar.wins == 0, "one lost, and it starts again")
+end
+
+-- what more players bring: on the card first, and the same on every PC
+do
+    local C, o = G.coopWar, { type = "relief", map = 60, level = 2, us = 20, friend = "wehr", day = 1 }
+    local seen = {}
+    check(#G.war.TEAM.vehicles == net.MAX_SEATS and #G.war.TEAM.tanks == net.MAX_SEATS, "as many columns as there can be players: " .. net.MAX_SEATS)
+    for n = 1, net.MAX_SEATS do
+        local force = G.war.force(C.scaled(o, n))
+        seen[n] = #force.vehicles
+        check(seen[n] == G.war.TEAM.vehicles[n], n .. " players on day 1: " .. seen[n] .. " vehicles of theirs")
+        check(C.brief(o, n).rows[2][2] == C.brief(ops.cleanOffer(o), n).rows[2][2], n .. " players: the ready room says the same")
+    end
+    -- no crowds: whatever the card, a ceiling; and always something special
+    for n = 2, 3 do
+        local most, men, plain = 0, 0, 0
+        for _, kind in ipairs({ "blitz", "points", "counter", "relief", "demo", "guns", "raid", "rearguard", "breakout" }) do
+            for k = 1, 60 do
+                local offer = G.war.offer(kind, { front = 60, day = k })
+                offer.map, offer.wins = 60 + k, k % 9
+                local card = C.scaled(offer, n)
+                local force = G.war.force(card)
+                most, men = math.max(most, card.us), math.max(men, card.us + G.war.friendsFor(card) + 4 * n)
+                if #force.units == 0 and force.main ~= "ranger" or not (force.drop or force.scouts) and kind ~= "points" and kind ~= "rearguard" then plain = plain + 1 end
+            end
+        end
+        check(most <= C.MOST[n] and men <= 64 and plain == 0, ("%d players: at most %d Americans, %d men at the start in all, %d without anything special"):format(n, most, men, plain))
+    end
+    local s1, h1 = G.war.teamMen({ players = 1 })
+    local s3, h3 = G.war.teamMen({ players = 3, tough = 0.5 })
+    check(s1 == 0 and h1 == 0 and s3 == 10 and h3 > 16, "alone as ever, with three each is better: " .. s3 .. ", " .. h3)
+    check(C.brief(o, 1).rows[3][2]:find("Panzer") == nil and C.brief(o, 2).rows[3][2]:find("1 Panzer IV") and C.brief(o, 3).rows[3][2]:find("2 tanks"), "our own tanks: " .. C.brief(o, 3).rows[3][2])
+end
 
 -- a teammate's own war moves too, and what comes over the network is checked
 local war = player.gsWar

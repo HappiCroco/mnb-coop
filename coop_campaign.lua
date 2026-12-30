@@ -2606,7 +2606,7 @@ function campaign.menShare(p)
     local base = ((tonumber(p.bcModAssault) or 0) > 0 and 45 or 30) + (tonumber(p.bcModAxisTroopBonus) or 0)
     local n = math.max(0, math.floor(base * campaign.MEN_PER_PLAYER + 0.5))
     local war = type(p.coopOp) == "table" and p.coopOp.war
-    if war then n = math.floor((tonumber(war.us) or 0) * 0.3 + 0.5) end -- (script_coopWar.lua C.MORE)
+    if war then n = math.floor((tonumber(war.us) or 0) * (tonumber((germans() or {}).MORE) or 0.3) + 0.5) end -- (script_coopWar.lua C.MORE)
     if m then m.menShare = n end
     return n
 end

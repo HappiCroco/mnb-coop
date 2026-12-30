@@ -399,6 +399,14 @@ function squad.dropPrompt(seat)
     sendPrompt(seat)
 end
 
+-- which command ability the teammate is aiming, by its place in his row. In Mazocore it is in his bag, and coop_mazocore.lua as() has laid it out already
+-- (until 1.21.0 it was put to nothing here, and his click with a command that asks for it, the heavy mortars, was an error and did nothing)
+local function aimedAbility(armed)
+    local maz = mnbCoop and mnbCoop.mazocore
+    if maz and maz.acting then return playerSkillNbr end
+    return armed and armed.nbr or 0
+end
+
 -- Runs a teammate's move: their soldiers selected, everything else as if nothing
 -- was on screen but the found loot and crates, then the game's own left-click
 -- release at that point (with the mouse there too: the loot buttons and the
@@ -530,7 +538,7 @@ local function runMove(o)
         end
     end
     mousePrompt, mousePrompter = armed and armed.p or 0, armed and armed.who or 0
-    playerSkillNbr = armed and armed.nbr or 0
+    playerSkillNbr = aimedAbility(armed)
     altMove = o.alt and 1 or 0 -- Alt held: a waypoint, sent on the teammate's Alt release
     mouseOverIconId, mouseDropIconId, dragingIcon = 0, 0, 0
     local sx, sy = o.x - (player.screenx or 0), o.y - (player.screeny or 0)
@@ -807,7 +815,7 @@ local function runHud(o)
     local armed = armedPrompt(o.seat)
     local before = seatPrompt[o.seat]
     mousePrompt, mousePrompter, mousePromptLock = armed and armed.p or 0, armed and armed.who or 0, 0
-    playerSkillNbr = armed and armed.nbr or 0
+    playerSkillNbr = aimedAbility(armed)
     mnb2MenuDisplay, buttoned, iconOn = o.menu, 0, 0
     player.screenx, player.screeny = o.cx, o.cy
     -- only a button the game itself shows them right now (their menu page, selection and

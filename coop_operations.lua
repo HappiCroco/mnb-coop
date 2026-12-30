@@ -400,7 +400,7 @@ function ops.offer(p, k)
     local war = ops.warOf(p)
     local o = war and not war.over and type(war.offers) == "table" and war.offers[k]
     if not o then return nil end
-    return { type = o.type, map = o.map, level = o.level, us = o.us, friend = o.friend, day = war.day, bc = { unpack(war.bc) } }
+    return { type = o.type, map = o.map, level = o.level, us = o.us, friend = o.friend, day = war.day, wins = tonumber(war.wins), bc = { unpack(war.bc) } } -- (wins: in a row, for how good they are)
 end
 
 -- one from the network, or nil
