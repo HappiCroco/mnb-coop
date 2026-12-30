@@ -832,6 +832,15 @@ local function newUid()
     return (profile.steamId() or "local") .. ":" .. os.time() .. ":" .. love.math.random(1, 999999)
 end
 
+-- A uid made on somebody else's PC: a replacement who joined the squad in a teammate's battle, or a copy of a
+-- teammate's soldier (setPage, before 1.21.2). Between missions he gets one of this player's own: two men with one uid in
+-- a battle, the copy and the one he was copied from, and followSwaps can't tell whose slot is whose.
+local function foreignUid(uid)
+    local mine = profile.steamId()
+    local maker = type(uid) == "string" and uid:match("^(%d+):%d+:%d+$")
+    return maker ~= nil and type(mine) == "string" and mine:match("^%d+$") ~= nil and maker ~= mine
+end
+
 -- a fresh rookie, the way the game makes one (needs `player` = the profile)
 local function newSoldier()
     local s = {}
@@ -1131,7 +1140,7 @@ function campaign.normalize(p)
         local s = squad[i]
         if type(s) ~= "table" then s = asPlayer(p, newSoldier) end
         untag(s)
-        if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
+        if type(s.coopUid) ~= "string" or foreignUid(s.coopUid) then s.coopUid = newUid() end
         table.insert(troops, i, s)
     end
     p.coopSquadTarget = 6
@@ -4056,7 +4065,7 @@ function campaign.applyResults(msg)
                     if pos then
                         local list, k = cardPlace(p, pos)
                         fielded[pos] = true
-                        if type(s.coopUid) ~= "string" then s.coopUid = newUid() end
+                        if type(s.coopUid) ~= "string" or foreignUid(s.coopUid) then s.coopUid = newUid() end -- (now, not in the middle of a later battle)
                         list[k] = untag(s)
                     end
                 end
@@ -4481,17 +4490,19 @@ end
 -- ---------------------------------------------------------------- squad screens, 7..12
 -- (later 4-player mode) The game's squad screens draw slots 1..6. A page switch
 -- swaps soldiers 1..6 with 7..N in the list, so the second group gets the same screens.
+-- All of a slot's records go with its soldier. (Until 1.21.2 the uids stayed behind: a teammate's roster that came in
+-- while the host had page 2 of the report open had followSwaps move the seats back alone, and the host went home with
+-- the men of slots 7-10, copies of his teammates', in the place of his own four; a player's report, 2026-12-30.)
 function campaign.setPage(page)
     local p = campaign.profile
     if page == campaign.page or type(p) ~= "table" or type(p.deployedTroops) ~= "table" then return end
-    local troops = p.deployedTroops
-    local owners, seats, poss = p.coopSlotOwners or {}, p.coopSlotSeats or {}, p.coopSlotPos or {}
+    local lists = { p.deployedTroops }
+    for _, field in ipairs(SLOT_FIELDS) do
+        if type(p[field]) == "table" then lists[#lists + 1] = p[field] end
+    end
     local extra = math.min(6, coopSquadMax() - 6)
     for k = 1, extra do
-        troops[k], troops[6 + k] = troops[6 + k], troops[k]
-        owners[k], owners[6 + k] = owners[6 + k], owners[k]
-        seats[k], seats[6 + k] = seats[6 + k], seats[k]
-        poss[k], poss[6 + k] = poss[6 + k], poss[k]
+        for _, list in ipairs(lists) do list[k], list[6 + k] = list[6 + k], list[k] end
     end
     campaign.page = page
 end
