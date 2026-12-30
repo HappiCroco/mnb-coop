@@ -407,6 +407,17 @@ local function aimedAbility(armed)
     return armed and armed.nbr or 0
 end
 
+-- A teammate's click failed halfway in the game's code. The game puts loot on the ground first and fills it in after (Scrounger,
+-- urb_engine.lua scroungingStuff): one left without a size stops the host's next draw (drawFiles.lua:249; a player's crash, 2026-12-29).
+-- Such a thing goes, and so does what he was aiming: the same click would only fail again.
+local function clearFailed(armed)
+    for i = #(player.lootables or {}), 1, -1 do
+        local l = player.lootables[i]
+        if type(l) == "table" and (l.size == nil or l.flagged == nil) then table.remove(player.lootables, i) end
+    end
+    if armed then mousePrompt = 0 end
+end
+
 -- Runs a teammate's move: their soldiers selected, everything else as if nothing
 -- was on screen but the found loot and crates, then the game's own left-click
 -- release at that point (with the mouse there too: the loot buttons and the
@@ -586,6 +597,7 @@ local function runMove(o)
             end
         end
     end
+    if not ok then clearFailed(armed) end
     keepPrompt(o.seat, before)
     for _, name in ipairs(SAVED_GLOBALS) do _G[name] = g[name] end
     for t, s in pairs(savedSel) do if not mine[t] then t.selected = s end end
@@ -854,6 +866,7 @@ local function runHud(o)
             t.coopOwner = o.seat
         end
     end
+    if not ok then clearFailed(armed) end
     keepPrompt(o.seat, before)
     pcall(net.sendTo, o.seat, { t = "ui", m = tonumber(mnb2MenuDisplay) or 0 })
     for _, name in ipairs(SAVED_GLOBALS) do _G[name] = g[name] end
