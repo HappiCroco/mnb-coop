@@ -44,6 +44,7 @@ local M = require("includes/mods/mnb_coop/mnb_coop_main")
 local net, campaign, lobby, ops, squad = M.net, M.campaign, M.lobby, M.ops, M.squad
 campaign.command.ENABLED = true -- (switched off in the release for now; tested on the real game anyway)
 M.steam.init = function() end
+M.battle.hostUpdate = function() end -- (the battle packed up for a teammate who isn't there: synctest's job)
 love.load()
 for _ = 1, 20 do love.update(1 / 60) end
 

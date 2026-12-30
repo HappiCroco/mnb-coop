@@ -267,6 +267,11 @@ local _, r3b = count(g2 + 1)
 check(r3 == 4 and r3b == 5 and math.abs(defense.waveCarry) < 1e-6, "a wave of 3: 1 extra then 2 (the half carried), not rolled")
 net.seats = { { name = "Host" }, { name = "Ann" }, { name = "Bo" } }
 check(defense.waveScale() == 2, "3 players: 2 waves")
+germanSide = { active = function() return true end, armyPower = function() return 0 end }
+check(math.abs(defense.waveScale() - 1.7) < 1e-9, "as the Germans 1.7: their Americans grow stronger instead")
+germanSide.armyPower = nil
+check(defense.waveScale() == 2, "an older German Side: 2 as before")
+germanSide = nil
 local g3 = #T
 wave()
 local _, r4 = count(g3 + 1)
@@ -614,6 +619,15 @@ b.x = 2500
 ai(b)
 check(b.targetx == 4600 - 200, "a left vehicle's target: just behind the left's front German (" .. b.targetx .. ")")
 check(axisFrontLine() == 4600, "the game's axisFrontLine is back afterwards")
+for i = #T, 1, -1 do if T[i] == gL then table.remove(T, i) end end -- nobody on foot on the left: a jeep there stays on the field
+local jeepAI = defense.wrapVehicleAI(function(v) v.targetx = axisFrontLine() - 1000 end) -- (bikeAI)
+b.x, b.targetx = -300, -300
+jeepAI(b)
+check(b.targetx > 500 and b.targetx < 6300, "a jeep from the left with no infantry of its own drives onto the field, not off it (" .. b.targetx .. ")")
+b.targetx = 0
+ai(b)
+check(b.targetx > 500, "nor does one that goes 200 behind the front (" .. b.targetx .. ")")
+table.insert(T, gL)
 local ai2 = defense.wrapVehicleAI(function(v) v.targetx = 14000 end)
 ai2(b)
 check(b.targetx == defense.LEFT_EXIT, "a left vehicle's retreat to the far right becomes the left edge")

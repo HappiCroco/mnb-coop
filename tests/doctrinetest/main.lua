@@ -17,6 +17,31 @@ if not chunk or not io.open(GERMAN .. "script_doctrineCoop.lua", "rb") then
     say("doctrinetest skipped: no headless game or no German Side with doctrines")
     return finish()
 end
+-- Nine battles, each in a process of its own, all at once (one after the other they took three and a half minutes).
+-- FIRST=3 LAST=3: only that one, here. FULL=1: the long waits after every action, before a release.
+if not os.getenv("FIRST") and not os.getenv("LAST") then
+    local runs, tents = {}, 0
+    for i = 1, 9 do
+        runs[i] = io.popen(('set "FIRST=%d"&& set "LAST=%d"&& "%s" "%s" 2>&1'):format(i, i, love.filesystem.getExecutablePath(), love.filesystem.getSource()))
+    end
+    for i, run in ipairs(runs) do
+        local done, tail = false, {}
+        for line in run:lines() do
+            local p, f = line:match("^(%d+) passed, (%d+) failed")
+            if p then
+                passes, fails, done = passes + tonumber(p), fails + tonumber(f), true
+            elseif line:match("^FAIL") or line:match("^  %w+ beside") then say(line) end
+            tents = tents + (tonumber(line:match("battles with an HQ tent: (%d+)")) or 0)
+            tail[#tail + 1] = line
+        end
+        run:close()
+        if not check(done, "battle " .. i .. " ended without a result:") then say(table.concat(tail, "\n", math.max(1, #tail - 15))) end
+    end
+    say("  battles with an HQ tent: " .. tents)
+    check(tents > 0, "a tent turned up somewhere")
+    return finish()
+end
+local FULL = os.getenv("FULL") ~= nil
 local H = chunk()
 H.VANILLA, H.MOD = VANILLA, "none"
 H.install()
@@ -39,6 +64,7 @@ end
 local M = require("includes/mods/mnb_coop/mnb_coop_main")
 local net, campaign, lobby, ops, squad = M.net, M.campaign, M.lobby, M.ops, M.squad
 M.steam.init = function() end
+if not FULL then M.battle.hostUpdate = function() end end -- (the battle packed up for a teammate who isn't there: 40% of the time, and synctest's job)
 love.load()
 for _ = 1, 20 do love.update(1 / 60) end
 local G = germanSide
@@ -191,7 +217,8 @@ local function battle(hostUnit, annUnit)
         showFaces = 1
     end
     local function run(seconds) for _ = 1, seconds do keep() frames(60) if player.gameState ~= 0 then break end end end
-    run(8)
+    local function settle() if FULL then run(2) else keep() frames(8) end end -- (after an action)
+    run(FULL and 8 or 2)
     errors()
     do -- SQUAD LEADER: my officer leads her men too, though she hasn't learned it
         local me, hers = mine(1)[1], mine(2)[1]
@@ -311,18 +338,18 @@ local function battle(hostUnit, annUnit)
             local ok, err = pcall(_G["gsDoctrineAct" .. i .. "Button"])
             squad.acting = nil
             check(ok, ("%s: player %d's action %d: %s"):format(where, seat, i, tostring(err)))
-            run(2)
+            settle()
             -- one that waits for a spot on the map: his click, a little ahead of his men
             local man = mine(seat)[1]
             if man and player.gsSeats and player.gsSeats[tostring(seat)] then
                 local ok2, err2 = pcall(Co.with, seat, function() if W.ctx.m.aim then Doc.placed(man.x + 250, man.y) end end)
                 check(ok2, ("%s: player %d's action %d, the spot: %s"):format(where, seat, i, tostring(err2)))
             end
-            run(2)
+            settle()
         end
     end
     check(pressed[1] == Co.with(1, function() return #Doc.actions() end) or player.gameState ~= 0, where .. ": the buttons are still his")
-    run(30)
+    run(FULL and 30 or 4)
     errors()
     -- the HQ tent: each calls from their own window, a man of their own inside
     local tent
@@ -382,7 +409,7 @@ local function battle(hostUnit, annUnit)
             end)
             check(ok and (tonumber(me.callID) or 0) > 0, where .. ": and so does mine: " .. tostring(err))
         end
-        run(20)
+        run(FULL and 20 or 2)
         errors()
     end
     -- won

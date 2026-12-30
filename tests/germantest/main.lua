@@ -18,6 +18,19 @@ if not chunk or not io.open(GERMAN .. "script_coopWar.lua", "rb") then
     say("germantest skipped: no headless game or no German Side")
     return finish()
 end
+-- The special missions are fought in processes of their own, all at once, while the rest is checked here (one after the other: a minute
+-- and a half). MISSIONS=2,9: only those, here.
+local HELPERS, only, helpers = 6, nil, {}
+if os.getenv("MISSIONS") then
+    only = {}
+    for i in os.getenv("MISSIONS"):gmatch("%d+") do only[tonumber(i)] = true end
+else
+    for k = 1, HELPERS do
+        local list = {}
+        for i = k, 20, HELPERS do list[#list + 1] = i end
+        helpers[k] = io.popen(('set "MISSIONS=%s"&& "%s" "%s" 2>&1'):format(table.concat(list, ","), love.filesystem.getExecutablePath(), love.filesystem.getSource()))
+    end
+end
 local H = chunk()
 H.VANILLA, H.MOD = VANILLA, "none"
 H.install()
@@ -40,6 +53,7 @@ end
 local M = require("includes/mods/mnb_coop/mnb_coop_main")
 local net, campaign, lobby, ops = M.net, M.campaign, M.lobby, M.ops
 M.steam.init = function() end
+M.battle.hostUpdate = function() end -- (the battle packed up for a teammate who isn't there: synctest's job)
 love.load()
 for _ = 1, 20 do love.update(1 / 60) end
 local G = germanSide
@@ -351,16 +365,24 @@ local function special(unit, kind, solve, level)
     menus()
     return page
 end
-for _, m in ipairs({ { "wehr", "blitz" }, { "wehr", "counter" }, { "wehr", "rearguard" }, { "volks", "hunt" }, { "feld", "road" }, { "fj", "drop" },
+local MISSIONS = { { "wehr", "blitz" }, { "wehr", "counter" }, { "wehr", "rearguard" }, { "volks", "hunt" }, { "feld", "road" }, { "fj", "drop" },
     { "luft", "pilot" }, { "brand", "command" }, { "ss", "bunker" }, { "wehr", "houses" }, { "volks", "relief" }, { "fj", "guns" },
-    { "wehr", "raid" }, { "ss", "points" }, { "brand", "demo" }, { "luft", "escort" }, { "feld", "fallback" }, { "vg", "hold" } }) do
-    check(special(m[1], m[2], SOLVE[m[2]]) == 4, m[2] .. ": won")
+    { "wehr", "raid" }, { "ss", "points" }, { "brand", "demo" }, { "luft", "escort" }, { "feld", "fallback" }, { "vg", "hold" },
+    { "jager", "ambush", 5, function() -- nobody there to stop them
+        for _, t in ipairs(mine()) do t.stealth, t.y, t.targety = 100, 5000, 5000 end
+        for i = #T(), 1, -1 do if T()[i].faction == "axis" then table.remove(T(), i) end end
+    end }, { "jager", "ambush" } }
+if only then
+    if fails == 0 then passes = 0 end -- (what came before is counted by the one that started this)
+    for i, m in ipairs(MISSIONS) do
+        if only[i] then
+            check(special(m[1], m[2], m[4] or SOLVE[m[2]]) == (m[3] or 4), m[2] .. (m[3] == 5 and ": two lorries got through, lost" or ": won"))
+        end
+    end
+    for _, e in ipairs(caught) do check(false, "caught error: " .. e) end
+    finish()
 end
-check(special("jager", "ambush", function() -- nobody there to stop them
-    for _, t in ipairs(mine()) do t.stealth, t.y, t.targety = 100, 5000, 5000 end
-    for i = #T(), 1, -1 do if T()[i].faction == "axis" then table.remove(T(), i) end end
-end) == 5, "ambush: two lorries got through, lost")
-check(special("jager", "ambush", SOLVE.ambush) == 4, "ambush: won")
+check(#MISSIONS == 20, "every mission has a helper (the 20 at the top)")
 
 -- a very hard one won counts as three patrols for everyone's men (German Side 0.23.5): the one from its start, two more
 if G.war.PATROLS then
@@ -522,6 +544,8 @@ coopUnitPick_ssButton()
 coopUnitJoinButton()
 
 -- ---------------------------------------------------------------- the switch back, and out
+local dayNow = player.gsWar.day
+check(dayNow > 1, "the war has gone on: day " .. dayNow)
 menuPage = lobby.getPage()
 coopSide_usButton()
 menus()
@@ -529,7 +553,7 @@ check(campaign.warSide == "us" and player.gsCampaign == nil and player.experienc
 check(player.deployedTroops[1].coopUid == usMan, "with its men")
 coopSide_germanButton()
 menus()
-check(player.gsUnit == "ss" and player.gsWar.day > 10, "and the German one again")
+check(player.gsUnit == "ss" and player.gsWar.day == dayNow, "and the German one again")
 local found = false
 for i = 1, 6 do if player.deployedTroops[i].coopUid == ssMan then found = true end end
 check(found, "with its SS men")
@@ -548,4 +572,14 @@ coopCampaignButton()
 check(campaign.warSide == "german" and player.gsCampaign == "german", "opened again as the Germans")
 check(campaign.restart("fresh") and player.gsCampaign == "german" and player.gsWar.day == 1 and player.gsWar.front == 10, "a fresh start is a German one")
 for _, e in ipairs(caught) do check(false, "caught error: " .. e) end
+for k, run in ipairs(helpers) do
+    local done = false
+    for line in run:lines() do
+        local p, f = line:match("^(%d+) passed, (%d+) failed")
+        if p then passes, fails, done = passes + tonumber(p), fails + tonumber(f), true
+        elseif line:match("^FAIL") or line:match("^ERROR") or line:match("^  %w+: page") then say(line) end
+    end
+    run:close()
+    check(done, "helper " .. k .. " ended with a result")
+end
 finish()

@@ -239,6 +239,42 @@ for _, t in ipairs(T()) do if t.coopNpc == 1 then leftovers = leftovers + 1 end 
 check(leftovers == 0, "Bob's soldiers are gone after the mission")
 check(#T() >= 6 and T()[1].coopUid == hostUid[1], "host roster fine after a leaver")
 
+-- ---- the host looks at SOLDIERS 7-12 on the mission report while a teammate's roster comes in (a player's report,
+-- 2026-12-30: the host's four came home as copies of two of each teammate's)
+for _, leaveOn in ipairs({ 2, 1 }) do
+  local page = "settled from page " .. leaveOn
+  net.seats[3] = { name = "Bob", steamId = "333" }
+  campaign.onClientMessage(2, annRoster())
+  campaign.onClientMessage(3, bobRoster())
+  local before = {}
+  for i = 1, 6 do before[i] = T()[i].coopUid end
+  campaign.arrangeSquad()
+  campaign.sendResults()
+  campaign.setPage(2)
+  check(T()[1].name == "Ann5" and T()[7].coopUid == before[1], page .. ": the second page shows slots 7 to 12 first")
+  campaign.onClientMessage(2, annRoster()) -- (she left the report and changed something)
+  check(player.coopSlotSeats[1] == 2 and player.coopSlotSeats[7] == 1 and player.coopSlotUids[7] == before[1] and player.coopSlotFirst[7] == before[1],
+    page .. ": every slot's records are still its soldier's")
+  campaign.setPage(leaveOn)
+  campaign.settleMission()
+  campaign.setPage(1)
+  local after = {}
+  for i = 1, 6 do after[i] = T()[i].coopUid end
+  check(table.concat(after, " ") == table.concat(before, " "), page .. ": the host's own six come home (" .. table.concat(after, " ") .. ")")
+end
+do -- a save that has such copies already: they get ids of their own, the player's own men keep theirs
+  local profile = require("includes/mods/mnb_coop/coop_profile")
+  local was, p = profile.steamId, { deployedTroops = {} }
+  profile.steamId = function() return "111" end
+  local uids = { "222:1767000000:5", "111:1767000000:6", "333:1767000000:7", "111:1767000000:8", "local:1767000000:9", "A1" }
+  for i = 1, 6 do p.deployedTroops[i] = {} createAlliedSoldier(p.deployedTroops[i]) p.deployedTroops[i].coopUid = uids[i] end
+  campaign.normalize(p)
+  local t = p.deployedTroops
+  check(t[1].coopUid:sub(1, 4) == "111:" and t[3].coopUid:sub(1, 4) == "111:", "copies of teammates' men get their own ids")
+  check(t[2].coopUid == uids[2] and t[4].coopUid == uids[4] and t[5].coopUid == uids[5] and t[6].coopUid == uids[6], "everyone else keeps his")
+  profile.steamId = was
+end
+
 -- ---- alone: four and two grunts; a teammate comes in, the grunts pull out; alone again, they come back
 do
   local all = {}

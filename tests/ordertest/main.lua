@@ -766,6 +766,14 @@ local okw, errw = wallet.with(3, function() player.tp = 4 error("crash") end)
 check(okw == false and tostring(errw):find("crash") and player.tp == 20 and wallet.get(3) == 4, "wallet.with swaps back after an error and reports it")
 -- the host's own purchase is plain player.tp
 check(select(1, wallet.with(1, function() player.tp = player.tp - 5 end)) and player.tp == 15 and wallet.get(2) == 15, "host's own spend touches only his wallet")
+-- what one player's man earned (German Side: a prisoner): so much for him, less or nothing for the others, each up to the cap
+check(wallet.giveOne(3, 2, 1) and wallet.get(3) == 6 and wallet.get(2) == 16 and player.tp == 16, "Bob's man takes a prisoner: 2 for Bob, 1 for each teammate")
+check(wallet.giveOne(1, 1) and player.tp == 17 and wallet.get(2) == 16 and wallet.get(3) == 6, "a crate is its finder's alone")
+wallet.with(2, function() wallet.giveOne(2, 2, 1) end)
+check(wallet.get(2) == 18 and player.tp == 18 and wallet.get(3) == 7, "while a teammate's order runs too")
+wallet.giveOne(2, 5, 2)
+check(wallet.get(2) == 20 and player.tp == 20 and wallet.get(3) == 9, "up to the cap")
+wallet.with(2, function() player.tp = 15 end)
 player.tp = 20
 wallet.with(3, function() player.tp = 10 end)
 

@@ -1,6 +1,12 @@
 -- Headless test of coop_codec / coop_profile / coop_net: codec safety, showcase, addresses,
 -- a real lobby over enet on localhost (join code, version check, kick, leave) and the guard.
 local MOD = os.getenv("COOP_DIR")
+-- a clock eight times as fast, for the mod and for the waits here: they were 45 seconds of sleeping (SLOW=1: the real one)
+if not os.getenv("SLOW") then
+    local FAST, now, sleep = 8, love.timer.getTime, love.timer.sleep
+    love.timer.getTime = function() return now() * FAST end
+    love.timer.sleep = function(s) sleep(s / FAST) end
+end
 local function pre(name, file)
     package.preload[name] = function() return assert(loadfile(MOD .. "/" .. file))() end
 end

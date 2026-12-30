@@ -3,7 +3,7 @@
 -- Measured: the world recentring (worldOrigin.lua shifts everything 4200 px left as the squad
 -- advances; DESIGN.md "Co-op Mazocore"), the terrain built ahead and dropped behind, the bandwidth.
 -- Positions are compared in world x (x + the shift so far). Needs a 1.0 game in MNB_VANILLA_DIR.
---   SEED, SECONDS (of run, default 240), RTT (ms, default 150), VERBOSE=1 names jumps and misplaced units
+--   SEED, SECONDS (of run, default 105, with FULL=1 240), RTT (ms, default 150), VERBOSE=1 names jumps and misplaced units
 local MOD = os.getenv("COOP_DIR")
 local VANILLA = os.getenv("MNB_VANILLA_DIR") or (MOD .. "/../../../game-versions/current")
 local HEADLESS = os.getenv("MNB_HEADLESS") or (MOD .. "/../../workspace/mnb-tools/tools/vcBot/headless.lua")
@@ -93,7 +93,7 @@ local function note()
     end
     truth[#truth + 1] = { t = clock, at = at, offset = player.mazocore and player.mazocore.offset or 0 }
 end
-local total = math.floor(env("SECONDS", 240) / DT)
+local total = math.floor(env("SECONDS", os.getenv("FULL") and 240 or 105) / DT) -- (the first recentring comes at 97 s)
 local work = realTime()
 local hostErrors = 0
 for f = 1, total do

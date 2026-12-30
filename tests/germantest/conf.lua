@@ -1,6 +1,6 @@
 -- The real game with no window, sound or Steam (see main.lua). Its own save folder.
 function love.conf(t)
-    t.identity = "coopGameTest"
+    t.identity = "coopGermanTest"
     t.window = false
     for _, m in ipairs({ "audio", "sound", "graphics", "window", "joystick", "physics", "video", "touch", "mouse", "keyboard" }) do t.modules[m] = false end
 end

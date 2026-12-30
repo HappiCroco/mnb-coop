@@ -357,7 +357,8 @@ four soldiers each since 1.7.0 (alone: four and two grunts), before that the van
   Extra men are copies of the men the game made (specialists too), placed next to them; infantry only, no extra
   vehicles; special waves (and the Combined Force) are never grown (in an ordinary battle wrapSpecial marks their men
   `coopSpecial`). The fraction is carried wave to wave (`defense.waveCarry`), so the count is exact, not rolled.
-  Solo defense: unchanged. Test: defensetest.
+  Solo defense: unchanged. Test: defensetest. With the player's side German (German Side, a version with `armyPower`)
+  0.35 (`WAVE_PER_GERMAN`): its Americans are fewer and grow stronger instead (2026-12-30).
 - (v0.9.11) Co-op Classic has its own Classic profile (it must never touch the real rank, ribbons or counters
   like totalMNB2Game). `campaign.classic` (coop_campaign.lua) uses the campaign's file redirect with `coop/classic/`:
   `saveMNB2.lua` (menu_classicButton, urb_engine.lua:39939), and also `saveMNB3.lua` and `backUp.lua`, because leaving
@@ -449,7 +450,8 @@ four soldiers each since 1.7.0 (alone: four and two grunts), before that the van
 - (v0.9.11) WALLETS (`coop_wallet.lua`): in a co-op Classic battle with teammates each player has their own TP (a shared
   cap of 20 starved three players). The host's wallet is `player.tp`; teammates' are host-side numbers per seat, started
   at the host's TP when the battle begins (new troop list = reset; never saved). Every `giveTp` adds its FULL amount
-  to every wallet, each capped at the game's `tpMax` (read after the game's own giveTp ran), not doubled any more;
+  to every wallet, each capped at the game's `tpMax` (read after the game's own giveTp ran), not doubled any more
+  (only what German Side pays for a prisoner or a crate differs by player: `wallet.giveOne(seat, his, others)`);
   solo (a solo defense) keeps one pool, doubled. A teammate's replayed order (`move`, `hud`, `skill` in
   `squad.hostRunOrders`, so every armed prompt, bought unit, strike and gun) runs in `wallet.with(seat, fn)`: their
   wallet is swapped into `player.tp` for the call and stored back, the host's put back even on an error. Direct income
@@ -922,6 +924,11 @@ soldiers down the Germans lost track of the teammate's; and "rework entirely the
 - Kept: the wounded (health 1-10) come home, the game's own rule. A fallen one's battlefield replacement (ribbons, battle
   condition 7) takes his card: the recruit put there first remembers whose it was (`coopFor`).
 - Headstones without a place stopped the game on mouse-over (urb_engine.lua:8625): `mendMemorial`.
+- (2026-12-30, a player's report) The host's four came home as copies of two men of each teammate. `setPage` (SOLDIERS 7-12
+  on the report) moved the soldiers, seats and cards of slots 1-6 and 7-12, but not `coopSlotUids`; a teammate's roster
+  coming in then ran `reseat` → `followSwaps`, which put the seats back alone, and `settleMission` gave the host slots
+  7-10. All of `SLOT_FIELDS` turn with the page now. Copies already in a save get uids of their own when it is opened
+  (`foreignUid`, `normalize`); the men they replaced are only in an older copy of the save.
 
 **The Germans** (coop_frontline.lua). They steer by `alliedFrontLine()`, the furthest soldier ahead. A downed man counts
 (health > 0), and bleeding flags him (ai.lua:1883), so the host's wounded far ahead were the front line: Germans walked to

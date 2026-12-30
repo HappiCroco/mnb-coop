@@ -485,7 +485,7 @@ end
 -- them (their specialists too). Infantry only: no extra vehicles. Special waves stay as they
 -- are. The fraction is carried from wave to wave (defense.waveCarry), so it is exact, not
 -- rolled: 2 players, a wave of 5: 2 extra, then 3, then 2...
-defense.WAVE_PER_PLAYER = 0.5
+defense.WAVE_PER_PLAYER, defense.WAVE_PER_GERMAN = 0.5, 0.35
 defense.waveCarry = 0
 
 -- how many waves' worth a normal wave brings: 1 alone, more with teammates in a Classic battle
@@ -493,7 +493,10 @@ function defense.waveScale()
     if type(player) ~= "table" or player.gameType ~= 1 or player.gameState ~= 0 then return 1 end
     if not ALLOWED[tonumber(player.mnb2SubGame) or 0] then return 1 end
     local D = level()
-    local players = net.role == "host" and 1 + defense.WAVE_PER_PLAYER * math.max(0, net.playerCount() - 1) or 1
+    -- (against the Germans fewer: their Americans grow stronger instead, German Side's script_usHard.lua)
+    local german = type(germanSide) == "table" and germanSide.armyPower and type(germanSide.active) == "function" and germanSide.active()
+    local each = german and defense.WAVE_PER_GERMAN or defense.WAVE_PER_PLAYER
+    local players = net.role == "host" and 1 + each * math.max(0, net.playerCount() - 1) or 1
     return players * (D and D.men or 1) -- (the difficulty's share: alone too)
 end
 
@@ -694,6 +697,7 @@ end
 local KEEP_RIGHT = { goliath = true, wespe = true, nebel = true, germHowitzer = true }
 defense.vehicleFlip = 0
 defense.LEFT_EXIT = -700 -- a left vehicle leaving: off the map (vehicleCleanup removes x < -500)
+defense.LEFT_FRONT = 2100 -- where the left's own front is for its vehicles while nobody of theirs is there on foot
 
 local function isGermanVehicle(v)
     return type(v) == "table" and v.faction == "axis" and type(v.x) == "number"
@@ -832,6 +836,12 @@ function defense.wrapVehicleAI(orig)
             front = lo + hi - front
         end
         local endFront = (tonumber(player.endLine) or 12600) + 200
+        -- (with no Germans on foot on its side the game's front is the end of the map: mirrorTarget took that for a retreat, and the jeeps and M20s of a blitz from
+        -- the left drove off the map; on the right they wait inside it. So on the left never further west than LEFT_FRONT)
+        if side == "L" then
+            local lo, hi = alliedSpan()
+            front = math.min(front or endFront, lo + hi - defense.LEFT_FRONT, 10500) -- (from 11000 on mirrorTarget calls it leaving)
+        end
         axisFrontLine = function() return front or endFront end
         local before = v.targetx
         local r = { pcall(orig, v, ...) }

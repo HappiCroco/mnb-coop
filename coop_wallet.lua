@@ -151,6 +151,25 @@ function wallet.giveTp(orig, nbr, ...)
     return result
 end
 
+-- What one player's man earned (German Side: a prisoner he took, a crate he picked up): nbr TP for that seat, `others` (none if left out) for each
+-- teammate, every wallet up to the cap.
+function wallet.giveOne(seat, nbr, others)
+    if not wallet.active() or player.mnb2SubGame == 6 then return false end
+    ensure()
+    if not net.seats[seat] then seat = 1 end
+    for s = 1, net.MAX_SEATS or 3 do
+        local n = net.seats[s] and (s == seat and nbr or others or 0) or 0
+        if n ~= 0 then
+            local had = wallet.get(s) or 0
+            local v = had + n
+            if player.mnb2SubGame ~= 8 and v > cap then v = math.max(cap, had) end
+            set(s, math.max(0, v))
+            if s == 1 and type(player.tpGiven) == "number" then player.tpGiven = player.tpGiven + n end
+        end
+    end
+    return true
+end
+
 -- Host, every frame: tell each teammate their TP when it changed.
 function wallet.hostUpdate()
     if not wallet.active() then return end

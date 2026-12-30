@@ -7,12 +7,6 @@ setlocal
 if "%LOVEC%"=="" set "LOVEC=D:\Programming\LOVE\lovec.exe"
 set "COOP_DIR=%~dp0.."
 cd /d "%~dp0"
-for %%t in (compilecheck cooptest settingstest hostsettingstest storetest camptest classictest hubtest squadtest battletest ordertest defensetest windowtest qmtest modtest ribtest steamtest cheattest commstest commandtest integritytest guardtest gametest germantest doctrinetest resettest synctest mazteamtest mazocoretest) do (
-    echo == %%t
-    "%LOVEC%" %%t
-)
-echo == resettest with German Side
-set "GERMAN=1"
-"%LOVEC%" resettest
-set "GERMAN="
+rem All at once (all\main.lua has the list). Only some: run_tests.bat squadtest camptest. For a release: set FULL=1 first.
+"%LOVEC%" all %*
 endlocal
