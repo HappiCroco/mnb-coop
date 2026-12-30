@@ -1,6 +1,6 @@
 -- two real games in a co-op Mazocore run (coop_mazocore.lua): the lobby's tile, the game's page, the ready room, the boat, the beach,
 -- a field command and Take Charge by the teammate, night and rain on both windows, and the way back to the lobby.
--- (Run like pairItems.lua: STEPS=mazhost and STEPS=mazjoin, ROLE=host and join, MODS=mnb-coop.)
+-- (Run like pairItems.lua: STEPS=mazhost and STEPS=mazjoin, without ROLE (that plays the Classic pair first), MODS=mnb-coop.)
 local PORT = 47985
 return function(T)
     local M, check, seconds, untilTrue = T.coop, T.check, T.seconds, T.untilTrue
@@ -57,6 +57,15 @@ return function(T)
         untilTrue("Ann's recruit", 40, function() safe() return player.deployedTroops[6] == gi end)
         check(gi.coopSeat == 2 and player.mazocore.commands[29] == 0, "she took charge of him")
         untilTrue("her mortars", 40, function() safe() return player.mazocore.commands[5] == 1 end)
+        -- Scrounger on a gun on the ground (a host's crash, 2026-12-29: the gun had no size, and this window draws it)
+        player.deco[#player.deco + 1] = { name = "side_k98", x = 1700, y = 500, size = 5.5, rotation = 0 }
+        Mazocore.addCommand(player, 34, 1)
+        untilTrue("her Scrounger", 40, function() safe() return player.mazocore.commands[34] == 0 end)
+        local gun
+        for _, l in ipairs(player.lootables) do if l.name == "side_k98" and l.x == 1700 then gun = l end end
+        check(gun and gun.size == 8 and gun.life, "the gun is there to pick up, whole")
+        hold(1)
+        T.shot("maz-scrounger-host")
         -- night, and rain
         player.mazocore.dayNightTime = Mazocore.DayNight.daySeconds + Mazocore.DayNight.fadeSeconds + 5
         local w = player.mazocore.weather
@@ -116,6 +125,17 @@ return function(T)
         T.shot("maz-aim-teammate")
         M.squad.clientMousepressed(1000, 300, 1)
         M.squad.clientMousereleased(1000, 300, 1)
+        -- Scrounger: the last in the tray by now (5, 14, 34)
+        untilTrue("a Scrounger in the stash", 40, function() return (player.mazocore.commands[34] or 0) > 0 and (tonumber(mousePrompt) or 0) == 0 end)
+        seconds(1)
+        M.squad.clientMousepressed(1190 - 52 + 20, 695, 1)
+        M.squad.clientMousereleased(1190 - 52 + 20, 695, 1)
+        untilTrue("aiming it", 10, function() return mousePrompt == 102 end)
+        local gx, gy = 1700 - player.screenx, 500 - player.screeny
+        T.move(gx, gy)
+        T.frames(4)
+        M.squad.clientMousepressed(gx, gy, 1)
+        M.squad.clientMousereleased(gx, gy, 1)
         untilTrue("night", 40, function() return Mazocore.DayNight.darkness(player) > 0.9 end)
         seconds(2)
         T.shot("maz-night-teammate")

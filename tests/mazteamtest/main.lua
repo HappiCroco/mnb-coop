@@ -204,6 +204,33 @@ ann({ t = "maz", k = "use", id = 5 })
 ann({ t = "maz", k = "cancel" })
 check(last(2, "prompt").p == 0 and cmds[5] == 1, "put away: nothing used")
 
+-- Scrounger: a gun on the ground becomes one to pick up. The game puts it down before it asks which ability it was: with none, a gun without a
+-- size stayed there and the host's next picture was a crash (a player's report, 2026-12-29)
+do
+    local function gun() player.deco[#player.deco + 1] = { name = "side_k98", x = 3400, y = 300, size = 5.5, rotation = 0 } return player.deco[#player.deco] end
+    local function lying(list, what) for _, l in ipairs(list) do if l == what or l.name == what then return l end end end
+    local function broken() for _, l in ipairs(player.lootables) do if not l.size then return true end end return false end
+    Mazocore.addCommand(player, 34, 2)
+    local first = gun()
+    ann({ t = "maz", k = "use", id = 34 })
+    ann({ t = "move", ids = {}, x = 3400, y = 300 })
+    local l = lying(player.lootables, "side_k98")
+    check(l and l.size == 8 and not lying(player.deco, first) and cmds[34] == 1 and last(2, "prompt").p == 0, "Ann's Scrounger: the gun is there to pick up, one less in the stash")
+    for i = #player.lootables, 1, -1 do if player.lootables[i] == l then table.remove(player.lootables, i) end end
+    local second, errors = gun(), #caught
+    ann({ t = "maz", k = "use", id = 34 })
+    check(last(2, "prompt").p == 102, "she aims the second")
+    maz.bags[2].nbr = 0
+    ann({ t = "move", ids = {}, x = 3400, y = 300 })
+    check(#caught == errors + 1, "a click that fails in the game's code is in the log")
+    while #caught > errors do table.remove(caught) end
+    check(not broken() and lying(player.deco, second), "and leaves no half-made gun: it lies there as before")
+    check(last(2, "prompt").p == 0 and cmds[34] == 1, "her cursor is free again, nothing used")
+    for i = #player.deco, 1, -1 do if player.deco[i] == second then table.remove(player.deco, i) end end
+    for i = #player.lootables, 1, -1 do if not player.lootables[i].size then table.remove(player.lootables, i) end end
+    cmds[34] = nil
+end
+
 -- an order far away reaches the host (a player's report, 2026-12-28: with SNAFU her men set off on her screen and slid back)
 do
     local t = T()[5]
